@@ -68,6 +68,8 @@ window.createTimelineRestore=({call,modal,t,esc,icon,button,displayDate,clock,du
       detail(t('גודל השמע','Audio size'),'<bdi>'+size(s.totalBytes)+'</bdi>')+
       (folder(s)?detail(t('קובצי שמע ללא רשומה שידולגו','Unreferenced audio skipped'),Number(s.unreferencedAudio||0))+
         detail(t('רשומות כפולות','Duplicate receipts'),Number(s.duplicateReceipts||0)):'')+
+      (folder(s)&&Number.isSafeInteger(s.partialReceiptRetries)&&s.partialReceiptRetries>0?
+        detail(t('רשומות קטועות שתואמות לניסיון חוזר','Truncated receipts matched to retries'),s.partialReceiptRetries):'')+
       detail(t('מקום נדרש כולל רזרבה','Required incl. reserve'),'<bdi>'+size(s.requiredBytes)+'</bdi>')+
       detail(t('מקום פנוי','Available storage'),'<bdi>'+size(s.freeBytes)+'</bdi>')+'</dl>'+
       '<label>'+t('שמירה מרגע הייבוא','Keep from import date')+

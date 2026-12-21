@@ -614,8 +614,9 @@ async function restoreBridge(browser){
   assert.deepEqual(await page.evaluate(()=>window.calls.find(c=>c.action==='restoreFolder')),{action:'restoreFolder',consent:true});
   await update({state:'checking'});
   await assertText(page,'dialog',/Checking backup receipts/);
-  await update({...preview,previewId:'folder-one',unreferencedAudio:2,duplicateReceipts:1});
+  await update({...preview,previewId:'folder-one',unreferencedAudio:2,duplicateReceipts:1,partialReceiptRetries:3});
   await assertText(page,'dialog',/Unreferenced audio skipped2.*Duplicate receipts1/);
+  await assertText(page,'dialog',/Truncated receipts matched to retries3/);
   assert.equal(await page.isChecked('#restore-partial'),false);
   assert.ok(await select('confirm').isDisabled());
   await page.locator('#restore-partial').press('Space');
@@ -642,7 +643,8 @@ async function restoreBridge(browser){
   await assertText(page,'.session .restore-origin',/שוחזר מתיקיית גיבוי.*סוף ההקלטה חסר/);
   await click(page,'language');
   await click(page,'restoreArchive');await select('folder').click();
-  await update({...preview,previewId:'complete-folder',hasEndReceipt:true});
+  await update({...preview,previewId:'complete-folder',hasEndReceipt:true,partialReceiptRetries:0});
+  assert.doesNotMatch(await page.locator('dialog').textContent(),/Truncated receipts/);
   await assertText(page,'dialog',/Source and timing unverified.*Matches the recorder’s end receipt/);
   assert.equal(await page.locator('#restore-partial').count(),0);
   assert.ok(await select('confirm').isEnabled());
