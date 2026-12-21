@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS entries(
 );
 CREATE INDEX IF NOT EXISTS state_time ON entries(valid_from,seq);
 CREATE INDEX IF NOT EXISTS projects ON entries(project,valid_from,seq);
+CREATE INDEX IF NOT EXISTS project_seq ON entries(project,seq);
 CREATE TABLE IF NOT EXISTS citations(
     entry TEXT REFERENCES entries(id) ON DELETE CASCADE,
     source TEXT REFERENCES sources(uid) ON DELETE CASCADE,

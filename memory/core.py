@@ -334,15 +334,31 @@ class Atlas:
         args = dict(known=known, start=start, end=end, low=minimum, after=after, n=limit+1)
         filters = ["e.seq<=:known", "e.seq>:after", "e.relevance>=:low"]
         joins = ""
+        narrow = False
         if session or start != 0 or end != MAX:
-            fragment = " AND s.session=:sid" if session else ""
-            args["sid"] = session
-            filters.append("""EXISTS (SELECT 1 FROM citations c JOIN sources s ON s.uid=c.source
-                WHERE c.entry=e.id AND s.wall>=:start AND s.wall<:end""" + fragment + ")")
+            # An entry can cite disjoint sessions, so checking a min/max envelope
+            # would admit holes. Always require a concrete matching citation.
+            clock = "s.wall>=:start AND s.wall<:end"
+            if session:
+                clock += " AND s.session=:sid"
+                args["sid"] = session
+            # Probe at most 16k source pointers before materializing a candidate
+            # set. Wide requests keep the streaming entry-first plan.
+            narrow = not self.db.execute(
+                "SELECT 1 FROM sources s WHERE " + clock + " LIMIT 1 OFFSET 16384", args).fetchone()
+            if narrow:
+                filters.append("""e.id IN (SELECT c.entry FROM sources s
+                    CROSS JOIN citations c ON c.source=s.uid WHERE """ + clock + ")")
+            else:
+                filters.append("""EXISTS (SELECT 1 FROM citations c JOIN sources s ON s.uid=c.source
+                    WHERE c.entry=e.id AND """ + clock + ")")
         if topic:
             args["path"] = key("t_", normalized(topic))
-            joins = " JOIN topics t ON e.id=t.entry"
-            filters.append("t.path=:path")
+            if narrow:
+                filters.append("EXISTS (SELECT 1 FROM topics t WHERE t.entry=e.id AND t.path=:path)")
+            else:
+                joins = " JOIN topics t ON e.id=t.entry"
+                filters.append("t.path=:path")
         for field, value in [("project",project),("kind",kind)]:
             if value:
                 filters.append(f"e.{field}=:{field}")

@@ -49,7 +49,12 @@ def page(graph, *, topic, order="latest", kind="", start=0, end=MAX,
         if kind:
             args["kind"] = kind
             query.append("w.kind=:kind")
+        # With a full clock range SQLite otherwise prefers the date index and
+        # sorts the entire topic to answer a small top-k request.
+        access = ""
         if order == "priority":
+            if start==0 and end==MAX:
+                access = " INDEXED BY wiki_rank"
             sort="w.relevance DESC,"+sort
         if after is not None:
             score,wall,seq=after
@@ -58,11 +63,11 @@ def page(graph, *, topic, order="latest", kind="", start=0, end=MAX,
             args.update(score=score,wall=ms(wall),seq=ms(seq))
             query.append("(w.relevance,w.last_wall,w.seq)<(:score,:wall,:seq)" if order=="priority"
                          else "(w.last_wall,w.seq)<(:wall,:seq)")
-        sql = """SELECT w.entry AS id,w.first_wall,w.last_wall,w.seq,w.relevance,w.kind,w.status,
+        sql = f"""SELECT w.entry AS id,w.first_wall,w.last_wall,w.seq,w.relevance,w.kind,w.status,
                      e.project,e.summary,e.producer,e.perspective,
                      (SELECT count(*) FROM citations c WHERE c.entry=e.id) AS sources,
                      EXISTS(SELECT 1 FROM links l WHERE l.dst=e.id AND l.rel='supersedes') AS has_successor
-                 FROM wiki_cards w JOIN entries e ON e.id=w.entry WHERE """
+                 FROM wiki_cards w{access} JOIN entries e ON e.id=w.entry WHERE """
         rows = db.execute(sql+" AND ".join(query)+" ORDER BY "+sort+" LIMIT :limit",args)
         result = dict(type="topic_page",path=path,known=position,order=order,
                       counts_all_dates=counts,items=[],cursor=None)

@@ -96,6 +96,22 @@ class TestGraph(unittest.TestCase):
         self.assertEqual(self.g.browse(kind="idea",start=1_002_000,end=1_003_000)["items"][0]["id"],opposing)
         self.assertEqual(self.propose(c,links=[("branch",first)]),branch)
 
+    def test_disjoint_time_uses_real_citations_and_unique_pages(self):
+        a,b,c,d=[self.g.ingest(self.src(n,sid="evening" if n==9 else "morning")) for n in [1,2,3,9]]
+        both=self.propose(a,b,d)
+        single=self.propose(c)
+        def matches(**kwargs):
+            return [r["id"] for r in self.g.browse(topic=["life"],**kwargs)["items"]]
+        self.assertEqual(matches(start=1004000,end=1009000),[])
+        self.assertEqual(matches(start=1009000,session="morning"),[])
+        self.assertEqual(matches(start=1009000,session="evening"),[both])
+        self.assertEqual(matches(start=1001000,end=1004000),[both,single])
+        page=self.g.browse(start=1001000,end=1004000,topic=["life"],limit=1)
+        self.assertEqual(matches(start=1001000,end=1004000,after=page["cursor"]),[single])
+        self.g.review(a,actor="A",base=self.g.source(a)["revision"],text="Correction")
+        self.assertEqual(matches(start=1009000),[])
+        self.assertEqual(matches(start=1009000,known=page["known"]),[both])
+
     def test_stale_citations(self):
         s=self.g.ingest(self.src())
         e=self.propose(s)
