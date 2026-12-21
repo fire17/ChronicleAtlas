@@ -29,6 +29,7 @@ def options():
     prepare=sub.add_parser("prepare",help="Read the next bounded observation page without advancing")
     prepare.add_argument("--producer",required=True)
     sub.add_parser("compile",help="Submit a proposal page from stdin with a current ticket")
+    sub.add_parser("put-passage",help="Bind a local text embedding to current source revisions from stdin")
     for op in ("review","propose"):
         cmd=sub.add_parser(op)
         cmd.add_argument("payload",nargs="?",default="-",help="JSON object or - for stdin")
@@ -50,6 +51,11 @@ def fields(payload):
 
 
 def run(args):
+    if args.command=="put-passage":
+        from .passages import put
+        payload=fields("-")
+        with closing(Atlas(args.db)) as graph:
+            return put(graph,**payload)
     if args.command=="prepare":
         from .compiler import request
         with closing(readonly(args.db)) as graph:
