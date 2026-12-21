@@ -876,6 +876,7 @@ function settings(){
     '<section class="panel"><h2>'+icon('waveform')+t('תמלול במכשיר','On-device speech engine')+'</h2><p>'+t('הורדת המודלים דורשת חיבור לרשת. עיבוד ההקלטות מתבצע במכשיר.','The models require a network download. Speech processing runs on the device.')+'</p>'+
     (native?enginePanel():'<small>'+t('זמין באפליקציית Android','Available in the Android app')+'</small>')+'</section>'+
     (native&&state.bitrateKbps!==undefined&&state.segmentSeconds!==undefined?captureSettings():'')+
+    (native?backupPanel():'')+
     '<section class="panel"><h2>'+t('שפה ומקור מידע','Language and data')+'</h2><div class="actions">'+button('language',english?'עברית':'English','soft')+
     button('source',t('בחירת מקור','Choose source'),'soft')+'</div></section>';
 }
@@ -885,6 +886,44 @@ function enginePanel(){
     (engine.message?' · '+esc(engine.message):'')+'</p><div class="actions">'+
     (engine.state==='absent'||engine.state==='error'?button('install',t('הורדה למכשיר','Download to phone'),'soft'):'')+
     (engine.state==='ready'||engine.state==='error'?button('remove',t('הסרת המודלים','Remove models'),'soft danger'):'')+'</div></div>';
+}
+function backupStatus(){
+  const result=call('backupStatus',{},true);
+  return result.ok&&['off','choosing','copying','ready','unavailable','permission_lost'].includes(result.state)?result:null;
+}
+function backupPanel(){
+  const info=backupStatus();
+  if(!info)return '';
+  const labels={
+    off:t('כבוי','Off'),choosing:t('ממתין לבחירת תיקייה','Waiting for a folder'),
+    copying:t('מעתיק ובודק','Copying and checking'),ready:t('מופעל','On'),
+    unavailable:t('לא ניתן להשלים את הגיבוי','Backup unavailable'),permission_lost:t('אין גישה לתיקייה','Folder permission lost')
+  };
+  const enabled=!['off','choosing'].includes(info.state);
+  const summary=enabled?'<p>'+t('מקטעים שאומתו','Verified segments')+' · <bdi>'+Number(info.verified||0)+' ('+size(info.verifiedBytes||0)+')</bdi><br>'+
+    t('ממתינים','Pending')+' · '+Number(info.pending||0)+' · '+t('דולגו','Skipped')+' · '+Number(info.skipped||0)+'</p>'+
+    (info.lastVerifiedAt>0?'<small>'+t('אימות אחרון','Last verified')+' · '+displayDate(info.lastVerifiedAt)+' · <bdi>'+clock(info.lastVerifiedAt)+'</bdi></small>':'')+
+    '<small>'+(info.includeExisting?t('כולל הקלטות קודמות','Includes earlier recordings'):t('הקלטה פעילה והקלטות עתידיות בלבד','Active and future recordings only'))+'</small>':'';
+  return '<section class="panel" id="backup"><h2>'+icon('shield')+t('גיבוי שמע לתיקייה','Folder backup')+'</h2>'+
+    '<p role="status">'+labels[info.state]+'</p>'+summary+
+    '<p>'+t('הספק שתבחרו עשוי לסנכרן את השמע לענן. מחיקה מקומית וכיבוי הגיבוי משאירים עותקים בתיקייה.','Your folder provider may sync audio to the cloud. Local deletion and disabling backup leave existing copies in the folder.')+'</p>'+
+    (enabled?'<small>'+t('כדי לבחור תיקייה אחרת יש לכבות את הגיבוי ולהגדירו שוב.','To select a new folder, disable backup and set it up again.')+'</small>':'')+
+    '<div class="actions">'+(info.state==='off'?button('backupConsent',t('הגדרת גיבוי','Set up backup'),'soft'):'')+
+    (info.state==='unavailable'?button('retryBackup',t('ניסיון נוסף','Retry'),'soft'):'')+
+    (enabled?button('stopBackup',t('כיבוי גיבוי','Disable backup'),'soft danger'):'')+'</div></section>';
+}
+function refreshBackup(){
+  const section=$('#backup');
+  if(native&&section)section.outerHTML=backupPanel();
+}
+function backupConsent(){
+  popup('backup-consent',t('גיבוי שמע מחוץ לאפליקציה','Back up audio outside the app'),
+    '<p>'+t('רק מקטעי שמע סגורים שאומתו בעזרת SHA-256 יועתקו לתיקייה. הספק שתבחרו עשוי לסנכרן אותם מחוץ למכשיר.','Only sealed audio segments verified by SHA-256 are copied. Your selected provider may sync audio off this device.')+'</p>'+
+    '<p>'+t('העותקים נשארים אחרי מחיקה מקומית, תום תקופת השמירה או כיבוי הגיבוי. אין לאפליקציה דרך למחוק אותם.','Copies remain after local deletion, retention expiry or disabling backup. The app cannot remove them.')+'</p>'+
+    '<small>'+t('כברירת מחדל הגיבוי כולל הקלטה פעילה והקלטות עתידיות.','By default this includes the active recording and future recordings.')+'</small>'+
+    '<label class="check"><input type="checkbox" id="backup-existing">'+t('לכלול גם הקלטות קודמות','Include earlier recordings')+'</label>'+
+    '<div class="actions">'+button('chooseBackup',t('יש הסכמה, בחירת תיקייה','Agree and select folder'),'primary')+
+    button('close',t('ביטול','Cancel'),'soft')+'</div>');
 }
 function stopLocalAudio(){
   clipRequest?.abort();clipRequest=null;
@@ -1169,7 +1208,9 @@ function recordPopup(){
   if(!native){popup('record-demo',t('הקלטה במכשיר','Record on a phone'),'<p>'+t('זו הדגמה בדפדפן. אין שימוש במיקרופון. הקלטות פרטיות זמינות באפליקציה ל־Android.','This browser preview never uses your microphone. Use the Android app for private recording.')+'</p>'+button('demo',t('לשיחה לדוגמה','Explore demo'),'primary'));return}
   if(!recording()){
     const keep=state.retentionDays?state.retentionDays+' '+t('ימים','days'):t('עד למחיקה','until deleted');
+    const backup=backupStatus();
     popup('consent',t('הקלטה חדשה','New recording'),'<p>'+t('ההקלטה תישמר במכשיר ותמשיך גם כשהמסך כבוי.','Audio is saved to the phone and recording continues with the screen off.')+'</p>'+
+      (backup&&backup.state!=='off'?'<p>'+t('גיבוי לתיקייה הוגדר. עותקים עשויים להסתנכרן לענן ולהישאר לאחר מחיקה.','Folder backup configured. Copies may sync to the cloud and remain after deletion.')+'</p>':'')+
       '<p>'+t('שמירה','Retention')+' · '+keep+'</p><p>'+(engine.state==='ready'?t('תמלול אוטומטי במכשיר פעיל.','Local automatic transcription is on.'):processing())+'</p>'+
       '<p>'+t('יש לוודא שכל המשתתפים יודעים על ההקלטה ומסכימים לה.','Make sure everyone knows and agrees to be recorded.')+'</p>'+
       button('start',icon('mic')+t('יש הסכמה, התחלת הקלטה','Everyone agrees, start recording'),'record-start'));return;
@@ -1248,6 +1289,7 @@ function refresh(list=false){
 window.atlasEvent=(event)=>{
   if(typeof event==='string')try{event=JSON.parse(event)}catch{return}
   if(!event)return;
+  if(event.type==='backup'){refreshBackup();return}
   if(event.type==='integrity'&&event.report&&audits.has(event.id)){
     audits.set(event.id,event.report);
     for(const section of document.querySelectorAll('[data-audit]'))
@@ -1509,6 +1551,16 @@ function click(target){
     case 'bitrateKbps':case 'segmentSeconds':
       if(call('settings',{[action]:Number(value)}).ok)refresh(true);
       return;
+    case 'backupConsent':backupConsent();return;
+    case 'chooseBackup':{
+      if(!native||dialogMode!=='backup-consent')return;
+      const includeExisting=$('#backup-existing').checked;
+      close();call('chooseBackup',{consent:true,includeExisting});refreshBackup();return;
+    }
+    case 'stopBackup':
+      ask(t('כיבוי גיבוי','Disable backup'),t('התור יבוטל והגישה לתיקייה תוסר. עותקים קיימים וקבצים חלקיים עשויים להישאר אצל הספק.','This cancels queued copies and releases folder access. Existing copies and partial files may remain with the provider.'),t('כיבוי','Disable'),'disableBackup',true);
+      return;
+    case 'disableBackup':case 'retryBackup':close();call(action);refreshBackup();return;
     case 'install':ask(t('התקנת מודלים','Install models'),t('הורדה מ־GitHub ומ־Hugging Face, כ־191 MB.','Download about 191 MB from GitHub and Hugging Face.'),t('הורדה','Download'),'installEngine');return;
     case 'remove':ask(t('הסרת מודלים','Remove models'),t('תמלול נוסף ידרוש הורדה מחדש.','More processing will require another download.'),t('הסרה','Remove'),'removeEngine',true);return;
     case 'installEngine':case 'removeEngine':close();call(action);refresh(true);return;

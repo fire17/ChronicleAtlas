@@ -287,6 +287,7 @@ function fakeNative(){
   let recordings=[{id,startedAt:start,durationMs:210000,endedAt:start+211000,segments:9,bytes:400000,status:'interrupted',recovered:true,stopReason:'process_loss',signalWarnings:2,routeChanges:1}];
   let state={status:'idle',retentionDays:0,segmentSeconds:30,bitrateKbps:48,savedMs:0,freeBytes:1e9,level:.4};
   let engine={state:'absent',pending:0};
+  let backup={state:'off'};
   const versions=new Map();
   const notify=()=>setTimeout(()=>window.atlasEvent({type:'changed'}),25);
   window.calls=[];
@@ -318,6 +319,14 @@ function fakeNative(){
         res.items=subset.slice(r.offset,r.offset+r.limit);res.more=r.offset+r.limit<subset.length;break;
       }
       case 'engine':Object.assign(res,engine);break;
+      case 'backupStatus':Object.assign(res,backup);break;
+      case 'chooseBackup':
+        if(r.consent!==true||typeof r.includeExisting!=='boolean')throw Error('Expected backup consent');
+        backup={state:'copying',includeExisting:r.includeExisting,pending:2,verified:1,skipped:0};
+        setTimeout(()=>{backup={...backup,state:'unavailable',skipped:1};window.atlasEvent({type:'backup'})},30);
+        break;
+      case 'retryBackup':backup={...backup,state:'ready',verified:3,verifiedBytes:600000,lastVerifiedAt:start,skipped:0,pending:0};break;
+      case 'disableBackup':backup={state:'off'};break;
       case 'history':res.items=versions.get(r.id)||[rows.find(i=>i.id===r.id)];break;
       case 'review':{
         const n=rows.findIndex(i=>i.id===r.id);
@@ -456,6 +465,25 @@ async function nativeBridge(browser){
   assert.equal(await page.locator('[data-act="segmentSeconds"].active').getAttribute('data-value'),'10');
   assert.equal(await page.locator('[data-act="bitrateKbps"].active').getAttribute('data-value'),'32');
   await assertText(page,'.capture-options',/15 MB/);
+  await click(page,'backupConsent');
+  await assertText(page,'dialog',/sync audio off this device/);
+  await assertText(page,'dialog',/app cannot remove them/);
+  assert.equal(await page.locator('#backup-existing').isChecked(),false);
+  await dialogClick(page,'close');
+  assert.equal(await page.evaluate(()=>window.calls.some(c=>c.action==='chooseBackup')),false);
+  for(const includeExisting of [false,true]){
+    await click(page,'backupConsent');
+    if(includeExisting)await page.locator('#backup-existing').check();
+    await dialogClick(page,'chooseBackup');
+    assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.action==='chooseBackup').at(-1)),
+      {action:'chooseBackup',consent:true,includeExisting});
+    await click(page,'retryBackup');
+    await assertText(page,'#backup',/Verified segments · 3/);
+    await assertText(page,'#backup',includeExisting?/Includes earlier/:/Active and future/);
+    await click(page,'stopBackup');
+    await dialogClick(page,'disableBackup');
+    await assertText(page,'#backup',/Off/);
+  }
   await click(page,'install');await dialogClick(page,'installEngine');
   await assertText(page,'#engine',/Ready/);
   await nav(page,'library');

@@ -23,6 +23,7 @@ function request(url,{method='GET',headers={},data,route=''}={}){
 }
 
 module.exports=async function review(browser,dir,wav){
+  execFileSync('python3',['-B','ci/ui/adts_check.py'],{stdio:'inherit',timeout:30000});
   const src=path.join(dir,'review.jsonl'),snapshot=path.join(dir,'review.html');
   const manifest=path.join(dir,'parts.json'),basename='synthetic-source.wav',audio=path.join(dir,basename);
   const begin=Date.UTC(2026,7,1,7,35,22);

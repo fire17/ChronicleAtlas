@@ -14,12 +14,15 @@ import subprocess
 import sys
 import threading
 import wave
+import webbrowser
 from http.server import BaseHTTPRequestHandler
 
 if __package__:
     from . import atlas_html as atlas
+    from .adts import AdtsIndex
 else:
     import atlas_html as atlas
+    from adts import AdtsIndex
 
 MAX_MS = 22_000
 RATE = 16_000
@@ -158,35 +161,42 @@ class Audio:
         try:
             flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
             fd = os.open(part["basename"], flags, dir_fd=self.folder)
-            with os.fdopen(fd, "rb") as file:
+            with os.fdopen(fd, "rb", buffering=0) as file:
                 stamp = identity(file)
                 if stamp[2] != part["bytes"]:
                     raise ValueError
                 key = media_key(part)
-                if self.verified.get(key) != stamp:
+                previous, index = self.verified.get(key, (None, None))
+                if previous != stamp:
                     digest = hashlib.sha256()
+                    index = AdtsIndex()
                     while block := file.read(1024 * 1024):
                         digest.update(block)
+                        index.feed(block)
                     if digest.hexdigest() != part["sha256"] or identity(file) != stamp:
                         raise ValueError
-                    self.verified[key] = stamp
-                    file.seek(0)
-                wav = self.decode(file, start, length)
+                    if index.tail != b"":
+                        index = None  # No bytes of malformed input or other containers in the cache.
+                    self.verified[key] = stamp, index
+                offset, trim_us = index.seek(start) if index else (0, start * 1000)
+                file.seek(offset)
+                wav = self.decode(file, trim_us, length)
                 if identity(file) != stamp:
                     raise ValueError
                 return wav
         finally:
             self.lock.release()
 
-    def decode(self, file, start, length):
+    def decode(self, file, trim_us, length):
         # Pipe only. No filenames, URLs, playlists or inherited ffmpeg report settings.
         args = [self.ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "pipe",
                 "-format_whitelist", "aac,wav,mp3,flac,ogg,mov", "-threads", "1",
-                "-i", "pipe:0", "-map", "0:a:0", "-ss", f"{start}ms", "-t", f"{length}ms",
+                "-i", "pipe:0", "-map", "0:a:0", "-ss", f"{trim_us}us", "-t", f"{length}ms",
                 "-ar", str(RATE), "-ac", "1", "-f", "s16le", "-fs", str(MAX_MS * 32), "pipe:1"]
         pcm = subprocess.run(args, stdin=file, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              env={"LC_ALL": "C"}, check=True, timeout=60).stdout
-        if not 0 < len(pcm) <= length * 32 or len(pcm) % 2:
+        pcm = pcm[:length * 32]
+        if not pcm or len(pcm) % 2:
             raise ValueError
         output = io.BytesIO()
         with wave.open(output, "wb") as wav:
@@ -260,7 +270,16 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, "audio/wav", [wav])
 
 
-def serve(snapshot, manifest, folder):
+def launch(url):
+    try:
+        if webbrowser.open(url):
+            return
+    except (webbrowser.Error, OSError):
+        pass
+    print(url, flush=True)
+
+
+def serve(snapshot, manifest, folder, open_browser=False):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise ValueError
@@ -272,7 +291,11 @@ def serve(snapshot, manifest, folder):
             server.audio = Audio(directory, ffmpeg)
             server.host = f"127.0.0.1:{server.server_address[1]}"
             server.capability = "/" + secrets.token_urlsafe(32) + "/"
-            print("http://" + server.host + server.capability, flush=True)
+            url = "http://" + server.host + server.capability
+            if open_browser:
+                threading.Thread(target=launch, args=(url,), daemon=True).start()
+            else:
+                print(url, flush=True)
             server.serve_forever()
     finally:
         os.close(directory)
@@ -283,9 +306,11 @@ def main():
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("audio_directory", type=Path)
+    parser.add_argument("--open-browser", action="store_true",
+                        help="Open once in the default browser. Print the private URL only if launch fails.")
     args = parser.parse_args()
     try:
-        serve(args.snapshot, args.manifest, args.audio_directory)
+        serve(args.snapshot, args.manifest, args.audio_directory, args.open_browser)
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError, TypeError, OverflowError, RecursionError):

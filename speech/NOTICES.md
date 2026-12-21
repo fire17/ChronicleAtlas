@@ -44,3 +44,7 @@ The optional [encoder comparison](embedding_bench.py) loads the following unmodi
 ### Arabic transcription research
 
 The optional [Arabic comparison](arabic.py) uses Omar10lfc's [Arabic small INT8](https://huggingface.co/Omar10lfc/whisper-small-arabic-ct2-int8) and [Arabic large-v3-turbo INT8](https://huggingface.co/Omar10lfc/whisper-large-v3-turbo-arabic-ct2-int8). Both model cards specify [Apache License 2.0](licenses/Apache-2.0.txt). The runner copies each published feature extractor configuration into the format required by faster-whisper and leaves model weights unchanged. The model cards report a Common Voice benchmark. Training overlap with our development tests has not been ruled out.
+
+### FASTDIAR streaming research
+
+The optional CPU trial loads the upstream [Microsoft FASTDIAR v0.1.0 source](https://github.com/microsoft/fastdiar/tree/e7f9bbccf98865216f48a04868d74f1d53c8734e) under the [MIT license](licenses/FASTDIAR-MIT.txt), including the [Palabra.ai ReDimNet2 notice](licenses/FASTDIAR-NOTICE.txt). It verifies the [official small checkpoint](https://github.com/microsoft/fastdiar/releases/tag/v0.1.0) against the release asset's full SHA-256 and requests a local weights-only load. The release is distributed by the project. No separate model license was identified in the release notes. Neither weights nor third-party implementation are redistributed by Chronicle Atlas. The additional CPU packages, including the Silero VAD wheel, are specified in [fast-requirements.txt](fast-requirements.txt).

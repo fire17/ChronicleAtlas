@@ -1,0 +1,29 @@
+name: FASTDIAR small CPU trial
+on:
+  push:
+    paths: ['speech/fast_trial.py', '.github/workflows/speech-fastdiar.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  streaming:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: microsoft/fastdiar
+          ref: e7f9bbccf98865216f48a04868d74f1d53c8734e
+          persist-credentials: false
+          path: .ci-fastdiar
+          sparse-checkout: fastdiar
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: '3.11'}
+      - run: python -m pip install --no-cache-dir -r speech/requirements.txt -r speech/fast-requirements.txt
+      - run: python -m speech.fast_trial --allow-download | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '2'
+          PYTHONPATH: ${{ github.workspace }}/.ci-fastdiar

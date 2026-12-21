@@ -64,3 +64,21 @@ Use `--include-words` only when the recipient needs the original word-level hypo
 Open Source details, then Word timing and attribution. The excerpt stays separate from the model's token sequence. A warning appears when joining the tokens would change the original text. Each token can carry `text`, session-relative `start_ms` and `end_ms`, `speaker`, `attribution`, `candidates`, `overlap_ms`, `probability`, `review`, `cross_check`, `primary_speaker`, `secondary_speaker`, `primary_attribution` and `secondary_attribution`. Only allowlisted fields survive export.
 
 ASR probability describes word recognition. Speaker assignments, uncertain boundaries and model disagreements have separate labels. Missing timing stays missing. Candidate voices are never promoted to an identity. When verified media is available, a word can open an audio preview with up to 200 ms of neighboring context on each side, limited to its excerpt. No word timing is regenerated after a transcript edit.
+
+## Desktop review with short source clips
+
+An optional foreground process serves one read-only snapshot on this computer. Use a trusted Python 3.10 or newer, ffmpeg on PATH and a private browser window. This mode is for macOS or Linux. The existing HTML remains usable on its own.
+
+```sh
+python3 -B portable/review_server.py /private/atlas.html /private/parts.json /private/audio --open-browser
+```
+
+Leave the terminal open. Press Control-C to stop the service, then close the browser tab. Starting the service again creates a new random address. Without `--open-browser`, or when the browser cannot launch, the command prints the private URL once. Keep it out of screenshots, shared logs and chat. Anyone on the same machine who has the address can view the snapshot while the service is running. A browser may keep browsing history, and closing the server does not clear data already loaded by an open tab.
+
+The supplied HTML must be a direct Atlas export. The server reads and validates the embedded JSON lines, rebuilding the viewer in memory using code from this checkout. It ignores executable content in the supplied file. If the HTML includes media metadata it must match the supplied parts manifest. A snapshot without embedded media metadata can use the supplied manifest directly. Each playable excerpt needs a matching session and part, a part-relative offset and a positive start-to-end interval.
+
+Choose Local audio on an excerpt, or an individual word in Source details. The process binds to `127.0.0.1` on an ephemeral port. It accepts only the private page and same-origin clip requests for existing excerpt anchors and word indices. Requests cannot specify a path or custom time interval. There is no directory listing, microphone permission, telemetry, request log, media export or on-disk conversion cache. The browser receives a mono 16 kHz WAV preview of up to 22 seconds, derived from the selected source. Word previews are limited to 20 seconds including at most 200 ms of adjacent context on each side, within the excerpt.
+
+The server opens a manifest basename directly inside the selected directory and rejects symlinks, non-regular files, size mismatches and digest mismatches. On first use it scans the whole part for SHA-256 verification. An in-memory digest result is reusable while the device, inode, length, modification and change times are unchanged. A later change requires verification again. Keep original files and trusted metadata private and stable while using this viewer.
+
+For ordinary single-unit AAC-LC ADTS streams the hash scan also records sparse byte positions every 128 frames, enabling late clips with a short decoder warm-up. AAC, WAV, MP3, FLAC, Ogg and MOV-family input are allowed through a restricted pipe. Some containers need seekable input, and other formats can require decoding from the beginning. A decode taking more than 60 seconds fails. Use the file-based reader or the displayed timestamp in an external player if the clip cannot be prepared.
