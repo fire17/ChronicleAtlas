@@ -131,6 +131,10 @@ def read_manifest(path):
     if path.stat().st_size > 4 * 1024 * 1024:
         raise ValueError("media manifest too large")
     records = json.loads(path.read_text(encoding="utf-8-sig"))
+    return validate_manifest(records)
+
+
+def validate_manifest(records):
     if not isinstance(records, list):
         raise ValueError("expected an array of media parts")
     result = []
@@ -141,7 +145,7 @@ def read_manifest(path):
             raise ValueError("invalid media record")
         record = {k: item[k] for k in sorted(fields)}
         name = record["basename"]
-        if not isinstance(name, str) or not name or any(c in name for c in "/\\\x00"):
+        if not isinstance(name, str) or name in ("", ".", "..") or any(c in name for c in "/\\\x00"):
             raise ValueError("media records require basenames only")
         if not isinstance(record["sessionId"], str) or not valid_part(record["part"]):
             raise ValueError("invalid session or part")
@@ -159,14 +163,14 @@ def read_manifest(path):
     return result
 
 
-def html_start(out, scripts, styles, with_audio):
+def html_start(out, scripts, styles, with_audio, *, local_clips=False):
     for text in scripts:
         if "</script" in text.lower():
             raise ValueError("unsafe script template")
     if "</style" in styles.lower():
         raise ValueError("unsafe stylesheet template")
     policy = ("default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; "
-              "connect-src 'none'; frame-src 'none'; worker-src 'none'; "
+              "connect-src " + ("'self'" if local_clips else "'none'") + "; frame-src 'none'; worker-src 'none'; "
               "media-src " + ("blob:" if with_audio else "'none'") + "; "
               "style-src " + hash_source(styles) + "; style-src-attr 'unsafe-inline'; "
               "script-src " + " ".join(map(hash_source, scripts)))
@@ -178,6 +182,7 @@ def html_start(out, scripts, styles, with_audio):
     out.write('<body><header id="header"></header><main id="main"></main><nav id="nav"></nav>')
     out.write('<dialog id="modal"></dialog><div id="toast" role="status"></div>\n')
     out.write('<noscript>JavaScript is required for the offline viewer.</noscript>\n')
+    return policy
 
 
 def rows_to_html(src, out, include_words=False):

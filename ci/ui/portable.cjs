@@ -132,6 +132,7 @@ module.exports=async browser=>{
     assert.throws(()=>run('--force'),e=>/invalid evidence record/.test(e.message)&&!e.message.includes('sensitive-sentinel'));
     assert.ok(fs.readFileSync(html).includes('safe'));
     assert.deepEqual(errors,[]);
+    await require('./review.cjs')(browser,dir,wav);
   }finally{
     await page.close();
     fs.rmSync(dir,{recursive:true,force:true});

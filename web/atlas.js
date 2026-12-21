@@ -48,7 +48,7 @@ const tool=(action,glyph,name,cls='',attrs='')=>button(action,icon(glyph),'icon 
 const active=(v)=>v?' active':'';
 const flag=(v)=>'aria-pressed="'+!!v+'"';
 let sample=archive||createAtlasDemo(english),source=archive?'file':native?'device':'demo',imported=[];
-let whole=false,indexPage=0,displayStart=0,displayEnd=0,playingUrl=null;
+let whole=false,indexPage=0,displayStart=0,displayEnd=0,playingUrl=null,clipRequest=null;
 let page='map',focus=native?Date.now():sample.pivot,scale=2,cumulative=false,topic=[],treeView=false;
 let related=[];
 let treePage=0,treeKey='';
@@ -886,17 +886,22 @@ function enginePanel(){
     (engine.state==='absent'||engine.state==='error'?button('install',t('הורדה למכשיר','Download to phone'),'soft'):'')+
     (engine.state==='ready'||engine.state==='error'?button('remove',t('הסרת המודלים','Remove models'),'soft danger'):'')+'</div></div>';
 }
-function close(){
-  if(dialogMode==='player'&&native)call('pausePlayback',{},true);
+function stopLocalAudio(){
+  clipRequest?.abort();clipRequest=null;
   if(playingUrl){
     modal.querySelector('audio')?.pause();
     URL.revokeObjectURL(playingUrl);playingUrl=null;
   }
+}
+function close(){
+  if(dialogMode==='player'&&native)call('pausePlayback',{},true);
+  stopLocalAudio();
   dialogMode='';if(modal.open)modal.close();else modal.removeAttribute('open');
   reviewRow=null;modal.replaceChildren();
   if(deferredData&&!drag)render();
 }
 function popup(mode,title,html){
+  stopLocalAudio();
   if(dialogMode==='player'&&mode!=='player')call('pausePlayback',{},true);
   dialogMode=mode;
   modal.innerHTML='<div class="row dialog-head"><h2 id="dialog-title">'+title+'</h2>'+tool('close','close',t('סגירה','Close'))+'</div>'+html;
@@ -1130,7 +1135,7 @@ function playWord(row,index){
     player(row.sessionId,span.from,span.to);return;
   }
   if(archive?.media(row)&&Number.isFinite(row.partOffsetMs))localAudio({...row,
-    partOffsetMs:row.partOffsetMs+span.from-row.offsetMs,endAt:row.startedAt+span.to-span.from},true);
+    partOffsetMs:row.partOffsetMs+span.from-row.offsetMs,endAt:row.startedAt+span.to-span.from},true,index);
 }
 function excerptTime(start,end){
   const interval=Number.isSafeInteger(end)&&end>start;
@@ -1289,9 +1294,34 @@ function move(steps){
 function jump(ms,unit){
   focus=ms;scale=unit;showAll=false;whole=false;render();
 }
-function localAudio(row,clip=false){
+async function verifiedExcerpt(row,wordIndex){
+  popup('local-audio',t('קטע שמע מקומי','Local audio clip'),
+    '<p>'+t('היסט בחלק המקורי','Original part offset')+' · <bdi>'+withMs(row.partOffsetMs)+'</bdi></p>'+
+    '<p id="media-status" role="status"></p><audio controls hidden></audio>');
+  const status=$('#media-status'),audio=modal.querySelector('audio');
+  status.textContent=t('המחשב בודק את קובץ המקור ומכין קטע קצר…','Verifying the source and preparing a short clip on this computer…');
+  clipRequest=new AbortController();
+  const request=clipRequest;
+  const failed=()=>{if(status.isConnected)status.textContent=t('לא ניתן לאמת או לנגן את הקטע. בדקו את קובץ המקור ואת השרת המקומי.','Could not verify or play this clip. Check the original file and the local server.')};
+  try{
+    const clip=await window.AtlasClip(row.anchor,wordIndex,request.signal);
+    if(!status.isConnected||request.signal.aborted)return;
+    playingUrl=URL.createObjectURL(clip);
+    audio.onerror=failed;
+    audio.onloadedmetadata=()=>{
+      if(!status.isConnected)return;
+      audio.hidden=false;
+      status.textContent=t('קובץ המקור תואם. קטע של עד 22 שניות.','Source file matches. Clip limited to 22 seconds.');
+      audio.play().catch(()=>{}); // Some browsers require a second gesture. Native controls remain visible.
+    };
+    audio.src=playingUrl;
+  }catch{failed()}
+  finally{if(clipRequest===request)clipRequest=null}
+}
+function localAudio(row,clip=false,wordIndex){
   const match=archive?.media(row);
   if(!match||!Number.isFinite(row.partOffsetMs))return;
+  if(typeof window.AtlasClip==='function'){verifiedExcerpt(row,wordIndex);return}
   popup('local-audio',t('האזנה לקובץ מקומי','Listen to local audio'),
     '<p>'+t('לבחירה ידנית של קובץ המקור. שם הקובץ, הגודל וערך SHA-256 ייבדקו בדפדפן לפני ההשמעה.','Choose the original file. The browser checks its name, size and SHA-256 digest before playback.')+'</p>'+
     '<code>'+esc(match.basename)+'</code><p><bdi>'+size(match.bytes)+' · '+duration(row.partOffsetMs)+'.'+String(row.partOffsetMs%1000).padStart(3,'0')+'</bdi></p>'+
