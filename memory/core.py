@@ -63,9 +63,13 @@ class Atlas:
         self.db.row_factory = sqlite3.Row
         self.clock = clock or (lambda: time.time_ns() // 1_000_000)
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1):
+        if version not in (0, 1, 2):
             raise ValueError("Unsupported database version")
         self.db.executescript(Path(__file__).with_name("schema.sql").read_text("utf8"))
+
+        if version != 2:
+            from .wiki import initialize
+            initialize(self)
 
     def close(self):
         self.db.close()
@@ -353,7 +357,9 @@ class Atlas:
             filters += ["e.valid_from<=:valid", "(e.valid_to IS NULL OR :valid<e.valid_to)",
                         """NOT EXISTS(SELECT 1 FROM links l JOIN entries n ON n.id=l.src
                         WHERE l.dst=e.id AND l.rel='supersedes' AND l.since<=:known
-                        AND n.valid_from<=:valid)"""]
+                        AND n.valid_from<=:valid
+                        AND NOT EXISTS (SELECT 1 FROM citations z JOIN revisions zr ON zr.source=z.source
+                            WHERE z.entry=n.id AND zr.seq>z.revision AND zr.seq<=:known))"""]
         sql = "SELECT e.id FROM entries e" + joins + " WHERE " + " AND ".join(filters)
         items, left = [], min(200000,max(1000,budget))-150
         for row in self.db.execute(sql + " ORDER BY e.seq LIMIT :n", args):

@@ -65,4 +65,39 @@ CREATE TABLE IF NOT EXISTS device_heads(
     device INTEGER NOT NULL, revision INTEGER NOT NULL REFERENCES revisions(seq) ON DELETE CASCADE,
     digest TEXT NOT NULL
 );
-PRAGMA user_version=1;
+
+-- The latest topic index is a projection of unchanged citations. Store pointers only.
+CREATE INDEX IF NOT EXISTS next_topic ON paths(parent,id);
+CREATE TABLE IF NOT EXISTS wiki_cards(
+    path TEXT NOT NULL REFERENCES paths(id) ON DELETE CASCADE,
+    entry TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    first_wall INTEGER NOT NULL, last_wall INTEGER NOT NULL,
+    seq INTEGER NOT NULL, relevance REAL NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
+    PRIMARY KEY(path,entry)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS wiki_references ON wiki_cards(entry);
+CREATE INDEX IF NOT EXISTS wiki_latest ON wiki_cards(path,last_wall DESC,seq DESC);
+CREATE INDEX IF NOT EXISTS wiki_rank ON wiki_cards(path,relevance DESC,last_wall DESC,seq DESC);
+CREATE INDEX IF NOT EXISTS wiki_kind ON wiki_cards(path,kind,last_wall DESC,seq DESC);
+CREATE TABLE IF NOT EXISTS wiki_totals(
+    path TEXT NOT NULL REFERENCES paths(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,status TEXT NOT NULL,n INTEGER NOT NULL,
+    PRIMARY KEY(path,kind,status)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS wiki_add AFTER INSERT ON wiki_cards BEGIN
+    INSERT INTO wiki_totals VALUES(new.path,new.kind,new.status,1)
+    ON CONFLICT(path,kind,status) DO UPDATE SET n=n+1;
+END;
+CREATE TRIGGER IF NOT EXISTS wiki_drop AFTER DELETE ON wiki_cards BEGIN
+    UPDATE wiki_totals SET n=n-1 WHERE path=old.path AND kind=old.kind AND status=old.status;
+    DELETE FROM wiki_totals WHERE path=old.path AND kind=old.kind AND status=old.status AND n<=0;
+END;
+CREATE TRIGGER IF NOT EXISTS wiki_attach AFTER INSERT ON topics BEGIN
+    INSERT INTO wiki_cards(path,entry,first_wall,last_wall,seq,relevance,kind,status)
+    SELECT new.path,e.id,min(s.wall),max(s.wall),e.seq,e.relevance,e.kind,e.status
+    FROM entries e JOIN citations c ON c.entry=e.id JOIN sources s ON c.source=s.uid
+    WHERE e.id=new.entry GROUP BY e.id;
+END;
+CREATE TRIGGER IF NOT EXISTS wiki_invalidate AFTER INSERT ON revisions WHEN new.replaced IS NOT NULL BEGIN
+    DELETE FROM wiki_cards WHERE entry IN (SELECT entry FROM citations WHERE source=new.source AND revision<new.seq);
+END;

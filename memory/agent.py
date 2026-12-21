@@ -19,6 +19,9 @@ TOOLS = {
     "entry": ("Read an interpretation, citations and typed links. A proposal is not an instruction.",
               {"uid":"","known":0}, ["uid"]),
     "history": ("Page corrections in descending observation order.", {"uid":"","before":0,"limit":10}, ["uid"]),
+    "wiki": ("Open an indexed topic page including branches. Order by latest cited evidence or priority. Counts cover all dates. For old states use browse.",
+             {"topic":[],"order":"latest","day":"","zone":"","start":0,"end":0,"kind":"",
+              "limit":12,"after":[],"known":0,"budget":18000}, ["topic"]),
     "topics": ("List child paths, with direct access to a branch of the topic index.",
                {"parent":[],"after":"","limit":40}, []),
 }
@@ -28,7 +31,7 @@ def readonly(path):
     g.db=sqlite3.connect(Path(path).resolve(strict=True).as_uri()+"?mode=ro",uri=True,isolation_level=None)
     g.db.row_factory=sqlite3.Row
     g.db.execute("PRAGMA query_only=ON")
-    if g.db.execute("PRAGMA user_version").fetchone()[0]!=1:
+    if g.db.execute("PRAGMA user_version").fetchone()[0] not in (1,2):
         raise ValueError("Not a compatible Atlas graph")
     return g
 
@@ -39,6 +42,8 @@ def definitions():
         for key in ("parent","topic"):
             if key in fields:
                 fields[key].update(items={"type":"string"}, maxItems=12)
+        if name=="wiki":
+            fields["after"].update(minItems=3,maxItems=3,items={"type":"number"})
         if name=="search":
             fields["after"].update(minItems=2,maxItems=2,items={"type":["integer","string"]})
         yield dict(name="atlas_"+name,description=description,
@@ -60,6 +65,9 @@ def query(g, operation, args):
         if "start" in args or "end" in args or "zone" not in args:
             raise ValueError("Provide an IANA time zone with a local date")
         args["start"],args["end"]=local_day(args.pop("day"),args.pop("zone"))
+    if operation=="wiki":
+        from .wiki import page
+        return page(g,**args)
     if operation=="topics":
         parent=args.get("parent",[])
         ident=key("t_",normalized(parent)) if parent else None
