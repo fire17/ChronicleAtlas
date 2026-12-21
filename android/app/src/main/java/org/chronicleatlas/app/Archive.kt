@@ -14,7 +14,7 @@ import java.util.UUID
 // Some Android filesystems do not support fsync on directories.
 private fun File.syncDirectory() {
     runCatching {
-        val fd = Os.open(path, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+        val fd = Os.open(path, OsConstants.O_RDONLY, 0)
         try { Os.fsync(fd) } finally { Os.close(fd) }
     }
 }

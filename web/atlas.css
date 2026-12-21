@@ -288,3 +288,19 @@ label{display:block;color:var(--muted);font-size:14px}
 #silence{color:var(--coral)}
 .meta strong,.tags .tag{max-width:100%;overflow-wrap:anywhere}
 @media(max-width:400px){.paging,.paging .soft{font-size:11.5px}.paging .soft{padding:0 7px}}
+.live-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#172a2d;border:1px solid #365150;border-radius:13px;padding:5px 14px;margin-bottom:12px}
+.live-bar small{flex:1}
+.live-bar bdi{font:13px var(--mono)}
+.live-bar .ico{color:var(--coral)}
+.live-bar .toggle{flex:none}
+.welcome{max-width:425px;padding:16px 21px;gap:8px}
+.welcome p{font-size:14px}
+.welcome h2{color:var(--text)}
+.welcome>.ico{color:var(--gold)}
+.welcome .actions{justify-content:center;margin-top:5px}
+.modal-status{background:#3c3029;color:#ffbd9c;padding:8px 12px;border-radius:10px}
+#queue{display:block;margin:16px 0}
+@media(max-width:420px){.live-bar{padding:5px 9px;gap:7px}.live-bar small,.live-bar .toggle{font-size:11px}.live-bar .ico{width:15px}.live-bar bdi{font-size:12px}}
+.relation{--ink:var(--mint)}
+.relation .count{font-size:12px}
+.crumbs .link .ico{width:13px}

@@ -192,7 +192,7 @@ function fakeNative(){
       case 'stop':state.status='idle';state.id=null;notify();break;
       case 'play':state.playback={id:r.id,offsetMs:r.offsetMs,playing:true};break;
       case 'pausePlayback':if(state.playback)state.playback.playing=false;break;
-      case 'export':case 'exportEvidence':case 'importEvidence':case 'process':break;
+      case 'export':case 'exportTimeline':case 'exportEvidence':case 'importEvidence':case 'process':break;
       case 'delete':recordings=[];break;
       default:throw Error('Unexpected action '+r.action);
     }
@@ -222,6 +222,12 @@ async function nativeBridge(browser){
   await assertText(page,'#saved',/00:00:10/);
   await assertText(page,'#silence',/No microphone signal/);
   await page.screenshot({path:path.join(dir,'simulated-recording.png')});
+  await dialogClick(page,'openLive');
+  await assertText(page,'.live-bar',/No microphone signal/);
+  assert.equal(await page.locator('[data-act="followLive"]').getAttribute('aria-pressed'),'true');
+  await click(page,'followLive');
+  assert.equal(await page.locator('[data-act="followLive"]').getAttribute('aria-pressed'),'false');
+  await nav(page,'record');
   await dialogClick(page,'pause');await dialogClick(page,'resume');await dialogClick(page,'stop');
   await page.waitForSelector('.session');
   await nav(page,'prefs');
@@ -233,7 +239,7 @@ async function nativeBridge(browser){
   await nav(page,'library');
   await click(page,'sessionTranscript');await assertText(page,'.filters',/One recording/);
   await nav(page,'library');
-  for(const key of ['process','export','exportEvidence','importEvidence']){
+  for(const key of ['process','export','exportTimeline','exportEvidence','importEvidence']){
     await click(page,'sessionTools');await dialogClick(page,key);
   }
   await click(page,'sessionTools');await dialogClick(page,'removeSession');
@@ -241,7 +247,7 @@ async function nativeBridge(browser){
   await dialogClick(page,'delete');
   assert.equal(await page.locator('.session').count(),0);
   const calls=await page.evaluate(()=>window.calls.map(c=>c.action));
-  for(const key of ['settings','installEngine','pause','resume','stop','delete','export','process','importEvidence','exportEvidence','pausePlayback'])
+  for(const key of ['settings','installEngine','pause','resume','stop','delete','export','exportTimeline','process','importEvidence','exportEvidence','pausePlayback'])
     assert.ok(calls.includes(key),key);
   await page.close();
 }

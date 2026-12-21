@@ -17,7 +17,9 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.zip.ZipInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
@@ -151,6 +153,7 @@ class CaptureTest {
             assertEquals(inspected.frames, chunk.frames)
             assertEquals(inspected.bytes.toLong(), chunk.file.length())
         }
+        verifyTimeline(id, segments)
         ok("play", "id" to id, "offsetMs" to 29_750)
         await("playback crossing a segment boundary") {
             (ok("state").optJSONObject("playback")?.optLong("offsetMs") ?: 0L) >= 30_400L
@@ -159,6 +162,36 @@ class CaptureTest {
         assertFalse(ok("state").getJSONObject("playback").getBoolean("playing"))
         ok("delete", "id" to id)
         assertFalse(Archive.dir(ctx, id).exists())
+        assertFalse(File(Archive.dir(ctx, id).parentFile, ".$id.deleting").exists())
+    }
+
+    private fun verifyTimeline(id: String, segments: List<Segment>) {
+        val bytes = ByteArrayOutputStream()
+        val raw = ByteArrayOutputStream()
+        Timeline.write(bytes, id, segments, true)
+        Timeline.write(raw, id, segments, false)
+        ZipInputStream(bytes.toByteArray().inputStream()).use { zip ->
+            assertEquals("timeline.json", zip.nextEntry.name)
+            val manifest = JSONObject(zip.readBytes().toString(Charsets.UTF_8))
+            assertEquals("chronicle.timeline.v1", manifest.getString("schema"))
+            assertEquals(id, manifest.getString("sessionId"))
+            assertEquals(raw.size().toLong(), manifest.getLong("bytes"))
+            val rows = manifest.getJSONArray("segments")
+            assertEquals(segments.size, rows.length())
+            var cursor = 0L
+            segments.forEachIndexed { i, chunk ->
+                val item = rows.getJSONObject(i)
+                assertEquals(cursor, item.getLong("byteOffset"))
+                assertEquals(chunk.startedAt, item.getLong("startedAt"))
+                assertEquals(chunk.offsetMs, item.getLong("offsetMs"))
+                assertEquals(chunk.startFrame, item.getLong("startFrame"))
+                cursor += item.getLong("bytes")
+            }
+            assertEquals(raw.size().toLong(), cursor)
+            assertEquals("recording.aac", zip.nextEntry.name)
+            assertArrayEquals(raw.toByteArray(), zip.readBytes())
+            assertNull(zip.nextEntry)
+        }
     }
 
     @Test fun tornFrameRecoveryAndRetention() {
@@ -183,5 +216,6 @@ class CaptureTest {
         Archive.write(dir, recovered)
         Archive.maintain(ctx)
         assertFalse(dir.exists())
+        assertFalse(File(dir.parentFile, ".$id.deleting").exists())
     }
 }

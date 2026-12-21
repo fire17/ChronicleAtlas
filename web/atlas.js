@@ -43,13 +43,21 @@ const active=(v)=>v?' active':'';
 const flag=(v)=>'aria-pressed="'+!!v+'"';
 let sample=createAtlasDemo(english),source=native?'device':'demo',imported=[];
 let page='map',focus=native?Date.now():sample.pivot,scale=2,cumulative=false,topic=[],treeView=false;
+let related=[];
 let pickedKind='',project='',query='',speaker='',relevance=0,onlySession='',showAll=false;
 let state={status:'idle',retentionDays:0},sessions=[],engine={state:'absent'},items=[],allItems=[],more=false;
 let lastError='',bridgeError='',timer,dialogMode='',selectedSession='',nextFrame=null;
 let awaitingStart=false,offset=0,windowKey='',deferredData=false;
 const pageSize=100;
+let liveFollow=false,seenFrame=0;
 const modal=$('#modal');
 function toast(message){
+  if(modal.open){
+    let banner=modal.querySelector('.modal-status');
+    if(!banner){banner=document.createElement('p');banner.className='modal-status';banner.setAttribute('role','status');modal.append(banner)}
+    banner.textContent=message;
+    return;
+  }
   clearTimeout(timer);$('#toast').textContent=message;$('#toast').classList.add('open');
   timer=setTimeout(()=>$('#toast').classList.remove('open'),4100);
 }
@@ -73,6 +81,12 @@ function shift(instant,unit,steps){
 }
 function frame(ms=focus,unit=scale){
   const d=new Date(ms);
+  if(unit<2){
+    // Preserve the actual UTC offset of the selected instant during a repeated local hour.
+    const length=unit?3600000:60000,zone=d.getTimezoneOffset()*60000;
+    const start=Math.floor((ms-zone)/length)*length+zone;
+    return [start,start+length];
+  }
   if(unit===4)d.setMonth(0);
   if(unit>=3)d.setDate(1);
   if(unit>=2)d.setHours(0);
@@ -123,13 +137,14 @@ function loadItems(){
   allItems=found.sort((a,b)=>a.startedAt-b.startedAt);
   items=allItems.filter(i=>(!pickedKind||i.kind===pickedKind)&&(!speaker||voiceKey(i)===speaker)&&
     (!project||i.project===project)&&(!relevance||(i.relevance??-1)>=relevance)&&
-    (!topic.length||i.topics.some(p=>matches(p,topic))));
+    (!topic.length||i.topics.some(p=>matches(p,topic)))&&
+    (!related.length||i.topics.some(p=>matches(p,related))));
 }
 function clearFilters(){
-  topic=[];pickedKind='';project='';speaker='';query='';relevance=0;showAll=false;onlySession='';offset=0;
+  topic=[];related=[];pickedKind='';project='';speaker='';query='';relevance=0;showAll=false;onlySession='';offset=0;
 }
 function changeSource(next){
-  source=next;scale=2;clearFilters();cumulative=false;
+  source=next;scale=2;clearFilters();cumulative=false;liveFollow=false;
   focus=source==='demo'?sample.pivot:source==='file'?imported.at(-1)?.startedAt||Date.now():Date.now();page='map';render();
 }
 const recording=()=>state.status!=='idle';
@@ -157,10 +172,22 @@ function render(){
   else if(page==='prefs')$('#main').innerHTML=settings();
   else {
     loadItems();
-    $('#main').innerHTML='<div id="overview">'+periodHeader()+pagination()+'<div class="instruments '+(page==='transcript'?'compact':'')+'">'+
+    $('#main').innerHTML='<div id="overview">'+periodHeader()+liveBar()+pagination()+'<div class="instruments '+(page==='transcript'?'compact':'')+'">'+
       (page==='map'?graphPanel():'')+dialPanel()+'</div></div><section id="readings">'+readings()+'</section>';
   }
   refreshRealtime();
+}
+function processing(){
+  if(engine.state==='ready')return t('מקטעים בתור לתמלול','Segments queued')+' · '+Number(engine.pending||0);
+  if(engine.state==='loading')return t('המודלים בהכנה','Preparing models');
+  if(engine.state==='error')return t('התמלול דורש בדיקה','Check speech settings');
+  return t('שמע בלבד · התמלול כבוי','Audio only · transcription off');
+}
+function liveBar(){
+  if(source!=='device'||!recording())return '';
+  return '<div class="live-bar">'+button('record',icon('waveform')+'<bdi id="live-saved">'+duration(state.savedMs)+'</bdi>','link')+
+    '<small id="processing">'+processing()+'</small>'+
+    button('followLive',t('מעקב חי','Follow live')+'<i class="switch"></i>','toggle'+active(liveFollow),flag(liveFollow))+'</div>';
 }
 function pagination(){
   if(!offset&&!more)return '';
@@ -203,6 +230,28 @@ function tree(rows,branch=[],depth=0){
   }).join('');
 }
 const radial=(x,y,r,angle)=>[+(x+r*Math.sin(angle)).toFixed(2),+(y-r*Math.cos(angle)).toFixed(2)];
+// An arc always represents at least one shared excerpt. A thread must be inspectable, never decorative.
+function sharedEdges(branches,positions){
+  if(related.length)return '';
+  const links=[];
+  for(let a=0;a<branches.length;a++)for(let b=a+1;b<branches.length;b++){
+    const pair=[branches[a][0],branches[b][0]];
+    const count=items.filter(row=>pair.every(name=>row.topics.some(p=>matches(p,[...topic,name])))).length;
+    if(count)links.push({a,b,pair,count});
+  }
+  return links.sort((x,y)=>y.count-x.count).slice(0,3).map(({a,b,pair,count})=>{
+    const [x,y]=positions[a],[u,v]=positions[b];
+    const mx=(x+u)/2,my=(y+v)/2;
+    const distance=Math.max(1,Math.hypot(u-x,v-y));
+    const away=(v-y)*(mx-250)+(x-u)*(my-160)>0?1:-1;
+    const bend=Math.hypot(mx-250,my-160)<65?181:45;
+    const cx=mx+(v-y)/distance*bend*away,cy=my+(x-u)/distance*bend*away;
+    const label=pair.join(' + ')+' · '+count;
+    return '<g class="node relation" role="button" tabindex="0" aria-label="'+esc(label)+'" data-act="relation" data-path="'+esc(JSON.stringify(pair))+'"><title>'+esc(label)+'</title>'+
+      '<path d="M'+x+' '+y+' Q'+cx+' '+cy+' '+u+' '+v+'" fill="none" stroke="#9bcfc3" stroke-dasharray="4 6" stroke-width="1.5" opacity=".7"/>'+
+      '<g transform="translate('+((mx+cx)/2)+' '+((my+cy)/2)+')"><circle r="19" fill="transparent"/><circle r="11" class="orb"/><text y="4" class="count">'+count+'</text></g></g>';
+  }).join('');
+}
 function chart(){
   const branches=children(items,topic);
   if(!items.length)return emptyReadings();
@@ -238,7 +287,7 @@ function chart(){
     '<defs>'+palette.map((c,i)=>'<radialGradient id="aura'+i+'"><stop stop-color="'+c+'" stop-opacity=".64"/><stop offset="1" stop-color="'+c+'" stop-opacity="0"/></radialGradient>').join('')+'</defs>'+
     '<g fill="#c7ebe9">'+stars+'</g><g stroke="#6c9da3" stroke-opacity=".24" fill="none">'+
     [65,113,151,201].map((r,i)=>'<circle cx="250" cy="160" r="'+r+'" stroke-dasharray="'+(i%2?'1 5':'0')+'"/>').join('')+
-    '<path d="M250 4v312M10 160h480" stroke-dasharray="8 6"/>'+paths+'</g>'+nodes+
+    '<path d="M250 4v312M10 160h480" stroke-dasharray="8 6"/>'+paths+'</g>'+sharedEdges(branches.slice(0,6),positions)+nodes+
     '<g class="node hub" role="button" tabindex="0" data-act="evidence" aria-label="'+t('קריאת קטעי המקור','Read source excerpts')+'" transform="translate(250 160)">'+
     '<circle r="54" fill="url(#aura0)"/><circle r="46" fill="none" stroke="#eabb70" stroke-width="3" stroke-dasharray="1 5"/><circle class="orb" r="39"/>'+
     '<text y="3" class="total">'+items.length+'</text><text y="21" class="unit">'+esc(short(center,8))+'</text></g></svg>'+
@@ -246,7 +295,8 @@ function chart(){
 }
 function graphPanel(){
   return '<section class="chart"><div class="chart-tools"><div class="crumbs">'+
-    (topic.length?button('rootTopic',t('הכול','All'),'link')+topic.map((part,i)=>'<span>·</span>'+button('branch',esc(short(part)),i===topic.length-1?'last':'link',attrPath(topic.slice(0,i+1)))).join(''):
+    (topic.length?button('rootTopic',t('הכול','All'),'link')+topic.map((part,i)=>'<span>·</span>'+button('branch',esc(short(part)),i===topic.length-1?'last':'link',attrPath(topic.slice(0,i+1)))).join('')+
+    (related.length?button('clearRelated','+ '+esc(short(related.at(-1)))+icon('close'),'link'):''):
     '<span class="subtle">'+t('בחירת נושא מציגה מקורות','Select a topic to trace its sources')+'</span>')+'</div>'+
     tool('tree',treeView?'map':'list',treeView?t('מפה','Map'):t('היררכיית נושאים','Topic hierarchy'),'thin')+'</div>'+
     '<div class="sky">'+chart()+'</div><div class="chart-foot"><span>'+icon('layers')+children(items,topic).length+' '+t('נושאים','topics')+'</span>'+
@@ -301,22 +351,25 @@ function dialPanel(){
     '<div class="rotor-hint">'+icon('reset')+t('סיבוב בזמן','Turn to travel')+'</div></div>':'')+scaleControls()+'</section>';
 }
 function timeline(){
-  const [from,to]=frame(),bars=Array(72).fill(0);
-  for(const i of items)if(i.startedAt>=from&&i.startedAt<to)bars[Math.floor((i.startedAt-from)/(to-from)*bars.length)]++;
+  const [from,to]=frame(),bars=Array(72).fill(0),points=[];
+  for(const i of items)if(i.startedAt>=from&&i.startedAt<to){
+    const idx=Math.floor((i.startedAt-from)/(to-from)*bars.length);
+    bars[idx]++;points[idx]??=i.startedAt;
+  }
   const high=Math.max(1,...bars),first=items.find(i=>i.startedAt>=from);
   const labels=scale===4?[t('ינו׳','Jan'),t('יולי','Jul'),t('דצמ׳','Dec')]:scale===3?['01','15',String(new Date(to-1).getDate())]:
     scale===2?['00:00','12:00','24:00']:scale===1?[clock(from),clock(from+1800000),clock(to)]:['00s','30s','60s'];
   return '<div class="timeline" dir="ltr"><div class="bars" id="bars" role="group" aria-label="'+t('צפיפות קטעים לאורך הזמן','Excerpt density over time')+'">'+
     bars.map((n,idx)=>{
-      const at=from+Math.ceil(idx*(to-from)/bars.length);
+      const at=points[idx]??from+Math.ceil(idx*(to-from)/bars.length);
       const name=displayDate(at)+' '+clock(at)+' · '+n;
       return button('interval','<i style="height:'+Math.ceil(n?26*Math.sqrt(n/high)+4:3)+'px"></i>',n?'filled':'',
-       'data-value="'+at+'" aria-label="'+esc(name)+'" title="'+esc(name)+'" tabindex="-1"');
+       'data-value="'+at+'" aria-label="'+esc(name)+'" title="'+esc(name)+'" tabindex="'+(n?'0':'-1')+'"');
     }).join('')+(first?'<i class="head" style="left:'+Math.max(0,Math.min(100,(focus-from)*100/(to-from)))+'%"></i>':'')+
     '</div><div class="ticks">'+labels.map(x=>'<bdi>'+x+'</bdi>').join('')+'</div></div>';
 }
 function filters(){
-  const tags=[...(topic.length?[['rootTopic',topic.at(-1)]]:[]),...(query?[['clearSearch','“'+query+'”']]:[]),
+  const tags=[...(topic.length?[['rootTopic',topic.at(-1)]]:[]),...(related.length?[['clearRelated','+ '+related.at(-1)]]:[]),...(query?[['clearSearch','“'+query+'”']]:[]),
     ...(onlySession?[['clearSession',t('הקלטה אחת','One recording')]]:[])];
   return '<div class="filters">'+tool('filters','prefs',t('מסננים','Filters'),'filter-button'+active(!!(relevance||project||speaker)))+
     tags.map(([act,label])=>button(act,esc(label)+icon('close'),'chip active removable')).join('')+
@@ -326,6 +379,16 @@ function filters(){
 function emptyReadings(){
   if(bridgeError)return '<div class="empty">'+icon('transcript')+'<p>'+esc(bridgeError)+'</p></div>';
   const filtered=!!(query||topic.length||pickedKind||relevance||speaker||project||onlySession);
+  if(source==='device'&&!filtered&&!sessions.length&&!recording()){
+    return '<div class="empty welcome">'+icon('waveform')+'<h2>'+t('הקלטה ראשונה','First recording')+'</h2>'+
+      '<p>'+t('שמע נשמר במכשיר במקטעים. אפשר להוסיף תמלול מקומי בהגדרות.','Audio is saved in segments on your phone. Enable offline transcription in Settings.')+'</p>'+
+      '<div class="actions">'+button('record',icon('mic')+t('הקלטה','Record'),'record-start')+
+      button('prefs',t('תמלול','Speech settings'),'soft')+'</div>'+button('demo',t('פתיחת הדגמה בדיונית','Explore a fictional demo'),'link')+'</div>';
+  }
+  if(source==='device'&&!filtered&&recording()){
+    return '<div class="empty">'+icon('waveform')+'<p>'+t('עדיין אין קטעי תמלול בטווח הזמן הזה.','No transcript excerpts in this interval yet.')+'</p>'+
+      (engine.state==='ready'?'':button('prefs',t('הגדרות תמלול','Speech settings'),'soft'))+'</div>';
+  }
   return '<div class="empty">'+icon('map')+'<p>'+t('אין קטעים בטווח הזה','No excerpts in this range')+'</p>'+
     (filtered?button('clear',t('איפוס מסננים','Clear filters'),'soft'):source==='device'?
       button('library',t('לארכיון ההקלטות','Recording library'),'soft')+
@@ -375,7 +438,8 @@ function library(){
       button('import',icon('download')+t('פתיחת JSONL','Open JSONL'),'primary')+'</div>':'')+
     (!sessions.length&&native?'<p class="empty">'+t('כאן יופיעו ההקלטות שיישמרו במכשיר.','Your on-device recordings will appear here.')+'</p>':'')+
     sessions.map(s=>'<article class="panel session"><div class="row"><div><h2>'+displayDate(s.startedAt)+' · <bdi>'+clock(s.startedAt)+'</bdi></h2>'+
-      '<small dir="ltr">'+duration(s.durationMs)+' · '+size(s.bytes)+' · '+s.segments+' '+t('מקטעים','segments')+'</small></div>'+
+      '<small dir="ltr">'+duration(s.durationMs)+' · '+size(s.bytes)+' · '+s.segments+' '+t('מקטעים','segments')+'</small>'+
+      (s.retentionDays?'<small>'+t('תאריך מחיקה משוער','Approximate deletion')+' · '+displayDate(s.startedAt+s.retentionDays*86400000)+'</small>':'')+'</div>'+
       (s.recovered||s.status==='interrupted'?'<span class="tag warn">'+t('נקטעה','Interrupted')+'</span>':'')+'</div>'+
       (s.id===state.id?button('record',t('חזרה להקלטה','Open recorder'),'primary'):'<div class="actions">'+
       button('play',icon('play')+t('האזנה','Listen'),'soft','data-id="'+esc(s.id)+'"')+
@@ -388,7 +452,7 @@ function settings(){
   const values=[0,1,7,30,90];
   return heading(t('הגדרות','Settings'))+
     '<section class="panel"><h2>'+icon('shield')+t('שמירת הקלטות','Audio retention')+'</h2>'+
-    '<p>'+t('השינוי יחול רק על הקלטות חדשות. מחיקת הקלטה מקומית אינה מוחקת עותקים שייצאת.','Changes apply only to new recordings. Deleted local recordings may still exist in exported copies.')+'</p>'+
+    '<p>'+t('השינוי חל רק על הקלטות חדשות. הזמן נספר מתחילת ההקלטה. מחיקה אוטומטית חלה על שמע ותמליל במכשיר ועשויה להתעכב עד לפתיחת האפליקציה. עותקים שייצאת נשארים בנפרד.','Changes apply only to new recordings, timed from the start. Audio and transcripts expire together on the device. Cleanup may wait until the app next opens. Exported copies remain separate.')+'</p>'+
     (native?'<div class="actions">'+values.map(n=>button('retention',n?n+' '+t('ימים','days'):t('ללא הגבלה','Keep until deleted'),'soft'+active(n===state.retentionDays),'data-value="'+n+'" '+flag(n===state.retentionDays))).join('')+'</div><p>'+size(state.freeBytes||0)+' '+t('פנויים במכשיר','free on device')+'</p>':
       '<small>'+t('זמין באפליקציית Android','Available in the Android app')+'</small>')+'</section>'+
     '<section class="panel"><h2>'+icon('waveform')+t('תמלול במכשיר','On-device speech engine')+'</h2><p>'+t('הורדת המודלים דורשת חיבור לרשת. עיבוד ההקלטות מתבצע במכשיר.','The models require a network download. Speech processing runs on the device.')+'</p>'+
@@ -464,7 +528,8 @@ function recordPopup(){
   if(!recording()){
     const keep=state.retentionDays?state.retentionDays+' '+t('ימים','days'):t('עד למחיקה','until deleted');
     popup('consent',t('הקלטה חדשה','New recording'),'<p>'+t('ההקלטה תישמר במכשיר ותמשיך גם כשהמסך כבוי.','Audio is saved to the phone and recording continues with the screen off.')+'</p>'+
-      '<p>'+t('שמירה','Retention')+' · '+keep+'</p><p>'+t('יש לוודא שכל המשתתפים יודעים על ההקלטה ומסכימים לה.','Make sure everyone knows and agrees to be recorded.')+'</p>'+
+      '<p>'+t('שמירה','Retention')+' · '+keep+'</p><p>'+(engine.state==='ready'?t('תמלול אוטומטי במכשיר פעיל.','Local automatic transcription is on.'):processing())+'</p>'+
+      '<p>'+t('יש לוודא שכל המשתתפים יודעים על ההקלטה ומסכימים לה.','Make sure everyone knows and agrees to be recorded.')+'</p>'+
       button('start',icon('mic')+t('יש הסכמה, התחלת הקלטה','Everyone agrees, start recording'),'record-start'));return;
   }
   const paused=state.status==='paused';
@@ -472,11 +537,12 @@ function recordPopup(){
   popup('recorder',labels[state.status]||'', '<div class="live"><div id="counter" dir="ltr">'+duration(state.elapsedMs)+'</div>'+
     '<div class="meter"><i id="level"></i></div><p id="saved"></p><p role="alert" id="silence"></p></div>'+
     '<div class="actions">'+(['paused','recording'].includes(state.status)?button(paused?'resume':'pause',icon(paused?'play':'pause')+(paused?t('המשך','Resume'):t('השהיה','Pause')),'soft')+
-    button('stop',icon('stop')+t('עצירה ושמירה','Stop and save'),'record-start'):'')+'</div>');
+    button('stop',icon('stop')+t('עצירה ושמירה','Stop and save'),'record-start'):'')+'</div>'+
+    '<div class="row"><small id="queue">'+processing()+'</small>'+button('openLive',t('מעבר למפה החיה','View live map'),'link')+'</div>');
   refreshRealtime();
 }
 function manage(){
-  const opts=[['export','share',t('ייצוא שמע','Export audio')],['exportEvidence','share',t('ייצוא תמליל','Export transcript')],
+  const opts=[['export','share',t('ייצוא שמע (AAC)','Export audio (AAC)')],['exportTimeline','share',t('ייצוא שמע וציר זמן (ZIP)','Audio + timeline (ZIP)')],['exportEvidence','share',t('ייצוא תמליל','Export transcript')],
     ['importEvidence','download',t('צירוף תמליל JSONL','Attach JSONL transcript')],
     ['process','waveform',t('תמלול במכשיר','Process on phone')],['removeSession','trash',t('מחיקה','Delete')]];
   popup('tools',t('ניהול הקלטה','Manage recording'),'<div class="actions">'+opts.map(([key,glyph,name])=>button(key,icon(glyph)+name,'soft'+(key==='removeSession'?' danger':''))).join('')+'</div>');
@@ -492,6 +558,9 @@ function player(id,offset=0){
 function refreshRealtime(){
   if(!native)return;
   if($('#elapsed'))$('#elapsed').textContent=duration(state.elapsedMs);
+  if($('#live-saved'))$('#live-saved').textContent=duration(state.savedMs);
+  if($('#processing'))$('#processing').textContent=state.muted?t('אין אות מהמיקרופון','No microphone signal'):processing();
+  if($('#queue'))$('#queue').textContent=processing();
   if(dialogMode==='recorder'){
     $('#counter').textContent=duration(state.elapsedMs);
     $('#saved').textContent=t('נשמר מקומית','Saved locally')+' · '+duration(state.savedMs);
@@ -516,6 +585,7 @@ function refresh(list=false){
     const r=call('engine',{},true);if(r.ok)engine=r;
   }
   if(changed){
+    if(!recording())liveFollow=false;
     if(dialogMode==='recorder'||dialogMode==='consent'||awaitingStart){
       awaitingStart=false;
       if(recording())recordPopup();
@@ -533,8 +603,7 @@ window.atlasEvent=(event)=>{
   if(event.type==='error'){
     awaitingStart=false;
     lastError=event.error||t('אירעה שגיאה','An error occurred');
-    if(modal.open)popup('error',t('שגיאה','Error'),'<p>'+esc(lastError)+'</p>');
-    else toast(lastError);
+    toast(lastError);
   }
   if(event.type==='exported')toast(t('הייצוא הסתיים','Export complete'));
   if(event.type==='changed'||event.type==='evidence'||event.type==='engine'){
@@ -571,6 +640,7 @@ function jump(ms,unit){
 }
 function click(target){
   const action=target.dataset.act,{value,id,index,path}=target.dataset;
+  if(['prev','next','scale','today','interval','focusMinute','older','newer','sessionTranscript','cumulative'].includes(action))liveFollow=false;
   switch(action){
     case 'home':go('map');return;
     case 'map':case 'transcript':case 'library':case 'prefs':go(action);return;
@@ -585,9 +655,18 @@ function click(target){
     case 'today':focus=source==='demo'?sample.pivot:source==='file'?imported.at(-1).startedAt:Date.now();scale=2;clearFilters();break;
     case 'calendar':picker();return;
     case 'cumulative':cumulative=!cumulative;break;
-    case 'branch':topic=JSON.parse(path);showAll=false;break;
+    case 'branch':{
+      const next=JSON.parse(path);
+      if(!matches(next,topic))related=[];
+      topic=next;showAll=false;break;
+    }
+    case 'relation':{
+      const [left,right]=JSON.parse(path);
+      related=[...topic,right];topic=[...topic,left];showAll=false;break;
+    }
+    case 'clearRelated':related=[];break;
     case 'tree':treeView=!treeView;break;
-    case 'rootTopic':topic=[];break;
+    case 'rootTopic':topic=[];related=[];break;
     case 'interval':jump(Number(value),Math.max(0,scale-1));return;
     case 'focusMinute':close();clearFilters();jump(Number(value),0);window.scrollTo(0,0);return;
     case 'scale':jump(focus,Number(value));return;
@@ -610,6 +689,11 @@ function click(target){
     case 'evidence':$('#readings').scrollIntoView({behavior:'smooth'});return;
     case 'close':close();return;
     case 'record':refresh(true);recordPopup();return;
+    case 'openLive':case 'followLive':
+      if(action==='followLive'&&liveFollow){liveFollow=false;break}
+      close();source='device';page='map';focus=Date.now();scale=2;cumulative=true;
+      clearFilters();onlySession=state.id||'';liveFollow=true;seenFrame=frame()[0];
+      window.scrollTo(0,0);break;
     case 'start':
       if(source!=='device')changeSource('device');
       close();awaitingStart=call('start',{consent:true}).ok;refresh();return;
@@ -632,7 +716,7 @@ function click(target){
       if(state.playback?.playing)call('pausePlayback');else call('play',{id:selectedSession,offsetMs:Number($('#seek').value)});
       refresh();return;
     case 'removeSession':ask(t('מחיקת הקלטה','Delete recording'),t('המחיקה מהמכשיר בלתי הפיכה.','Local deletion cannot be undone.'),t('מחיקה','Delete'),'delete',true);return;
-    case 'delete':case 'export':case 'exportEvidence':case 'importEvidence':case 'process':
+    case 'delete':case 'export':case 'exportTimeline':case 'exportEvidence':case 'importEvidence':case 'process':
       if(action==='process'&&engine.state!=='ready'){
         close();go('prefs');toast(t('תחילה יש להתקין את המודלים','Install the speech engine first'));return;
       }
@@ -666,7 +750,7 @@ modal.addEventListener('submit',e=>{
   if(e.target.id==='picker'){
     const ms=+new Date($('#date').value+'T'+$('#time').value);
     if(!Number.isFinite(ms))return;
-    focus=ms;
+    focus=ms;liveFollow=false;
   }
   if(e.target.id==='search'){
     query=$('#search-input').value.trim();
@@ -706,7 +790,7 @@ document.addEventListener('pointermove',e=>{
   if(steps===drag.steps)return;
   const ms=shift(drag.initial,scale,steps);
   if(new Date(ms).getFullYear()<1970||new Date(ms).getFullYear()>2099)return;
-  drag.steps=steps;focus=ms;
+  drag.steps=steps;focus=ms;liveFollow=false;
   const current=$('#dial');if(!current)return;
   const html=dial();current.innerHTML=html.slice(html.indexOf('<svg'),-6);
   current.setAttribute('aria-valuetext',frameName());
@@ -720,6 +804,7 @@ for(const type of ['pointerup','pointercancel','lostpointercapture'])document.ad
 window.atlasBack=()=>{
   if(modal.open){close();return true}
   if(page!=='map'){go('map');return true}
+  if(related.length){related=[];render();return true}
   if(topic.length){topic.pop();render();return true}
   if(treeView){treeView=false;render();return true}
   if(offset||query||project||speaker||pickedKind||onlySession||relevance){clearFilters();render();return true}
@@ -728,8 +813,26 @@ window.atlasBack=()=>{
 };
 if(native){
   refresh(true);
-  setInterval(()=>{if(!document.hidden)refresh()},350);
-  setInterval(()=>{if(!document.hidden&&page==='prefs')refresh(true)},3000);
+  // Native change events wake the UI. Continuous polling is only needed for meters and playback.
+  setInterval(()=>{
+    if(document.hidden||(!recording()&&!awaitingStart&&dialogMode!=='player'))return;
+    refresh();
+    if(liveFollow&&recording()&&!drag){
+      focus=Date.now();
+      if(seenFrame!==frame()[0]){
+        seenFrame=frame()[0];
+        if(!modal.open)render();else deferredData=true;
+      }
+    }
+  },350);
+  setInterval(()=>{
+    if(document.hidden)return;
+    if(page==='prefs'&&engine.state==='loading'){
+      const next=call('engine',{},true);if(next.ok)engine=next;
+      if($('#engine'))$('#engine').outerHTML=enginePanel();
+    }
+    if(!recording()&&!awaitingStart&&dialogMode!=='player')refresh();
+  },5000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){refresh(true);render()}});
 }
 render();

@@ -32,6 +32,7 @@ private const val HOME = "https://appassets.androidplatform.net/index.html"
 private const val MIC = 1400
 private const val EXPORT = 1401
 private val archiveTasks = Executors.newSingleThreadExecutor()
+private val exportTasks = Executors.newSingleThreadExecutor()
 
 // No network fallthrough, even for missing assets. No other HTML documents, frames or scripts.
 private class Assets(private val context: Context) : WebViewClient() {
@@ -75,6 +76,8 @@ class MainActivity : Activity() {
     @Volatile private var visible = false
     @Volatile private var permissionPending = false
     @Volatile private var exportId: String? = null
+    private var exportTimeline = false
+    private var awaitingPicker = false
     private var ready = false
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -83,6 +86,8 @@ class MainActivity : Activity() {
         web = WebView(this)
         playback = Playback(applicationContext)
         exportId = savedInstanceState?.getString("exportId")
+        exportTimeline = savedInstanceState?.getBoolean("timeline") == true
+        awaitingPicker = exportId != null
         web.setBackgroundColor(Color.rgb(11, 23, 26))
         web.settings.apply {
             javaScriptEnabled = true
@@ -163,8 +168,9 @@ class MainActivity : Activity() {
         fun call(raw: String): String = try {
             require(raw.length <= 256 * 1024)
             route(JSONObject(raw)).toString()
-        } catch (_: Exception) {
-            fail("Could not complete this action").toString()
+        } catch (ex: Exception) {
+            // Expose the exception class only, never a path or user-provided content.
+            fail("Could not complete this action (${ex.javaClass.simpleName})").toString()
         }
 
         private fun route(request: JSONObject): JSONObject {
@@ -192,7 +198,7 @@ class MainActivity : Activity() {
                 }
                 "pausePlayback" -> playback.pause()
                 "settings" -> Archive.setDays(applicationContext, request.getInt("retentionDays"))
-                "delete", "export" -> {
+                "delete", "export", "exportTimeline" -> {
                     if (!visible || id == Capture.id || !Archive.dir(applicationContext, id).isDirectory)
                         return fail("Recording unavailable")
                     if (exportId != null) return fail("Export already in progress")
@@ -202,7 +208,7 @@ class MainActivity : Activity() {
                         Capture.changed()
                     } else {
                         exportId = id
-                        runOnUiThread { chooseDestination(id) }
+                        runOnUiThread { chooseDestination(id, action == "exportTimeline") }
                     }
                 }
                 else -> return Integration.call(this@MainActivity, request) ?: fail("Unknown action")
@@ -248,24 +254,28 @@ class MainActivity : Activity() {
         if (code == MIC && permissionPending) startRecording()
     }
 
-    private fun chooseDestination(id: String) {
+    private fun chooseDestination(id: String, timeline: Boolean) {
         try {
+            val ext = if (timeline) "zip" else "aac"
+            exportTimeline = timeline
+            awaitingPicker = true
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/aac")
-                .putExtra(Intent.EXTRA_TITLE, "Chronicle-$id.aac"), EXPORT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(if (timeline) "application/zip" else "audio/aac")
+                .putExtra(Intent.EXTRA_TITLE, "Chronicle-$id.$ext"), EXPORT)
         } catch (_: Exception) {
+            awaitingPicker = false
             exportId = null
             Capture.error(getString(R.string.export_error))
         }
     }
 
-    private fun export(id: String, uri: Uri) {
-        archiveTasks.execute {
+    private fun export(id: String, uri: Uri, timeline: Boolean) {
+        exportTasks.execute {
             try {
                 val segments = Archive.segments(applicationContext, id)
                 check(segments.isNotEmpty() && uri.scheme == "content")
                 checkNotNull(contentResolver.openOutputStream(uri, "w")).buffered().use { output ->
-                    for (segment in segments) segment.file.inputStream().use { it.copyTo(output) }
+                    Timeline.write(output, id, segments, timeline)
                 }
                 emit(JSONObject().put("type", "exported").put("id", id))
             } catch (_: Exception) {
@@ -279,9 +289,10 @@ class MainActivity : Activity() {
     @Deprecated("Platform activity result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == EXPORT) {
+            awaitingPicker = false
             val uri = data?.data
             val id = exportId
-            if (resultCode == RESULT_OK && uri != null && id != null) export(id, uri)
+            if (resultCode == RESULT_OK && uri != null && id != null) export(id, uri, exportTimeline)
             else exportId = null
         } else if (!Integration.onActivityResult(this, requestCode, resultCode, data)) {
             super.onActivityResult(requestCode, resultCode, data)
@@ -289,7 +300,10 @@ class MainActivity : Activity() {
     }
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString("exportId", exportId)
+        if (awaitingPicker) {
+            outState.putString("exportId", exportId)
+            outState.putBoolean("timeline", exportTimeline)
+        }
     }
     override fun onStart() {
         super.onStart()

@@ -1,0 +1,42 @@
+name: Phone voice pipeline
+on:
+  push:
+    branches: [main]
+    paths: ['android/app/src/androidTest/**/SpeechTest.kt','.github/workflows/phone.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: phone-voice-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        with: {gradle-version: '8.11.1', cache-read-only: true}
+      - run: |
+          bash ci/android-runtime.sh
+          sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg
+          mkdir -p android/app/src/debug/assets
+          espeak-ng -v en-us+m3 -s 140 -w /tmp/a.wav 'We should meet in the park on Saturday morning.'
+          espeak-ng -v en-gb+f3 -s 140 -w /tmp/b.wav 'I will bring some water for everyone.'
+          ffmpeg -v error -i /tmp/a.wav -i /tmp/b.wav -filter_complex '[0:a]apad=pad_dur=1[a];[a][1:a]concat=n=2:v=0:a=1' -ar 24000 -ac 1 -f s16le android/app/src/debug/assets/fixture.pcm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: gradle -p android :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.chronicleatlas.app.SpeechTest -Pandroid.testInstrumentationRunnerArguments.modelTest=yes --console=plain --parallel || (adb logcat -d -s AtlasSpeech AndroidRuntime ActivityManager && exit 1)
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: 'speech-results', path: android/app/build/reports/androidTests, retention-days: 3}
