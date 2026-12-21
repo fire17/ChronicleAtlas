@@ -7,6 +7,7 @@ import tempfile
 import time
 
 from .adapter import Worker, windows
+from .consensus import CrossCheck
 from .core import Registry, spans, attribute
 from .metrics import attributed_words, diarization
 from .nemotron import Nemotron
@@ -26,6 +27,7 @@ def comparison(case, worker, nemo, path, reference):
     if not words:
         raise RuntimeError("No ASR words in evaluation")
     errors, mapping = diarization(reference, predicted)
+    primary_mapping = mapping
     report(f"{case}_sherpa", dict(profiles=len(registry.profiles), **errors,
                                   **attributed_words(words, reference, mapping)))
     for preset in ("v3-streaming", "v3-offline"):
@@ -39,6 +41,9 @@ def comparison(case, worker, nemo, path, reference):
         hyp = [(turn.start_ms, turn.end_ms, labels[turn.track]) for turn in turns]
         updated = [dict(w, **attribute(w["start_ms"], w["end_ms"], timeline, labels))
                    for w in words]
+        checker = CrossCheck(predicted, turns)
+        reviewed = [checker.word(w) for w in words]
+        report(f"{case}_{preset}_agreement", attributed_words(reviewed, reference, primary_mapping))
         errors, mapping = diarization(reference, hyp)
         report(f"{case}_{preset}", dict(native_diarizer_rtf=rtf, profiles=len(labels),
                                         **errors, **attributed_words(updated, reference, mapping)))
