@@ -79,6 +79,8 @@ projects.sort((a,b)=>a.localeCompare(b));
 const dates=[...days.keys()].sort();
 const busiest=dates.reduce((a,b)=>days.get(a).size>days.get(b).size?a:b);
 const allDays='*', defaults={day:busiest,topic:-1,kind:'',project:'',hour:-1,q:'',order:'time',page:0};
+const cov=data.coverage,seconds=Math.floor(cov.ms/1000);
+const duration=Math.floor(seconds/3600)+':'+pad(Math.floor(seconds/60)%60)+':'+pad(seconds%60);
 const perPage=16,trail=[];
 let state={...defaults},outlineOpen=false,visible=[],selected=null;
 let expanded=new Map(),linked=new Set(),queryTimer;
@@ -122,8 +124,6 @@ function mast(){
   $('#mast').innerHTML='<div class="brand">'+mark()+'<b>'+t('אטלס','Atlas')+'</b><span>'+t('יומן השיחות','Conversation journal')+'</span></div>'+
     '<nav><small>'+icon('lock',14)+t('עותק פרטי','Private copy')+'</small>'+
     atlasLink(t('למפה','Atlas map'),null,'map-link')+btn('language','',t('EN','עב'),'lang',label(t('English','עברית')))+'</nav>';
-  const cov=data.coverage,sec=Math.floor(cov.ms/1000);
-  const duration=Math.floor(sec/3600)+':'+pad(Math.floor(sec/60)%60)+':'+pad(sec%60);
   $('#colophon').innerHTML='<strong>'+t('כיסוי הקובץ כולו','Whole snapshot coverage')+'</strong><span>'+cov.sessions+' '+t('הקלטות','recordings')+' · '+cov.rows+' '+t('קטעי תמליל','excerpts')+' · '+sources.size+' '+t('קטעים שצוטטו','cited excerpts')+'</span>'+
     (cov.ms?'<span>'+t('משך קטעים משוער','Estimated excerpt time')+' '+bdi(duration)+'</span>':'')+
     '<small>'+t('הזמנים משוערים. משכי הקטעים מחושבים בלי לספור חפיפה פעמיים בכל הקלטה. אין כאן מדידה של אורך ההקלטות. מספרי הקולות שייכים להקלטה אחת בלבד.','Time estimates combine excerpt intervals once per recording. Full audio duration is unknown. Voice labels apply to one recording only.')+'</small>';
@@ -136,7 +136,10 @@ function issue(){
   const go=(n,caption)=>btn('step',n,icon((n===1)===en?'right':'left',16),'step',label(caption)+(at>=0&&!dates[at+n]?' disabled':''));
   $('#issue').innerHTML='<div class="dateline"><div class="edition"><span>'+t('סקירה יומית','Daily brief')+'</span><i></i><bdi>'+esc(data.zone)+'</bdi></div>'+
     '<h1>'+daySelect+'</h1><div class="date-controls">'+go(-1,t('יום קודם','Previous day'))+go(1,t('יום הבא','Next day'))+
-    '<span id="day-count"></span></div></div><div id="time"></div>';
+    '<span id="day-count"></span></div><small class="coverage">'+
+    t('בכל הקובץ','Full snapshot')+' · '+cov.sessions+' '+t('הקלטות','recordings')+
+    (cov.ms?' · '+t('משך הקטעים כ־','Approx. excerpt duration ')+bdi(duration):'')+
+    '</small></div><div id="time"></div>';
 }
 function timeChart(cards){
   const counts=Array(24).fill(0);
@@ -239,7 +242,7 @@ function article(c){
   const topicButtons=c.leaves.map((node,i)=>btn('topic',node.id,c.topics[i].map(bdi).join(icon(en?'right':'left',12)),'path')).join('');
   return '<article id="b-'+n+'" class="note '+(selected===n?'target':'')+'" tabindex="-1">'+
     (selected===n&&trail.length?btn('return','',icon('back',16)+t('חזרה להערה ','Back to note ')+bdi('№ '+pad(trail.at(-1).from)),'back'):'')+
-    '<div class="kicker"><bdi>№ '+pad(n)+'</bdi><span class="type '+c.kind+'">'+name(c.kind)+'</span>'+
+    '<div class="kicker"><bdi>№ '+pad(n)+'</bdi><span class="type type-'+c.kind+'">'+name(c.kind)+'</span>'+
     (c.project?btn('project',projects.indexOf(c.project),bdi(c.project),'project'):'')+'<time>'+time+'</time></div>'+
     '<h3 dir="auto">'+esc(c.title)+'</h3>'+
     '<div class="origin">'+t('פרשנות AI לבדיקה','AI interpretation · unverified')+
