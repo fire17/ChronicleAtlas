@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .core import UNKNOWN, cosine, unit
+from .core import UNKNOWN, cosine, unit, solo_ranges
 from .probes import embedding
 
 
@@ -45,14 +45,49 @@ def isolated(energy, vad):
             yield a, b
 
 
-def inspect(worker, audio, timeline, observations, labels):
+def disjoint_ranges(timeline, regions, padding=100):
+    """Remove every candidate and a small buffer from clean comparison audio."""
+    result = []
+    for a, b, active in timeline:
+        start = a
+        for left, right in regions:
+            if left-padding > start:
+                result.append((start, min(b, left-padding), active))
+            start = max(start, right+padding)
+            if start >= b:
+                break
+        if start < b:
+            result.append((start, b, active))
+    return solo_ranges(result)
+
+
+def independent_refs(worker, audio, timeline, regions, tracks):
+    import numpy as np
+    result = {}
+    for track, pieces in disjoint_ranges(timeline, regions).items():
+        if track not in tracks:
+            continue
+        pieces.sort(key=lambda interval: interval[0] - interval[1])
+        clean = np.concatenate([audio[a*16:b*16] for a, b in pieces])[:8*16000]
+        if len(clean) >= 1800*16:
+            result[track] = (embedding(worker, clean), len(clean)//16)
+    return result
+
+
+def inspect(worker, audio, timeline, observations, labels, *, independent=False):
     from faster_whisper.vad import get_speech_timestamps
 
     vad = get_speech_timestamps(audio, threshold=.55, min_speech_duration_ms=128,
                                 min_silence_duration_ms=128, speech_pad_ms=0)
     vad = [(s["start"] // 16, s["end"] // 16) for s in vad]
+    regions = list(isolated(energy_regions(audio), vad))
+    if independent:
+        tracks = {t for a, b in regions for s, e, active in timeline
+                  if min(b, e) > max(a, s) for t in active if labels.get(t, UNKNOWN) != UNKNOWN}
+        if tracks:
+            observations = independent_refs(worker, audio, timeline, regions, tracks)
     cues = []
-    for a, b in isolated(energy_regions(audio), vad):
+    for a, b in regions:
         # A new cue may restore missed activity. It never invents a stable ID.
         cue = Cue(a, b)
         active = {t for s, e, tracks in timeline if min(e, b) > max(s, a) for t in tracks}

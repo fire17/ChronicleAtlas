@@ -44,3 +44,10 @@ class ShortVoiceTests(unittest.TestCase):
         flag(row, intervals)
         self.assertTrue(row["words"][0]["review"])
         self.assertIn("short_voice", row["review_reasons"])
+
+    def test_reference_never_includes_candidate_or_overlaps(self):
+        from speech.short_voice import disjoint_ranges
+        timeline = [(0, 6400, (3,)), (6800, 7600, (3, 4)), (8000, 9900, (4,))]
+        regions = [(900, 1500), (2400, 3500), (5200, 8800)]
+        self.assertEqual(disjoint_ranges(timeline, regions),
+                         {3: [(80, 720), (1680, 2220), (3680, 5020)], 4: [(8980, 9820)]})

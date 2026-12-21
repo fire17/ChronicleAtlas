@@ -93,7 +93,7 @@ def measures(stats):
                 non_speech_activation=stats["control_false"]/stats["control_total"])
 
 
-def evaluate(worker, readers, batch):
+def evaluate(worker, readers, batch, independent=False):
     results = defaultdict(Counter)
     guard_s = diar_s = audio_s = 0.
     for j in range(0, len(readers), 2):
@@ -111,7 +111,7 @@ def evaluate(worker, readers, batch):
                     # Shared anonymous-ID permutation from long anchors alone.
                     _, mapping = diarization(anchors, intervals)
                     t = time.perf_counter()
-                    cues = inspect(worker, audio, timeline, obs, labels)
+                    cues = inspect(worker, audio, timeline, obs, labels, independent=independent)
                     guard_s += time.perf_counter() - t
                     for name, spans in (("primary", timeline), ("vad", apply(timeline, cues)),
                                         ("guard", apply(timeline, cues, .30))):
@@ -128,6 +128,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--allow-download", action="store_true", required=True)
     p.add_argument("--additional", action="store_true", help="Use the independent 12-reader batch")
+    p.add_argument("--independent", action="store_true", help="Exclude interruptions from comparisons")
     args = p.parse_args()
     print("LibriSpeech test-clean, Panayotov et al., CC BY 4.0. Simulated brief interruptions.")
     print("Control excerpts are synthetic tones or noise. Speech boundaries are inferred.")
@@ -135,7 +136,7 @@ def main():
         root = Path(tmp)
         worker = Worker(root, mode="diarization-only", allow_download=args.allow_download)
         evaluate(worker, sources(root, EXTRA) if args.additional else sources(root),
-                 "additional" if args.additional else "initial")
+                 "additional" if args.additional else "initial", independent=args.independent)
 
 
 if __name__ == "__main__":
