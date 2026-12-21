@@ -47,8 +47,10 @@ internal class Playback(private val context: Context) {
         ?: JSONObject.NULL
 
     @Synchronized
-    fun play(session: String, offsetMs: Long) {
+    fun play(session: String, offsetMs: Long, endMs: Long? = null) {
         require(Capture.status == "idle" && Archive.dir(context, session).isDirectory)
+        if (endMs != null) require(offsetMs >= 0L && endMs > offsetMs && endMs-offsetMs <= 22_000L &&
+            endMs <= Long.MAX_VALUE / Adts.RATE)
         val token = generation.incrementAndGet()
         val current = Trace()
         trace = current
@@ -82,8 +84,15 @@ internal class Playback(private val context: Context) {
                 if (token != generation.get()) return@execute
                 val tail = chunks.last()
                 val seek = Adts.seek(offsetMs,tail.startFrame+tail.frames)
+                val limit = if (endMs == null) Long.MAX_VALUE else {
+                    // A published frame time is rounded down to a millisecond.
+                    // Use the actual first delivered sample, including seek skip.
+                    check(seek.positionMs == offsetMs)
+                    val first = seek.firstFrame * Adts.SAMPLES + seek.skipSamples
+                    (endMs * Adts.RATE / 1000 - first).also { check(it > 0) }
+                }
                 current.phase = "decoder"
-                decode(chunks,seek,token,attributes,current)
+                decode(chunks,seek,token,attributes,current,limit)
                 synchronized(this@Playback) {
                     if (token == generation.get()) {
                         current.phase = "ended"
@@ -124,7 +133,7 @@ internal class Playback(private val context: Context) {
     }
 
     private fun decode(chunks: List<Segment>, seek: Adts.Seek, token: Long,
-                       attributes: AudioAttributes, current: Trace) {
+                       attributes: AudioAttributes, current: Trace, limit: Long) {
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, Adts.RATE, 1)
         format.setByteBuffer("csd-0", ByteBuffer.wrap(byteArrayOf(0x13, 0x08))) // AAC-LC, 24k mono
         val track = AudioTrack.Builder().setAudioAttributes(attributes)
@@ -138,7 +147,7 @@ internal class Playback(private val context: Context) {
             try {
                 codec.configure(format, null, null, 0)
                 codec.start()
-                pump(codec, track, chunks, seek, token, current)
+                pump(codec, track, chunks, seek, token, current, limit)
             } finally {
                 runCatching { codec.stop() }
                 codec.release()
@@ -150,7 +159,7 @@ internal class Playback(private val context: Context) {
     }
 
     private fun pump(codec: MediaCodec, track: AudioTrack, chunks: List<Segment>, seek: Adts.Seek,
-                     token: Long, current: Trace) {
+                     token: Long, current: Trace, limit: Long) {
         current.phase = "seek"
         val point = chunks.binarySearch { it.startFrame.compareTo(seek.firstFrame) }
         var index = if (point >= 0) point else -point-2
@@ -210,12 +219,13 @@ internal class Playback(private val context: Context) {
                 val input = codec.dequeueInputBuffer(5_000)
                 if (input >= 0) {
                     val pts = sent * Adts.SAMPLES * 1_000_000 / Adts.RATE
-                    if (cursor == data.size && ++index < chunks.size) {
+                    val pastEnd = sent * Adts.SAMPLES - seek.skipSamples >= limit
+                    if (!pastEnd && cursor == data.size && ++index < chunks.size) {
                         data = chunks[index].audio()
                         current.boundaries++
                         cursor = 0
                     }
-                    if (cursor == data.size) {
+                    if (pastEnd || cursor == data.size) {
                         codec.queueInputBuffer(input, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         eof = true
                     } else {
@@ -238,7 +248,8 @@ internal class Playback(private val context: Context) {
                         val skip = minOf(discard,info.size/2)
                         discard -= skip
                         buffer.position(info.offset+skip*2)
-                        buffer.limit(info.offset + info.size)
+                        val deliver = minOf((info.size/2 - skip).toLong(), limit-written).toInt()
+                        buffer.limit(info.offset + (skip+deliver)*2)
                         while (buffer.hasRemaining() && token == generation.get()) {
                             val requested = buffer.remaining()
                             val count = track.write(buffer,requested,AudioTrack.WRITE_NON_BLOCKING)
@@ -258,7 +269,7 @@ internal class Playback(private val context: Context) {
                         }
                         progress = SystemClock.elapsedRealtime()
                     }
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                    if (written == limit || info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
                         startOutput()
                         current.phase = "draining"
                         val deadline = SystemClock.elapsedRealtime() + 2000 +

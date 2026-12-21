@@ -205,6 +205,22 @@ class CaptureTest {
         val tail = stats()
         assertTrue("Empty tail $tail",tail.getLong("presented") >= 120L*Adts.RATE/1000)
         assertEquals(tail.getLong("submitted"),tail.getLong("presented"))
+        assertTrue(ok("state").getBoolean("clipPlayback"))
+        for (bad in listOf(-1,0,22_001,3.5,"100")) {
+            assertFalse(call("play","id" to id,"offsetMs" to 0,"endMs" to bad).getBoolean("ok"))
+        }
+        // The first clip crosses two files. The second starts exactly at
+        // the rounded-down millisecond timestamp of the first frame in file 2.
+        for (start in listOf(boundary-310,boundary)) {
+            val end=boundary+121
+            ok("play","id" to id,"offsetMs" to start,"endMs" to end)
+            await("bounded review playback") { stats().getString("phase")=="ended" }
+            val clipped=stats()
+            val first=if(start==boundary) segments[1].startFrame*Adts.SAMPLES else start*Adts.RATE/1000
+            assertEquals(end*Adts.RATE/1000-first,clipped.getLong("submitted"))
+            assertEquals(clipped.getLong("submitted"),clipped.getLong("presented"))
+            if(start<boundary) assertTrue(clipped.getInt("boundaries")>=1)
+        }
         ok("delete", "id" to id)
         assertFalse(Archive.dir(ctx, id).exists())
         assertFalse(File(Archive.dir(ctx, id).parentFile, ".$id.deleting").exists())

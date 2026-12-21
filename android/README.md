@@ -21,6 +21,17 @@ In **Library → Search recordings** (ארכיון ← חיפוש בהקלטות
 - **No matches yet** means there is more to check. Choose **Search earlier excerpts** to continue until **Search complete**. **Stop search** pauses the current page. **Resume search** continues it. Each page takes up to 20 matches or 4,096 examined excerpts, whichever comes first.
 - Android Back from the source reruns the results page. The app checks the recording, excerpt, timing and revision before opening it. If the excerpt changed or was removed, search again. The finder writes no search history and closes when the app goes into the background.
 
+## Correct two voices in one excerpt
+
+Open **Review → Split speakers** (בדיקה ועריכה ← חלוקה בין דוברים). Choose the first word of each new turn, then enter an alias beside each exact text preview. Tap a boundary again to merge. **Save revision** records the split and **History** preserves previous wording and labels.
+
+- Both timed and untimed speech can be split at a space between words. Attached opening quotes move with their word. A split never adds times, realigns speech, enrolls voices or changes transcript verification. Inspect the source audio before judging a speaker. Machine word assignments and overlap flags remain available separately.
+- Mixed excerpts remain one citation with the same ID, recording offset, audio and text. Find them under **Unknown or mixed voices**. A turn alias does not index the entire excerpt under that person's name. Batch speaker naming skips these rows.
+- To change the wording or return to one speaker, choose **Remove split** and save. This marks the voice unknown. Reopen Review to assign a single alias or change the text. Save any text edits first before splitting again.
+- JSONL export includes aliases in plaintext. Android import checks the partition and marks the labels as imported. It creates a new local evidence row on a free offset. Existing evidence at that offset stays untouched. An import carries no verified status or revision history from the source.
+
+The bridge accepts `review` with `sessionId`, `id`, `baseRevision` and `changes.speakerTurns`. For `Moon Mars`, use `[{"start":0,"speaker":"A"},{"start":5,"speaker":"B"}]`. These are UTF-16 start offsets in the current text. Each slice ends just before the next start, or at the end of the text. A partition has 2–16 turns and adjacent aliases must differ. Aliases use 1–80 UTF-16 units. Reserved anonymous IDs, `unknown`, hidden directional controls and outer spaces are rejected. The empty list clears a saved partition. See [SpeakerTurns.kt](app/src/main/java/org/chronicleatlas/app/SpeakerTurns.kt) for the boundary checks.
+
 ## Files and clocks
 
 - App-private credential-protected storage contains `recordings/<session UUID>/session.json`, rolling `<16-digit frame offset>_<wall epoch ms>.aac` files and at most one open `.part` file. The manifest opts out of Android backup and device transfer. The app adds no extra encryption. Folder copies are disabled by default.

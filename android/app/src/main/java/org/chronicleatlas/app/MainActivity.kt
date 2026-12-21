@@ -203,7 +203,7 @@ class MainActivity : Activity() {
         .put("startedAt", Capture.startedAt).put("elapsedMs", Capture.elapsedMs)
         .put("savedMs", Capture.savedMs).put("level", Capture.level).put("muted", Capture.muted)
         .put("freeBytes", filesDir.usableSpace).put("retentionDays", Archive.days(this))
-        .put("playback", playback.state())
+        .put("playback", playback.state()).put("clipPlayback",true)
         .apply {
             val profile = Archive.profile(this@MainActivity)
             put("bitrateKbps", profile.bitrateKbps)
@@ -251,7 +251,12 @@ class MainActivity : Activity() {
                 }
                 "play" -> {
                     if (!visible || permissionPending) return fail("Playback unavailable")
-                    playback.play(id, request.optLong("offsetMs"))
+                    if (request.has("endMs")) {
+                        val from=request.get("offsetMs")
+                        val end=request.get("endMs")
+                        require((from is Int || from is Long) && (end is Int || end is Long))
+                        playback.play(id, request.getLong("offsetMs"), request.getLong("endMs"))
+                    } else playback.play(id, request.optLong("offsetMs"))
                 }
                 "pausePlayback" -> playback.pause()
                 "settings" -> Archive.configure(applicationContext, request)
