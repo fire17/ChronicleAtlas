@@ -113,3 +113,15 @@ Use a distinct stable producer key for each extraction policy. A page contains u
 A card may use up to six excerpts of at most 400 characters each. Use an explicit zero-based character offset `at` within the page row for repeated phrases. Offsets count Unicode code points, preserve combining characters and include original spaces. Any invented quote, invalid field, revision conflict or duplicate card rejects the batch without advancing the cursor. Send at most five cards. To acknowledge a page with no findings, send the original ticket with `"cards":[],"empty":true`. Inference errors should leave a page pending.
 
 The writer stores revision references and character ranges. The `atlas_proofs` read tool resolves exact substrings from the cited revision and flags later corrections. Display the source timing as a range around the excerpt. Quoted ASR can still mishear speech. A matching substring alone cannot establish the meaning of a summary or the identity of its speaker. Every resulting card is a proposal and has no authority to update accepted state. Keep review and external actions separate.
+
+## Manual speaker changes within an excerpt
+
+Phone exports can carry `speakerTurns` with two to sixteen aliases and UTF-16 start offsets on the current wording. The first offset is zero. Subsequent offsets begin whole words, including opening quotation marks. The entire excerpt keeps one time range and an unknown single speaker. Word-level machine guesses remain available for comparison. The graph never invents a time at the point where the text changes speaker.
+
+Use `atlas_turns` or the `turns` query with the source ID and optional `known` revision. Results include both code point and UTF-16 ranges. Paging uses code points. Concatenating all pages in order reproduces the wording, including whitespace. Quotation verification and confirmation of speaker identity are different judgments. Manual speaker labels are annotations. A local `review` accepts `speaker_turns` with the same objects. Include the base revision. Clear the annotations explicitly with an empty array before replacing the full line or its speaker.
+
+## Optional offline summary experiment
+
+`memory.distill.suggest(lines, ask)` calls a supplied offline text model with an instruction, JSON and a token limit. The caller is responsible for keeping that model local and isolated. Supply one prepared page in source order. A candidate includes exact adjacent proof rows and a tentative topic. The matcher compares original numbers and approximate word forms and checks a small set of modal and negative expressions. It will miss many paraphrases and can still accept a changed meaning. The model may ignore instructions.
+
+The optional helper can return a note, an idea or a question. It never creates a decision, accepted task or tool call. A skipped result is a reason to inspect a page or leave it pending. The caller decides whether to acknowledge an empty page. Preserve exceptions for retry. Validate selected cards with the compiler, then check them against the audio when precision matters.
