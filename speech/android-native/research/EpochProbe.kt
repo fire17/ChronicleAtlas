@@ -10,6 +10,44 @@ private const val TOKEN = "synthetic-epoch"
 private fun verified(update: EpochUpdate): EpochUpdate.Accepted =
     update as? EpochUpdate.Accepted ?: error("Experimental native review rejected")
 
+/** Test oracle for a future per-epoch session linker. Never creates an identity. */
+private class IdentityAudit(private val epoch: String) {
+    private var previous: SealedFile? = null
+    private var accepted = mapOf<Int, Int>()
+
+    fun coherent(activity: FileActivity, fresh: Map<Int, Int>): Boolean {
+        if (activity.epoch != epoch || previous?.let { !activity.file.continues(it) } == true)
+            return false
+        val eligible = activity.spans.mapNotNull { it.suggestedSlot }.toSet()
+        if (fresh.any { (slot, voice) ->
+                slot !in 0..7 || slot !in eligible || voice !in 0..31 ||
+                    (slot in accepted && accepted[slot] != voice)
+            }) return false
+        val proposed = accepted + fresh
+        if (proposed.values.distinct().size != proposed.size) return false
+        accepted = proposed
+        previous = activity.file
+        return true
+    }
+}
+
+private fun identityCheck() {
+    val a = FileActivity("first", SealedFile(0, 3000, 1000), listOf(
+        ActivitySpan(0, 1400, listOf(0), false), ActivitySpan(1400, 2800, listOf(1), false),
+        ActivitySpan(2800, 3000, listOf(2), true)))
+    val b = a.copy(file = SealedFile(3000, 3000, 4000))
+    val audit = IdentityAudit(a.epoch)
+    check(audit.coherent(a, mapOf(0 to 4)))
+    check(!audit.coherent(b, mapOf(0 to 5))) // same slot switched IDs
+    check(!audit.coherent(b, mapOf(1 to 4))) // a different slot reused the first ID
+    check(!audit.coherent(b, mapOf(2 to 6))) // only risky activity
+    check(!audit.coherent(b.copy(epoch = "second"), mapOf(1 to 5)))
+    check(audit.coherent(b, mapOf(0 to 4, 1 to 5))) // invalid proposals were atomic
+    check(!audit.coherent(b, emptyMap())) // duplicate reply
+    check(IdentityAudit("second").coherent(b.copy(epoch = "second"), mapOf(1 to 4)))
+    println("IDENTITY_OK drift_rejected=true reuse_rejected=true stale_reply_rejected=true")
+}
+
 private fun resetCheck(path: String) {
     val first = SealedFile(0, 2_000, 5_000)
     val continued = SealedFile(2_000, 2_000, 7_001)
@@ -53,6 +91,7 @@ private fun equivalent(files: List<FileActivity>, lengths: List<Int>, reference:
 /** Generated speech only. Compare emitted timelines to one independent full replay. */
 fun main(args: Array<String>) {
     check(args.size == 2)
+    identityCheck()
     val path = args[0]
     resetCheck(path)
     val seed = FloatArray(12*16_000)
