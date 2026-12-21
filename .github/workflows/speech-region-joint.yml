@@ -1,0 +1,43 @@
+name: Combine local continuity and short-term speaker confirmation
+on:
+  push:
+    paths: ['speech/region_look.py', 'speech/region_probe.py', 'speech/region_joint.py', 'speech/joint_baseline.py', '.github/workflows/speech-region-joint.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        split: [initial, held, more, fourth, unseen]
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 5a8a330b3558b29de8dc077c0b389f24f20d1174
+          path: frozen
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: '3.11'}
+      - name: Add only the new evidence checks to the original checkout
+        run: |
+          cd frozen
+          test "$(git rev-parse HEAD)" = 5a8a330b3558b29de8dc077c0b389f24f20d1174
+          cp ../speech/region_look.py ../speech/region_probe.py ../speech/region_joint.py ../speech/joint_baseline.py speech/
+          python -m pip install -r speech/requirements.txt onnxruntime==1.22.1
+          if [[ "${{ matrix.split }}" == unseen ]]; then
+            python -m pip install "https://files.pythonhosted.org/packages/46/1f/7f02009bc7fc8955c391defee5348f510e589a020e4b40ca05edcb847854/pyarrow-20.0.0-cp311-cp311-manylinux_2_28_x86_64.whl#sha256=a6ad3e7758ecf559900261a4df985662df54fb7fdb55e8e3b3aa99b23d526b62"
+          fi
+      - name: Verify baseline assignment and error counts before reporting candidate metrics
+        shell: bash
+        env:
+          GROUP: ${{ matrix.split }}
+        run: |
+          cd frozen
+          python -m speech.region_joint --allow-download --group "$GROUP" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -641,3 +641,21 @@ The matched conditions repeated trial 45. Additional material came from twenty L
 Clean-owner counts were unchanged for both query lengths in all groups. Conditional removal detected 361 of 380 injected mistakes in the additional LibriSpeech group and kept the correct pair each time. The matched group had one incorrect pair among 349 removals. On one-second queries with one mistake, the additional LibriSpeech group improved from 197 to 284 correct owner claims and from three to one false guest claim. Neither method matched any one-second owner query in the additional AMI validation group.
 
 These comparisons deliberately reuse one held-out utterance per LibriSpeech reader across nineteen possible guests. The numbers measure sensitivity to the choice of an interfering person. They do not yield hundreds of independent utterances. Conditional removal is a useful candidate for profile maintenance, with remaining guest false matches and low room coverage limiting deployment.
+
+### 47 · Checking the speaker in the center of an interruption
+
+[The isolated rerun](https://github.com/fire17/ChronicleAtlas/actions/runs/50748512397) imported the original [interruption fixtures and model choices](https://github.com/fire17/ChronicleAtlas/tree/9e66468789592517a61200f5aea1e8579171b96c/acoustics) into a separate CI checkout. It asserted all eighty issued and wrong assignment counts from the [original baseline](https://github.com/fire17/ChronicleAtlas/actions/runs/50747079218) before reporting candidate results. The four groups contain 40 public LibriSpeech test-clean readers. The [Conv-TasNet weights and attribution](../acoustics/README.md) are unchanged. Reference sources were used only for scoring.
+
+After the original region check, one WeSpeaker ResNet34 instance checked continuity on the primary separated channel. The comparison uses no enrolled voices. It can only remove a claim. A candidate needed at least 350 ms in the target and 500 ms of audio on each side after excluding 80 ms near each boundary. Each side needed RMS at least 12% of target RMS. The joined method rejects a center-to-concatenated-context cosine below 0.32. Separate flanks reject only if they agree with each other at 0.32 or above, both disagree with the center below 0.32 and the difference is at least 0.08. Both requires both conditions to discard an assignment.
+
+| Check | Ordinary correct / wrong | Replacement correct / wrong | Pairs on controls | Absent claims on single or gap | Additional RTF |
+|---|---:|---:|---:|---:|---:|
+| Whole context | 146 / 6 | 1 / 30 | 19 | 13 | — |
+| Original region | 135 / 5 | 1 / 28 | 12 | 5 | — |
+| Joined | 94 / 1 | 1 / 0 | 7 | 0 | 0.0203 |
+| Separate flanks | 110 / 1 | 1 / 2 | 9 | 2 | 0.0207 |
+| Both | 111 / 1 | 1 / 2 | 9 | 2 | 0.0359 |
+
+Ordinary covers the 160 long, late, short and phone cases. Replacement uses forty cases in which the main speaker is absent from a known 1.1 s center interval. Controls use single, gap and alternating cases. The joined method preserved just four of the 24 correct region assignments in 400 ms interruptions. The [separate roster-based confirmation study](https://github.com/fire17/ChronicleAtlas/actions/runs/50748052098) retained 46 correct ordinary assignments, one correct replacement assignment and no observed wrong assignment under its guard setting. These are different coverage and error tradeoffs. Neither result establishes correct words during overlap.
+
+Of 235 primary channel claims after the original region filter, 199 met the extra signal and duration conditions. Timing sums actual CPU calls needed for each option and divides by 1,229.53 s of input, excluding roster-held-out counterfactuals. P95 for the joined option varied from 86.8 to 189.3 ms across four Linux runners. A silent or missing side disables the continuity check. Additional evaluation must vary replacement lengths, positions and uncertain region boundaries.
