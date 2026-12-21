@@ -166,6 +166,7 @@ async function captions(browser,pageFor,dir){
     const original=window.AtlasNative.call;
     const settings={hebrewState:'ready',hebrewEnabled:true};
     window.captionOptions=patch=>{Object.assign(settings,patch);window.atlasEvent({type:'engine'})};
+    window.blockCurrentRun=()=>{window.waitForResume=true;window.atlasEvent({type:'changed'})};
     window.captionCalls=[];
     window.captionReply={ok:true,text:'',interrupted:false};
     window.AtlasNative.call=raw=>{
@@ -175,6 +176,11 @@ async function captions(browser,pageFor,dir){
         return JSON.stringify(r.active?window.captionReply:{ok:true});
       }
       if(r.action==='engine')return JSON.stringify({...JSON.parse(original(raw)),...settings});
+      if(r.action==='resume')window.waitForResume=false;
+      if(r.action==='state'&&window.waitForResume){
+        const state=JSON.parse(original(raw));
+        return JSON.stringify({...state,analysisWaitingForResume:state.status==='recording'});
+      }
       return original(raw);
     };
   });
@@ -234,6 +240,19 @@ async function captions(browser,pageFor,dir){
   await reply('הכוכב נראה מעל האופק',false);
   await page.waitForFunction(()=>document.querySelector('.caption-text')?.textContent==='הכוכב נראה מעל האופק');
   await page.screenshot({path:path.join(dir,'draft-caption-he.png')});
+  // A grant obtained after the run started cannot enable temporary speech
+  // recognition for this run. Previously saved excerpts remain reachable.
+  await release(()=>page.evaluate(()=>window.blockCurrentRun()));
+  assert.ok(!(await el('dialog').textContent()).includes('הכוכב נראה מעל האופק'));
+  assert.match(await el('#queue').textContent(),/השהו והמשיכו.*טיוטה חיה/);
+  await show();
+  assert.equal(await el('#recap-toggle').textContent(),'הצגת טקסט שמור');
+  await show();await quiet();
+  assert.equal(await el('#live-caption').count(),0);
+  assert.equal(await el('#recap-stream article').count(),8);
+  await click('pause');await quiet();
+  await reply('אור חדש');await click('resume');await open();
+  assert.equal(await el('.caption-text').textContent(),'אור חדש');
   await release(()=>tab('topics'));await tab('actions');await quiet();
   await tab('words');await open();
   await release(()=>click('pause'));await quiet();await click('resume');await open();
@@ -256,6 +275,13 @@ async function captions(browser,pageFor,dir){
   assert.ok(await el('dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
   assert.ok(await el('#transport').evaluate(d=>d.getBoundingClientRect().bottom<innerHeight));
   await page.screenshot({path:path.join(dir,'draft-caption-en.png')});
+  await release(()=>page.evaluate(()=>window.blockCurrentRun()));
+  await show();await quiet();
+  assert.equal(await el('#recap-toggle').textContent(),'Show saved text');
+  assert.match(await el('#queue').textContent(),/Pause and resume.*Words is open/);
+  await click('pause');await click('resume');await quiet();
+  assert.equal(await el('#recap-toggle').textContent(),'Show live text');
+  await show();await open();
   await reply('',true);
   await page.waitForFunction(()=>document.querySelector('.caption-text')?.textContent.includes('Hide and reopen text to retry'));
   assert.ok(await el('.caption-text').evaluate(n=>n.scrollHeight<=n.clientHeight+1),'retry hint fits two lines');

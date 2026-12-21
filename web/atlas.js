@@ -1753,10 +1753,13 @@ function evidenceDialog(row){
 // filtered to another project, date or source. No live text preference persists.
 // The caption draft belongs to its DOM node for this visible tab only. It
 // never enters the evidence rows, the snapshot signature, or saved settings.
+function closedRecapLabel(){
+  return state.analysisWaitingForResume===true?t('הצגת טקסט שמור','Show saved text'):t('הצגת טקסט חי','Show live text');
+}
 function captionId(){
   if(!native||document.hidden||dialogMode!=='recorder'||!modal.open||
     !recap?.live||recap.tab!=='words'||recap.error||recap.pausePending||recap.captionFailed||
-    state.status!=='recording'||state.id!==recap.id||engine.hebrewEnabled!==true||
+    state.status!=='recording'||state.analysisWaitingForResume===true||state.id!==recap.id||engine.hebrewEnabled!==true||
     engine.captionAvailable!==true||!$('#recap-stream'))return null;
   return recap.id;
 }
@@ -1818,7 +1821,7 @@ function clearRecap(){
   if($('#recap'))$('#recap').replaceChildren();
   if($('#recap-toggle')){
     $('#recap-toggle').setAttribute('aria-expanded','false');
-    $('#recap-toggle').textContent=t('הצגת טקסט חי','Show live text');
+    $('#recap-toggle').textContent=closedRecapLabel();
   }
   modal.classList.remove('with-recap');
 }
@@ -1986,7 +1989,7 @@ function recordPopup(){
     '<div class="meter"><i id="level"></i></div><p id="saved"></p><p role="alert" id="silence"></p></div>'+
     '<div class="actions" id="transport">'+transport()+'</div>'+
     '<small id="queue">'+processing()+'</small><div class="row recap-tools">'+
-    button('recapToggle',t('הצגת טקסט חי','Show live text'),'link','id="recap-toggle" aria-expanded="false" aria-controls="recap" '+(!state.id?'disabled':''))+
+    button('recapToggle',closedRecapLabel(),'link','id="recap-toggle" aria-expanded="false" aria-controls="recap" aria-describedby="queue" '+(!state.id?'disabled':''))+
     button('openLive',t('מעבר למפה החיה','View live map'),'link')+'</div><section id="recap"></section>');
   refreshRealtime();
 }
@@ -2014,9 +2017,15 @@ function refreshRealtime(){
   if($('#elapsed'))$('#elapsed').textContent=duration(state.elapsedMs);
   if($('#live-saved'))$('#live-saved').textContent=duration(state.savedMs);
   if($('#processing'))$('#processing').textContent=state.muted?t('אין אות מהמיקרופון','No microphone signal'):processing();
-  if($('#queue'))$('#queue').textContent=state.analysisWaitingForResume===true?waitingForAnalysis():processing();
   if(dialogMode==='recorder'){
     syncCaption();
+    const toggle=$('#recap-toggle');
+    if(!recap&&toggle.textContent!==closedRecapLabel())toggle.textContent=closedRecapLabel();
+    const waiting=engine.captionAvailable===true&&engine.hebrewEnabled===true?
+      t('השהו והמשיכו כדי להתחיל תמלול. אם לשונית המילים פתוחה תופיע גם טיוטה חיה.',
+        'Pause and resume to start transcription. A live draft will appear if Words is open.'):waitingForAnalysis();
+    const queue=$('#queue'),message=state.analysisWaitingForResume===true?waiting:processing();
+    if(queue.textContent!==message)queue.textContent=message;
     $('#counter').textContent=duration(state.elapsedMs);
     $('#saved').textContent=t('נשמר מקומית','Saved locally')+' · '+duration(state.savedMs);
     const warning=state.muted?t('אין אות מהמיקרופון. בדקו אם אפליקציה אחרת משתמשת בו.','No microphone signal. Check whether another app is using it.'):'';

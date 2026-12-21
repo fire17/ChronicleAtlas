@@ -433,6 +433,7 @@ class CaptureTest {
         try {
             // Install no model and start no network job. The durable ledger is enough to inspect scope.
             AnalysisGrant.enable(ctx)
+            assertNull(AnalysisGrant.forRecording(ctx))
             assertTrue(ok("state").getBoolean("analysisWaitingForResume"))
             await("two disabled segments") { Capture.elapsedMs > 21000 }
             ok("pause")
@@ -444,6 +445,7 @@ class CaptureTest {
             val cursor = Capture.savedMs
             ok("resume")
             await("fresh encoder") { Capture.status == "recording" && Capture.elapsedMs > cursor+11000 }
+            assertEquals(checkNotNull(AnalysisGrant.active(ctx)),AnalysisGrant.forRecording(ctx))
             assertFalse(ok("state").getBoolean("analysisWaitingForResume"))
             await("newly permitted recording") { Integration.db(ctx).pending() > 0 }
             ok("stop")

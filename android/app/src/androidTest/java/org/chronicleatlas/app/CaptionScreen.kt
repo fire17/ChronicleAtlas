@@ -96,6 +96,22 @@ internal class CaptionScreen(private val ctx: Context) {
         check(!LiveCaptions.activeFor(id) && page("!document.querySelector('#live-caption')"))
     }
 
+    private fun blocked(id: String) {
+        check(Capture.status == "recording" && AnalysisGrant.forRecording(ctx) == null)
+        val response = LiveCaptions.poll(ctx,id,true)
+        check(response.getBoolean("ok") && response.getString("text").isEmpty())
+        check(LiveCaptions.frameLease() == null && !LiveCaptions.activeFor(id))
+    }
+
+    private fun restart(id: String) {
+        click("dialog [data-act=pause]")
+        await("paused") { Capture.status == "paused" }
+        hidden(id)
+        click("dialog [data-act=resume]")
+        await("permitted run") { Capture.status == "recording" && AnalysisGrant.forRecording(ctx) != null }
+        visible(id)
+    }
+
     private fun device(command: String) {
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use {
             val bytes = ByteArray(1024)
@@ -114,8 +130,8 @@ internal class CaptionScreen(private val ctx: Context) {
         await("bundled page") {
             page("window.AtlasNative && window.atlasEvent && document.querySelector('nav [data-act=record]')")
         }
-        // The language runner installs a pack but has no grant to process saved
-        // segments. There is no queue, identity assignment or stored transcript.
+        // Both packs are staged. The initial runner preference has no grant.
+        // A new grant cannot authorize the current encoder, even in a visible view.
         check(AnalysisGrant.active(ctx) == null)
         click("nav [data-act=record]")
         click("dialog [data-act=start]")
@@ -123,8 +139,15 @@ internal class CaptionScreen(private val ctx: Context) {
         val id = checkNotNull(Capture.id)
         created = id
         hidden(id)
+        blocked(id)
+        AnalysisGrant.enable(ctx)
+        val first = checkNotNull(AnalysisGrant.active(ctx))
+        Capture.changed()
+        blocked(id)
         click("#recap-toggle")
-        visible(id)
+        hidden(id)
+        restart(id)
+        check(AnalysisGrant.forRecording(ctx) == first)
         // Long enough to require renewal of the native three-second expiry.
         SystemClock.sleep(3400)
         visible(id)
@@ -133,11 +156,21 @@ internal class CaptionScreen(private val ctx: Context) {
         hidden(id)
         click("dialog [data-act=recapTab][data-value=words]")
         visible(id)
-        click("dialog [data-act=pause]")
-        await("paused") { Capture.status == "paused" }
+        val oldLease = checkNotNull(LiveCaptions.frameLease())
+        check(AnalysisGrant.disable(ctx))
+        check(!oldLease.alive() && LiveCaptions.frameLease() == null)
+        blocked(id)
+        // A quick reinstallation in this same session must not revive the old preview.
+        AnalysisGrant.enable(ctx)
+        val second = checkNotNull(AnalysisGrant.active(ctx))
+        check(first != second)
+        Capture.changed()
+        blocked(id)
         hidden(id)
-        click("dialog [data-act=resume]")
-        visible(id)
+        restart(id)
+        check(AnalysisGrant.forRecording(ctx) == second && LiveCaptions.frameLease() !== oldLease)
+        // Exercise an ordinary pause directly from an authorized preview too.
+        restart(id)
 
         device("input keyevent KEYCODE_HOME")
         await("activity stopped") { screen.state == Lifecycle.State.CREATED }
@@ -180,6 +213,7 @@ internal class CaptionScreen(private val ctx: Context) {
                 }
             } finally {
                 InputFactory.synthetic = null
+                check(AnalysisGrant.disable(ctx))
                 if (id != null && Capture.status == "idle") {
                     if (Archive.dir(ctx, id).isDirectory) Archive.delete(ctx, id)
                     check(!Archive.dir(ctx, id).exists())
@@ -193,7 +227,14 @@ internal class CaptionScreen(private val ctx: Context) {
             }
         }
         check(Archive.list(ctx).length() == 0)
+        // Restore the precondition for the pack selection/removal checks in this runner.
+        // Wait until any worker on the generated tone has released its pack.
+        synchronized(PackWorker.lock) {
+            check(Integration.prefs(ctx).edit().putBoolean("enabled",true).remove("since").commit())
+        }
+        check(AnalysisGrant.active(ctx) == null)
         val report = JSONObject().put("language", "he-screen").put("draft", true)
+            .put("grantAtRunStart",true).put("revoked",true).put("newGrantAfterResume",true)
             .put("navigation", true).put("paused", true).put("homeReturn", true)
             .put("release", true).put("clean", true)
         instrumentation.sendStatus(2, Bundle().apply { putString("stream", "AtlasLanguage $report\n") })

@@ -17,6 +17,10 @@ internal object AnalysisGrant {
         return prefs.getString(TOKEN,null)
     }
 
+    /** Only the permission observed before this encoder opened applies to its PCM. */
+    fun forRecording(ctx: Context): String? =
+        Capture.recordingGrant?.takeIf { it == active(ctx) }
+
     /** A pre-generation installation can retain its existing opt-in and pending rows once. */
     fun migrate(ctx: Context): Long? = synchronized(lock) {
         val prefs = Integration.prefs(ctx)
@@ -43,7 +47,10 @@ internal object AnalysisGrant {
     }
 
     fun disable(ctx: Context): Boolean = synchronized(lock) {
-        Integration.prefs(ctx).edit().putBoolean("enabled",false).remove(TOKEN).remove("failure").commit()
+        val saved = Integration.prefs(ctx).edit().putBoolean("enabled",false).remove(TOKEN).remove("failure").commit()
+        // Also invalidate a poll that raced the initial stop while the preference was changing.
+        LiveCaptions.stop()
+        saved
     }
 
     /** User-requested selection changes cannot cross the last check before a ledger commit. */

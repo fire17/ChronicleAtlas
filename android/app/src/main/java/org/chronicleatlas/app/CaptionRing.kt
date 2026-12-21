@@ -17,17 +17,26 @@ internal class CaptionRing {
     @Volatile private var write=0L
     @Volatile private var read=0L
     @Volatile private var dropped=false
+    @Volatile private var closed=false
+
+    /** Called by the consumer. An in-flight producer clears its own slot on return. */
+    fun close() {
+        closed=true
+        for (slot in slots) slot.fill(0)
+    }
     fun offer(pcm:ByteBuffer) {
+        if (closed) return
         if (dropped || write-read>=FRAMES || pcm.limit()<BLOCK*2) {
             dropped=true
             return
         }
         val target=slots[(write%FRAMES).toInt()]
         for (i in 0 until BLOCK) target[i]=pcm.getShort(i*2)
-        write++
+        if (closed) target.fill(0) else write++
     }
     fun take(buffer:ShortArray):Int {
         require(buffer.size==BATCH*BLOCK)
+        if (closed) return 0
         if (dropped) {
             read=write
             for (slot in slots) slot.fill(0)

@@ -295,6 +295,7 @@ class RecorderService : Service() {
                     buffer.clear()
                     val pts = samples * 1_000_000 / Adts.RATE
                     check(buffer.capacity() >= pcmBytes)
+                    val preview = LiveCaptions.frameLease()
                     var count = 0
                     while (!flushing && !Capture.stopping && !Capture.pauseRequested && failure == null && count < pcmBytes) {
                         scratch.clear()
@@ -377,8 +378,8 @@ class RecorderService : Service() {
                             }
                             updateNotification()
                         }
-                        if (!muted && count==pcmBytes && !Capture.pauseRequested && !Capture.stopping)
-                            LiveCaptions.offer(buffer)
+                        if (preview!=null && !muted && count==pcmBytes && !Capture.pauseRequested && !Capture.stopping)
+                            LiveCaptions.offer(preview,buffer)
                         codec.queueInputBuffer(input, 0, pcmBytes, pts, 0)
                         boundaries?.submit(peak)
                         if (padding > 0) journal.input.partialPadding(padding)

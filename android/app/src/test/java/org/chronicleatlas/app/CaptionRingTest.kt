@@ -29,6 +29,16 @@ class CaptionRingTest {
         assertEquals(700.toShort(),target.first())
         assertEquals(1726.toShort(),target.last())
     }
+    @Test fun closingDropsQueuedAndLaterPackets() {
+        repeat(12) { offer(it+200) }
+        ring.close()
+        assertEquals(0,ring.take(target))
+        repeat(80) { offer(it+300) }
+        ring.close()
+        assertEquals(0,ring.take(target))
+        assertTrue(target.all { it.toInt()==0 })
+    }
+
     @Test fun mutationsOfMicStorageNeverChangePendingBatches() {
         repeat(120) { cycle ->
             repeat(32) { offer(cycle*32+it) }

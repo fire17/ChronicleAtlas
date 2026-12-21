@@ -16,8 +16,13 @@ internal object LiveCaptions {
     internal fun activeFor(id:String):Boolean = current.get()?.let { it.id==id && it.alive() } == true
     fun poll(ctx:Context,id:String,show:Boolean):JSONObject {
         val result=JSONObject().put("ok",true).put("text","").put("interrupted",false)
-        if (!show || id.isBlank() || id!=Capture.id || Capture.status!="recording" || Capture.muted ||
-            Capture.pauseRequested || HebrewPack.activeDir(ctx)==null) {
+        val app=ctx.applicationContext
+        val grant=AnalysisGrant.forRecording(app)
+        // The worker rechecks at dispatch. No preferences, files or locks on the audio thread.
+        fun permitted() = grant!=null && grant==AnalysisGrant.forRecording(app) &&
+            id.isNotBlank() && id==Capture.id && Capture.status=="recording" &&
+            !Capture.muted && !Capture.pauseRequested && HebrewPack.activeDir(app)!=null
+        if (!show || !permitted()) {
             stop()
             return result
         }
@@ -26,30 +31,30 @@ internal object LiveCaptions {
         // closes and reopens it. Never spawn a crash loop from a UI heartbeat.
         if (link!=null && link.id==id && link.failed) return result.put("interrupted",true)
         if (link==null || link.id!=id || !link.alive()) {
-            val next=CaptionLink(ctx.applicationContext,id)
+            val next=CaptionLink(app,id,::permitted)
             current.getAndSet(next)?.close()
             link=next
         }
         link.beat()
-        if (id!=Capture.id || Capture.status!="recording" || Capture.pauseRequested || Capture.muted ||
-            HebrewPack.activeDir(ctx)==null || current.get()!==link) {
+        if (!permitted() || current.get()!==link) {
             if (current.compareAndSet(link,null)) link.close()
             return result
         }
         return result.put("text",link.text).put("interrupted",link.interrupted)
     }
     fun stop() { current.getAndSet(null)?.close() }
-    /** The sole fast-path call on the audio thread. */
-    fun offer(pcm:ByteBuffer) {
-        val link=current.get() ?: return
-        if (link.alive()) link.ring.offer(pcm)
+    /** A preview opened partway through an input packet starts with the next complete packet. */
+    fun frameLease():CaptionLink? = current.get()?.takeIf { it.alive() && it.id==Capture.id }
+    fun offer(lease:CaptionLink,pcm:ByteBuffer) {
+        if (lease===frameLease()) lease.ring.offer(pcm)
     }
 }
 
 /** Only a single 171 ms batch may be in flight. The recording thread never
  * waits on a Binder, lock, model or scheduler. A stalled child cannot hold
  * the capture loop. The three-second lease also covers a lost WebView. */
-internal class CaptionLink(private val ctx:Context,val id:String):ServiceConnection {
+internal class CaptionLink(private val ctx:Context,val id:String,
+                           private val permitted:()->Boolean = { true }):ServiceConnection {
     val ring=CaptionRing()
     @Volatile var text=""
         private set
@@ -115,6 +120,7 @@ internal class CaptionLink(private val ctx:Context,val id:String):ServiceConnect
     }
     private fun release() {
         handler.removeCallbacksAndMessages(null)
+        ring.close()
         text=""
         block.fill(0)
         runCatching { remote?.send(Message.obtain(null,CAPTION_CLEAR).apply { replyTo=replies }) }
@@ -136,6 +142,11 @@ internal class CaptionLink(private val ctx:Context,val id:String):ServiceConnect
             when (ring.take(block)) {
                 -1 -> { interrupted=true; reset=true; text="" }
                 1 -> {
+                    if (!permitted() || !alive()) {
+                        block.fill(0)
+                        close()
+                        return
+                    }
                     waiting=now
                     val message=Message.obtain(null,CAPTION_PUSH,++sequence,if (reset) 1 else 0)
                     message.replyTo=replies
