@@ -1,0 +1,22 @@
+name: Hebrew streaming ASR
+on:
+  push:
+    paths: ['ci/hebrew.py','android/app/src/main/assets/hebrew.json','.github/workflows/hebrew.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  language:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        method: [greedy_search,modified_beam_search]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: '3.11'}
+      - run: python -m pip install -r speech/requirements.txt
+      - run: PYTHONPATH=. python ci/hebrew.py --method "${{ matrix.method }}" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash

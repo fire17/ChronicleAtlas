@@ -1,6 +1,7 @@
 package org.chronicleatlas.app
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
@@ -124,27 +125,74 @@ class MicrophoneTest {
 
     private fun authorize() {
         val automation = inst.uiAutomation
-        until("Android permission dialogs") {
-            if (granted(Manifest.permission.RECORD_AUDIO) && granted(Manifest.permission.POST_NOTIFICATIONS))
-                return@until true
-            val window = automation.rootInActiveWindow ?: return@until false
-            val pkg = window.packageName?.toString()
-            if (pkg !in setOf("com.android.permissioncontroller","com.google.android.permissioncontroller"))
-                return@until false
-            if (window.findAccessibilityNodeInfosByText(ctx.getString(R.string.app_name)).isEmpty())
-                return@until false
-            for (label in listOf("While using the app","Allow")) {
-                val button = window.findAccessibilityNodeInfosByText(label).firstOrNull {
-                    it.isEnabled && it.isClickable && it.text?.toString()?.equals(label,true) == true
-                } ?: continue
-                if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    Thread.sleep(300)
-                    break
-                }
+        val service = automation.serviceInfo
+        val flags = service?.flags
+        val controllers = setOf("com.android.permissioncontroller","com.google.android.permissioncontroller")
+        val permitted = setOf("permission_allow_foreground_only_button","permission_allow_button")
+        var polls = 0
+        var controllerPolls = 0
+        var appPolls = 0
+        var candidates = 0
+        var actions = 0
+        var next = now()+5000
+        fun stats() = JSONObject().put("polls",polls).put("controllerPolls",controllerPolls)
+            .put("appLabelPolls",appPolls).put("buttonPolls",candidates).put("clicked",actions)
+            .put("interactive",power.isInteractive).put("locked",guard.isKeyguardLocked)
+            .put("microphoneGranted",granted(Manifest.permission.RECORD_AUDIO))
+            .put("notificationGranted",granted(Manifest.permission.POST_NOTIFICATIONS))
+        try {
+            if (service != null && flags != null) {
+                service.flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                automation.serviceInfo = service
             }
-            false
+            until("Android permission dialogs",45_000) {
+                if (granted(Manifest.permission.RECORD_AUDIO) && granted(Manifest.permission.POST_NOTIFICATIONS))
+                    return@until true
+                polls++
+                if (now() >= next) {
+                    report("permissions",stats())
+                    next = now()+5000
+                }
+                val root = automation.rootInActiveWindow ?: return@until false
+                if (root.packageName?.toString().orEmpty() !in controllers) return@until false
+                controllerPolls++
+                // Inspect only the controller's current tree. Never print labels or other UI data.
+                if (!root.refresh()) return@until false
+                val nodes = mutableListOf(root)
+                var index = 0
+                while (index < nodes.size && nodes.size < 150) {
+                    val node = nodes[index++]
+                    for (i in 0 until minOf(node.childCount,150-nodes.size))
+                        node.getChild(i)?.let { nodes.add(it) }
+                }
+                val label = ctx.getString(R.string.app_name)
+                if (nodes.none { it.text?.toString()?.replace('\u00a0',' ')?.contains(label) == true })
+                    return@until false
+                appPolls++
+                val button = nodes.firstOrNull {
+                    val text = it.text?.toString()
+                    it.isEnabled && it.isVisibleToUser && it.isClickable &&
+                        it.packageName?.toString().orEmpty() in controllers &&
+                        (it.viewIdResourceName?.substringAfterLast('/').orEmpty() in permitted ||
+                            text.equals("While using the app",true) || text.equals("Allow",true))
+                } ?: return@until false
+                candidates++
+                if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    actions++
+                    Thread.sleep(400)
+                }
+                false
+            }
+            report("granted",stats())
+        } catch (trouble: Throwable) {
+            report("permission-failure",stats())
+            throw trouble
+        } finally {
+            if (service != null && flags != null) {
+                service.flags = flags
+                automation.serviceInfo = service
+            }
         }
-        report("granted")
     }
 
     private fun device(command: String) {
