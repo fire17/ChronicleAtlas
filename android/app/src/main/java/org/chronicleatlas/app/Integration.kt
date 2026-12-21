@@ -19,6 +19,7 @@ internal object Integration {
     fun prefs(ctx: Context) = ctx.getSharedPreferences("models",Context.MODE_PRIVATE)
     fun enabled(ctx: Context) = prefs(ctx).getBoolean("enabled",false)
     fun onStartup(context:Context) {
+        ReviewPack.ensure(context)
         if (enabled(context)) {
             if (!VoicePack(context).ready()) install(context) else {
                 val array = Archive.list(context)
@@ -71,7 +72,7 @@ internal object Integration {
                     VoicePack(ctx).ready() -> "ready"
                     else -> "loading"
                 }
-                return ok.put("state",state).put("pending",db(ctx).pending()).put("message",error)
+                return ReviewPack.decorate(ctx,ok.put("state",state).put("pending",db(ctx).pending()).put("message",error))
             }
             "installEngine" -> {
                 val edit = prefs.edit().putBoolean("enabled",true).remove("failure")
@@ -79,7 +80,10 @@ internal object Integration {
                 edit.apply()
                 if (VoicePack(ctx).ready()) schedule(ctx) else install(ctx)
             }
+            "installReview" -> ReviewPack.install(ctx,request.opt("consent")==true)
+            "removeReview" -> ReviewPack.remove(ctx)
             "removeEngine" -> {
+                ReviewPack.remove(ctx)
                 prefs.edit().putBoolean("enabled",false).remove("failure").apply()
                 val wm = WorkManager.getInstance(ctx)
                 wm.cancelUniqueWork("voicepack")
@@ -216,12 +220,23 @@ class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,paramet
         try {
             synchronized(PackWorker.lock) {
                 if (isStopped || !Integration.enabled(ctx)) return Result.success()
-                Inference(pack.dir).use { engine ->
+                val review=if (ReviewPack.available(ctx)) AcousticClient(ctx) else null
+                review.use { client ->
+                  Inference(pack.dir).use { engine ->
                     while (!isStopped && Integration.enabled(ctx) && android.os.SystemClock.elapsedRealtime()<until) {
                         val c=store.next() ?: break
                         val index=store.load(c.session)
                         try {
-                            val rows=engine.infer(c,index)
+                            val requested=client!=null && ReviewPack.available(ctx)
+                            val additional=if (requested) client?.check(c) {
+                                !isStopped && ReviewPack.requested(ctx) && c.file.isFile
+                            } else null
+                            if (isStopped || !Integration.enabled(ctx)) break
+                            if (requested && !ReviewPack.requested(ctx)) continue
+                            val fallback=requested && additional.isNullOrEmpty()
+                            if (fallback) Integration.prefs(ctx).edit().putBoolean("reviewFallback",true).apply()
+                            val rows=engine.infer(c,index,additional?.takeIf { it.isNotEmpty() },fallback)
+                            if (requested && !ReviewPack.requested(ctx)) continue
                             if (!isStopped && Integration.enabled(ctx)) store.complete(c,rows,index)
                         } catch (_: Exception) {
                             store.complete(c,emptyList(),store.load(c.session),2)
@@ -229,6 +244,7 @@ class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,paramet
                         }
                         Capture.changed()
                     }
+                  }
                 }
             }
             if (!isStopped && Integration.enabled(ctx) && store.pending()>0) Integration.schedule(ctx)

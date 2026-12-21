@@ -31,7 +31,7 @@ internal class VoiceIndex(val profiles: MutableList<FloatArray> = mutableListOf(
     }
 }
 
-internal data class Span(val first: Int, val last: Int, val labels: Set<Int>)
+internal data class Span(val first: Int, val last: Int, val labels: Set<Int>, val risk:Boolean=false)
 internal fun disjoint(turns: List<Span>): List<Span> {
     val cuts = turns.flatMap { listOf(it.first,it.last) }.distinct().sorted()
     val spans = mutableListOf<Span>()
@@ -44,4 +44,31 @@ internal fun disjoint(turns: List<Span>): List<Span> {
         } else spans.add(Span(a,b,labels))
     }
     return spans
+}
+
+
+/** Refine segment-local speaker slots. Keep uncertain speech for transcription, with no identity. */
+internal fun reviewSpans(base:List<Span>,extra:List<ReviewSpan>,size:Int):List<Span> {
+    val additional=extra.map {
+        Span(minOf(size,it.start*16),minOf(size,it.end*16),
+            (0..7).filter { slot -> (it.mask and (1 shl slot))!=0 }.toSet(),it.risk)
+    }
+    val boundaries=(base+additional).flatMap { listOf(it.first,it.last) }.distinct().sorted()
+    val result=mutableListOf<Span>()
+    var i=0
+    var j=0
+    for ((a,b) in boundaries.zipWithNext()) {
+        while (i<base.size && base[i].last<=a) i++
+        while (j<additional.size && additional[j].last<=a) j++
+        val original=base.getOrNull(i)?.takeIf { it.first<b }
+        val current=additional.getOrNull(j)?.takeIf { it.first<b }
+        if (original==null && current==null) continue
+        val risk=current?.risk==true || (original?.labels?.size ?: 0)>1
+        val labels=current?.labels.orEmpty()
+        val prev=result.lastOrNull()
+        if (prev!=null && prev.last==a && prev.labels==labels && prev.risk==risk)
+            result[result.lastIndex]=prev.copy(last=b)
+        else result.add(Span(a,b,labels,risk))
+    }
+    return result
 }

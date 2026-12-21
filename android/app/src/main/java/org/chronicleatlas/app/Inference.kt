@@ -110,17 +110,20 @@ internal class Inference(dir: File): AutoCloseable {
         } finally { stream.release() }
     }
 
-    fun infer(chunk: Chunk, index: VoiceIndex): List<JSONObject> {
+    fun infer(chunk:Chunk,index:VoiceIndex,review:List<ReviewSpan>?=null,fallback:Boolean=false): List<JSONObject> {
         val samples = pcm16k(chunk.file)
         if (samples.size < 3200 || samples.none { abs(it)>.001f }) return emptyList()
         val turns = diar.process(samples).map {
             Span((it.start*16000).toInt().coerceIn(0,samples.size),
                 (it.end*16000).toInt().coerceIn(0,samples.size),setOf(it.speaker))
         }
-        val spans = disjoint(turns)
+        val baseline=disjoint(turns)
+        val spans=if (review==null) baseline else reviewSpans(baseline,review,samples.size)
+        val model=if (review==null) "whisper-base-int8/pyannote3/wespeaker-v1"
+            else "whisper-base-int8/nemotron-3-q8/pyannote3/wespeaker-v1"
         val identities = mutableMapOf<Int,Int>()
         // Estimate session continuity only from clean, long, non-overlapping speech.
-        for ((key,group) in spans.filter { it.labels.size==1 }.groupBy { it.labels.first() }
+        for ((key,group) in spans.filter { !it.risk && it.labels.size==1 }.groupBy { it.labels.first() }
             .entries.sortedByDescending { it.value.sumOf { s -> s.last-s.first } }) {
             val voiced = FloatArray(min(8*16000,group.sumOf { it.last-it.first }))
             if (voiced.size < 16000) continue
@@ -135,8 +138,8 @@ internal class Inference(dir: File): AutoCloseable {
         }
         val out = mutableListOf<JSONObject>()
         for (s in spans) {
-            val overlap = s.labels.size>1
-            val tag = s.labels.singleOrNull()?.let { identities[it] }
+            val overlap = s.risk || s.labels.size>1
+            val tag = if (overlap) null else s.labels.singleOrNull()?.let { identities[it] }
             var start = s.first
             while (start<s.last) {
                 val end = min(start+16000*25,s.last)
@@ -146,7 +149,9 @@ internal class Inference(dir: File): AutoCloseable {
                 if (endMs>beginMs) {
                     val speaker = tag?.let { "S"+(it+1).toString().padStart(3,'0') } ?: "unknown"
                     val row = evidence(chunk.session,chunk.offset+beginMs,chunk.offset+endMs,chunk.wall+beginMs,
-                        speaker,result?.text.orEmpty(),"whisper-base-int8/pyannote3/wespeaker-v1")
+                        speaker,result?.text.orEmpty(),model)
+                        .put("reviewFallback",fallback)
+                        .put("acousticReview",review!=null)
                         .put("language",result?.lang.orEmpty()).put("overlap",overlap)
                         .put("attribution",when { overlap -> "overlap"; tag==null -> "insufficient"; else -> "hypothesis" })
                         .put("candidates",JSONArray(s.labels.mapNotNull { identities[it] }.map { "S"+(it+1).toString().padStart(3,'0') }))

@@ -15,6 +15,7 @@ android {
         versionName = "0.1.$versionCode"
     }
     sourceSets["main"].assets.srcDir(rootProject.file("../web"))
+    sourceSets["main"].java.srcDir(rootProject.file("../speech/android-native/src"))
     sourceSets["main"].assets.srcDir(rootProject.file("../speech/licenses"))
     packaging { jniLibs.useLegacyPackaging = true }
     compileOptions {
