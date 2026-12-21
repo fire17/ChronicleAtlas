@@ -291,6 +291,25 @@ class BackupTest {
         assertEquals(0,store.summary().getInt("verifiedBytes"))
     }
 
+    @Test fun activeCaptureReservesSpaceBeforeAnyProviderWriteAndOffloadCanResume() {
+        val current = Archive.new(ctx).getString("id")
+        try {
+            store.insert(items.map { it.copy(expectedBytes=packet.size.toLong()) },2)
+            InputFactory.availableBytes = Capture.RESERVE_BYTES + 1024L
+            assertTrue(runCatching { copy() }.exceptionOrNull() is BackupStoragePressure)
+            assertEquals(2,store.summary().getInt("pending"))
+            assertEquals(packet.size*2,store.summary().getInt("pendingBytes"))
+            assertEquals(0,target.directories)
+            Capture.reset()
+            copy()
+            assertEquals(1,store.summary().getInt("verified"))
+        } finally {
+            InputFactory.availableBytes = null
+            Capture.reset()
+            Archive.delete(ctx,current)
+        }
+    }
+
     @Test fun expiredJobsCannotStartCopyingBeforeColdStartMaintenance() {
         val folder = Archive.dir(ctx,id)
         val row = checkNotNull(Archive.read(folder)).put("retentionDays",1)

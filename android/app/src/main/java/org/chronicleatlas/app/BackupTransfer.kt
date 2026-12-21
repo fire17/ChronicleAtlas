@@ -88,6 +88,7 @@ internal class DocumentTree(ctx: Context, override val root: String) : BackupTar
 }
 
 internal class ObsoleteCopy : Exception()
+internal class BackupStoragePressure : Exception()
 
 /** A lease covers one provider operation. The caller checks it again before publishing results. */
 internal class BackupLease(val session: String, private val active: () -> Boolean) {
@@ -173,13 +174,25 @@ internal class BackupTransfer(
         return guarded(item) { queue.folder(key) ?: uri.also { queue.folder(key,it) } }
     }
 
+    private fun protectCapture(payload: Long) {
+        // Providers can write on the capture volume or stage a second local copy before upload.
+        // Keep the recorder reserve plus eight MiB and two bounded payloads while capture is live.
+        val needed = Capture.RESERVE_BYTES + 8L * 1024 * 1024 + 2L * payload
+        if (Capture.id != null && InputFactory.freeSpace(context.filesDir) < needed)
+            throw BackupStoragePressure()
+    }
+
     private fun publish(item: BackupItem, parent: String, old: String?, name: String,
                         type: String, bytes: ByteArray, audio: Boolean): String {
         // Existing documents are read-only. A failed partial copy never authorizes overwriting it.
         if (old != null && provider(item) { destination.matches(old,bytes,it) }) return old
+        protectCapture(bytes.size.toLong())
         val doc = provider(item) { destination.create(parent,name,type,it) }
         guarded(item) { queue.attach(item,audio,doc) }
-        provider(item) { destination.writeNew(doc,bytes,it) }
+        provider(item) {
+            protectCapture(bytes.size.toLong())
+            destination.writeNew(doc,bytes,it)
+        }
         check(provider(item) { destination.matches(doc,bytes,it) })
         return doc
     }
@@ -217,6 +230,7 @@ internal class BackupTransfer(
             guarded(item) { queue.finish(item,null) }
             return
         }
+        protectCapture(bytes.size.toLong())
         val app = dir(item,"root",destination.root,"ChronicleAtlas-v1")
         val session = dir(item,item.session,app,item.session)
         val audio = publish(item,session,item.audio,item.name,"audio/aac",bytes,true)

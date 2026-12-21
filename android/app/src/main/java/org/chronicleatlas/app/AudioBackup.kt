@@ -66,10 +66,12 @@ internal object AudioBackup {
         val problem = prefs(ctx).getString("problem",null)
         val state = when {
             !DocumentTree(ctx,config.tree).allowed() -> "permission_lost"
+            problem == "capture_space" -> "unavailable"
             problem != null -> problem
             scanning == config.generation || counts.getLong("pending") > 0L -> "copying"
             else -> "ready"
         }
+        if (state == "unavailable" && problem == "capture_space") counts.put("reason",problem)
         return counts.put("ok",true).put("state",state).put("includeExisting",config.includeExisting)
     }
 
@@ -292,7 +294,7 @@ internal object AudioBackup {
                 issue(ctx,cfg,"permission_lost")
                 true
             } else {
-                issue(ctx,cfg,"unavailable")
+                issue(ctx,cfg,if (ex is BackupStoragePressure) "capture_space" else "unavailable")
                 false
             }
         }

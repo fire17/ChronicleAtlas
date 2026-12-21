@@ -260,3 +260,15 @@ The [first run](https://github.com/fire17/ChronicleAtlas/actions/runs/5072866796
 | 704 | Direct CAM++ | 19.68% | 84.43% | 2.16% | 0.0219 |
 
 The 4 s CAM++ path used 114.2 ms at p95 for a full block with the 234-frame rollover. It was approximately 2.2 times as fast as the native path at 234 frames and 15 times as fast at 704 on this Linux runner. For the stress subset at 704 frames, wrong assignments increased from 2.74% to 3.16% with CAM++. These estimates omit codec, I/O and initialization costs. They provide no estimate of device temperature or battery use.
+
+### 22 · Extra context at a fixed two-second cadence
+
+[New recording trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50730704146) used the next AMI SDM test shard, again its first three sessions at 60–240 s. Longer context preserves the two-second reporting cadence and the right to revise only the preceding block. Two controls distinguish the length of the segmentation input from the duration of the clean speech supplied to the speaker model. The bounded history check covers all 270 pushes per policy. New sessions may still include the same people or rooms.
+
+| Input / clean cap | DER | Solo coverage | Wrong among assigned | Overlap F1 | RTF | p95 per block |
+|---|---:|---:|---:|---:|---:|---:|
+| 4 s / 2.4 s | 33.64% | 87.61% | 1.59% | 0.7302 | 0.0133 | 30.6 ms |
+| 10 s / 2.4 s | 33.80% | 86.41% | 2.70% | 0.7022 | 0.0211 | 53.0 ms |
+| 10 s / 6 s | 27.62% | 91.05% | 2.06% | 0.7022 | 0.0297 | 70.1 ms |
+
+Additional segmentation history alone provided little benefit. The six-second clean cap improved coverage and DER while increasing the observed wrong fraction, reducing overlap recall and consuming over twice the processing time. The default live probe retains the short history. Combining rolling local segmentation with incremental clustering has precedent in [Coria et al.](https://arxiv.org/abs/2109.06483). Here the model receives concatenated solo speech interiors without changing its pooling layer.
