@@ -41,7 +41,11 @@
     document.documentElement.dir=english?'ltr':'rtl';
     $('header').innerHTML='<a href="'+data.atlas+'"><b>ATLAS</b> · '+t('חזרה להקלטה','Open recording')+
       '</a><button id="language">'+(english?'עברית':'English')+'</button>';
-    $('#explore').innerHTML='<div class="hero"><div><h1>'+t('מפת הקולות','Voice map')+'</h1><p>'+
+    const name=data.local_confirmation?t('מפת קולות בסינון מחמיר','Voice map · Strict review'):t('מפת הקולות','Voice map');
+    document.title='Atlas · '+name;
+    $('#explore').innerHTML='<div class="hero"><div><h1>'+name+'</h1><p>'+
+      (data.local_confirmation?t('מוצגים שיוכים שנתמכו גם בבדיקת קול מקומית של הקטע. השמות משוערים. ',
+        'Proposed labels also require voice evidence inside the excerpt. Names remain provisional. '):'')+
       t('השערות לפי מילה. בחרו שורה או נקודה במפה כדי לבדוק את הייחוס.','Word-level hypotheses. Pick a lane or a point in time to inspect an attribution.')+
       '</p></div><div class="stamp">'+clock(end)+'<small>'+count(words.length)+' '+t('יחידות תמלול','transcript tokens')+
       '</small></div></div><div class="zoom"><b>'+t('זמן מתחילת ההקלטה','Recording time')+'</b><div>'+

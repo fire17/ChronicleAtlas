@@ -78,7 +78,8 @@ def assemble(snapshot,checks):
                 need(total<=MAX_WORDS)
                 samples.append([item["offsetMs"],item.get("part"),line])
         need(not rows.read(1) and total)
-    return dict(atlas=quote(snapshot.name,safe="._-"),voices=voices,rows=samples)
+    return dict(atlas=quote(snapshot.name,safe="._-"),voices=voices,rows=samples,
+                local_confirmation=meta.get("local_confirmation") is True)
 
 
 def render(payload,*,clips=False):
