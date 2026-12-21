@@ -49,7 +49,8 @@ class RestoreTests(unittest.TestCase):
         (self.folder / "dangling.aac").write_bytes(b"incomplete")
         stats = restore(self.folder, self.output, expected_duration_ms=128)
         self.assertEqual(stats, dict(segments=2, durationMs=128,
-                                     bytes=len(self.one + self.two), unreferencedAacFiles=1, hasEndReceipt=False))
+                                     bytes=len(self.one + self.two), unreferencedAacFiles=1, hasEndReceipt=False,
+                                     partialReceiptRetries=0))
         with source(self.output) as (stream, timeline):
             self.assertEqual(stream.read(10_000), self.one + self.two)
             self.assertEqual(timeline.cuts, [85])
@@ -87,6 +88,23 @@ class RestoreTests(unittest.TestCase):
         duplicate.write_text(json.dumps(dict(json.loads(self.first.read_text()),
                                                audio="retry (1).aac")))
         self.assertEqual(2, restore(self.folder, self.output)["segments"])
+
+    def test_prefix_is_allowed_only_next_to_a_complete_matching_retry(self):
+        data = self.first.read_bytes()
+        self.first.unlink()
+        base = "0000000000000000_1700000000000.receipt"
+        old = self.folder / (base + ".json")
+        retry = self.folder / (base + " (1).json")
+        old.write_bytes(data[:20])
+        self.reject()
+        retry.write_bytes(data)
+        self.assertEqual(1, restore(self.folder, self.output)["partialReceiptRetries"])
+        self.output.unlink()
+        old.write_bytes(data[:19] + b"!")
+        self.reject()
+        old.write_bytes(data[:20])
+        retry.rename(self.folder / "0000000000000000_1700000000001.receipt (1).json")
+        self.reject()
 
     def test_corruption_and_missing_tail(self):
         audio = self.folder / "b.aac"

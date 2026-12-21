@@ -124,6 +124,9 @@ internal object FolderReader {
             ensureRestore(documents.put(name,id) == null)
         }
         val collected = ArrayList<Receipt>()
+        val groups = linkedMapOf<String,MutableList<String>>()
+        var receiptCount = 0
+        var partialRetries = 0
         val markers = mutableListOf<ByteArray>()
         val fingerprint = AudioIntegrity.digest()
         var audioFiles = 0
@@ -143,12 +146,35 @@ internal object FolderReader {
                 continue
             }
             if (!name.endsWith(".json",ignoreCase=true)) continue
-            ensureRestore(receiptName.matches(name) && collected.size < MAX_RECEIPTS)
-            val bytes = folder.read(id,::receipt)
-            fingerprint.update(AudioIntegrity.digest().digest(bytes))
-            val item = parse(bytes)
-            ensureRestore(documents.containsKey(item.name))
-            collected.add(item)
+            ensureRestore(receiptName.matches(name) && ++receiptCount <= MAX_RECEIPTS)
+            val group = groups.getOrPut(name.substringBefore(".receipt")) { mutableListOf() }
+            ensureRestore(group.size < 128)
+            group.add(id)
+        }
+        for ((base,ids) in groups) {
+            // Keep only a single retry group in memory. A previous short write is harmless iff
+            // its exact bytes are a prefix of a valid receipt at this same frame and wall time.
+            val completeBytes = mutableListOf<ByteArray>()
+            val rejected = mutableListOf<ByteArray>()
+            for (id in ids) {
+                check()
+                val raw = folder.read(id,::receipt)
+                fingerprint.update(AudioIntegrity.digest().digest(raw))
+                val item = try { parse(raw) } catch (_: Exception) {
+                    rejected.add(raw)
+                    continue
+                }
+                ensureRestore(item.piece.start.toString().padStart(16,'0')+"_"+item.piece.wall == base)
+                ensureRestore(documents.containsKey(item.name))
+                completeBytes.add(raw)
+                collected.add(item)
+            }
+            for (prefix in rejected) {
+                ensureRestore(completeBytes.any { valid ->
+                    prefix.size < valid.size && prefix.indices.all { prefix[it] == valid[it] }
+                })
+                partialRetries++
+            }
         }
         ensureRestore(collected.isNotEmpty())
         collected.sortBy { it.piece.start }
@@ -189,7 +215,8 @@ internal object FolderReader {
         val digest = fingerprint.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
         val plan = RestorePreview(session,bytes,count,collected.first().piece.wall,end,Adts.ms(frames),
             digest,0,sourceType="folder",unreferencedAudio=audioFiles-referenced.size,
-            duplicateReceipts=collected.size-count,hasEndReceipt=complete)
+            duplicateReceipts=collected.size-count,hasEndReceipt=complete,
+            partialReceiptRetries=partialRetries)
         if (expected == null) return plan
         ensureRestore(expected == plan,"changed")
         var next = 0L

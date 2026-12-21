@@ -50,9 +50,9 @@ def unique_keys(items):
     return result
 
 
-def read_receipt(path):
+def decode_receipt(raw):
     try:
-        item = json.loads(bounded_file(path, 8192).decode("utf-8"), object_pairs_hook=unique_keys)
+        item = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
     except (ValueError, RecursionError) as error:
         raise InvalidArchive("Unreadable receipt") from error
     require(type(item) is dict and item.get("schema") == "chronicle.backup.segment.v1",
@@ -95,6 +95,25 @@ def audio_bytes(folder, item):
     return data
 
 
+def receipt_group(base, paths):
+    valid = []
+    rejected = []
+    for path in paths:
+        raw = bounded_file(path, 8192, allow_empty=True)
+        try:
+            item = decode_receipt(raw)
+        except InvalidArchive:
+            rejected.append(raw)
+            continue
+        if base is not None:
+            require(base == f"{item['startFrame']:016d}_{item['startedAt']}", "Receipt clocks differ from name")
+        valid.append((item, raw))
+    for prefix in rejected:
+        require(base is not None and any(len(prefix) < len(raw) and raw.startswith(prefix)
+                                         for _, raw in valid), "Unreadable or conflicting receipt")
+    return [item for item, _ in valid], len(rejected)
+
+
 def end_receipt(session, unique, frames, size):
     digest = hashlib.sha256()
     for key in sorted(unique):
@@ -114,6 +133,8 @@ def restore(folder: Path, output: Path, expected_duration_ms=None):
     unique = {}
     used = set()
     markers = []
+    groups = {}
+    partial_retries = 0
     session = None
     for path in folder.iterdir():
         if re.fullmatch(r"session\.complete(?: \([0-9]{1,6}\))?\.txt", path.name):
@@ -122,15 +143,23 @@ def restore(folder: Path, output: Path, expected_duration_ms=None):
             continue
         if path.suffix.lower() != ".json":
             continue
-        item = read_receipt(path)
-        session = session or item["sessionId"]
-        require(session == item["sessionId"], "Mixed recording sessions")
-        used.add(item["audio"])
-        previous = unique.setdefault(item["startFrame"], item)
-        if previous is not item:
-            # The provider can append a suffix when a copy is retried.
-            require(dict(previous, audio="") == dict(item, audio=""), "Conflicting duplicate receipt")
-            audio_bytes(folder, item)
+        match = re.fullmatch(r"([0-9]{16}_[0-9]{1,15})\.receipt(?: \([0-9]{1,6}\))?\.json", path.name)
+        key = (match[1], None) if match else (None, path.name)
+        group = groups.setdefault(key, [])
+        require(len(group) < 128, "Too many retries for a single segment")
+        group.append(path)
+    for (base, _), paths in groups.items():
+        receipts, partial = receipt_group(base, paths)
+        partial_retries += partial
+        for item in receipts:
+            session = session or item["sessionId"]
+            require(session == item["sessionId"], "Mixed recording sessions")
+            used.add(item["audio"])
+            previous = unique.setdefault(item["startFrame"], item)
+            if previous is not item:
+                # The provider can append a suffix when a copy is retried.
+                require(dict(previous, audio="") == dict(item, audio=""), "Conflicting duplicate receipt")
+                audio_bytes(folder, item)
     require(unique, "No complete receipts")
     parts = []
     count = size = 0
@@ -175,7 +204,7 @@ def restore(folder: Path, output: Path, expected_duration_ms=None):
     finally:
         os.unlink(name)
     return dict(segments=len(parts), bytes=size, durationMs=duration,
-                unreferencedAacFiles=unused, hasEndReceipt=complete)
+                unreferencedAacFiles=unused, hasEndReceipt=complete, partialReceiptRetries=partial_retries)
 
 
 def main():

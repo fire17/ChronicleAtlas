@@ -95,6 +95,25 @@ class FolderReaderTest {
         assertTrue(runCatching { FolderReader.preview(tree) }.isFailure)
     }
 
+    @Test fun onlyAnExactShortWriteBesideAValidRetryCanBeIgnored() {
+        val folder = Tree().apply { segment(0) }
+        val full = folder.files.getValue(receipt)
+        val retry = receipt.replace(".json"," (1).json")
+        folder.files[receipt] = full.copyOf(32)
+        assertTrue(runCatching { FolderReader.preview(folder) }.isFailure)
+        folder.files[retry] = full
+        val preview = FolderReader.preview(folder)
+        assertEquals(1,preview.partialReceiptRetries)
+        assertEquals(0,preview.duplicateReceipts)
+        FolderReader.extract(folder,preview,{}) { _,data -> assertArrayEquals(packet,data) }
+        folder.files[receipt] = full.copyOf(32).apply { this[6] = 0 }
+        assertTrue(runCatching { FolderReader.preview(folder) }.isFailure)
+        folder.files[receipt] = full.copyOf(32)
+        folder.files.remove(retry)
+        folder.files[retry.replace(wall.toString(),(wall+1).toString())] = full
+        assertTrue(runCatching { FolderReader.preview(folder) }.isFailure)
+    }
+
     @Test fun missingMiddleUnsafeNameMixedSessionAndConflictsFailClosed() {
         fun invalid(block: Tree.() -> Unit) {
             val folder = Tree().apply { segment(0); block() }

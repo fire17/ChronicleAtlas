@@ -371,3 +371,33 @@ The warm reset avoids file verification and model initialization. It still pays 
 | Aligned 1 s | 543 | 0.0837 | 0.3312 | 8.401 s |
 
 All 432,024 raw scores per schedule matched exactly. Both threshold timelines were identical on all three recordings. DER was 26.00%, solo coverage 81.05%, and 0.64% of assigned solo speech was wrong. Fewer calls did not yield a measurable reduction in model compute here. The 640 ms schedule increased simulated delay.
+
+### 31 · Reconnecting anonymous speakers after a reset
+
+[Handoff trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50735729811) used seconds 60–240 of the first three AMI SDM validation shard 2 recordings. We compared one continuous 180 s stream with artificial resets every 60 s. Both reset policies spent 9 s of extra input per boundary. One replayed the most recent audio. The other filled that duration with up to four distinct high-confidence solo excerpts of 2 s each and silence. The [speaker-tracing buffer](https://arxiv.org/abs/2006.02616) is a precedent for carrying selected acoustic context. This experiment feeds PCM and matches anonymous slot activity under a strict ambiguity rule.
+
+| Policy | DER | Profiles / reference | Solo coverage | Wrong of assigned | Correct of solo | Overlap exposed | Wall RTF |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Continuous | 13.22% | 10 / 10 | 92.82% | 0.32% | 92.52% | 58.73% | 0.1077 |
+| Recent tail | 43.60% | 10 / 10 | 65.52% | 5.84% | 61.70% | 47.49% | 0.1081 |
+| Selected excerpts | 27.76% | 11 / 10 | 78.40% | 1.24% | 77.43% | 52.86% | 0.1080 |
+
+The recent tail matched 6 of 14 candidate slots with 3 disputes. Selected excerpts matched 7 with 1 dispute. A disputed mapping withheld most of one later epoch. Only the third recording had eligible returnees who spoke earlier and were silent during the preceding 9 s. Of 9,210 ms of eligible solo speech, the continuous stream correctly assigned 7,352 ms, the recent tail 0 ms and selected excerpts 6,700 ms. These data are too sparse to estimate general return accuracy.
+
+The excerpt bank retained at most 512,000 bytes of float32 audio compared with 576,000 for the recent tail. Both were ephemeral and scoped to one recording. Continuous state did best here and avoided the extra bank of voice samples. No replay policy was adopted.
+
+### 32 · Android-like review on new public meeting excerpts
+
+The [original attempt](https://github.com/fire17/ChronicleAtlas/actions/runs/50736154944) stopped before scoring. In the [corrected run](https://github.com/fire17/ChronicleAtlas/actions/runs/50736701628) even the version query for system FFmpeg failed when it inherited the Linux diarizer's bundled library path. Isolating the encoder fixed the conflict. Three fresh AAC outputs all had different hashes, and source correlations after delay compensation were 0.9864, 0.9980 and 0.9939.
+
+This repeated the first three AMI SDM test shard 0 sessions over a new range of 240–420 s. Each was compressed to 24 kHz mono 48 kbps AAC and split at 704 ADTS frames. The [Linux approximation](app_trial.py) uses the Android projection and anonymous profile rules from commit [58d39c2](https://github.com/fire17/ChronicleAtlas/tree/58d39c2). It decodes the AAC once before splitting, so codec state at independent device file boundaries may differ. DER uses the underlying candidate tracks. Solo assertions suppress claims on a flagged overlap. All times exclude ASR, decoding, process startup and storage.
+
+| Policy | DER | Profiles / reference | Solo coverage | Wrong of assigned | Correct of solo | Overlap exposed | Wall RTF |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Pyannote and WeSpeaker | 47.82% | 15 / 11 | 73.68% | 3.28% | 71.26% | 30.34% | 0.3256 |
+| App review with native activity | 39.09% | 9 / 11 | 79.58% | 0.62% | 79.09% | 17.80% | 0.3982 |
+| Native activity and WeSpeaker | 38.69% | 9 / 11 | 78.82% | 0.67% | 78.29% | 16.94% | 0.0947 |
+
+The faster native-only path missed 137.81 speaker-seconds versus 88.20 under combined review. On the second recording only one anonymous profile appeared for three actual speakers under either native policy. Avoid treating low wrong rates among assignments as evidence that all speakers were identified.
+
+Review fragmented the diarization timeline. Reusing its boundaries for a decoder requiring 300 ms would drop 152 short regions containing 23.70 annotated speaker-seconds, versus 21 regions containing 6.485 speaker-seconds under baseline. Simultaneous speakers count separately. The estimated number of longer decoder calls rose from 126 to 284. Keep decoder context and activity boundaries separate when the transcript provider supports word timestamps. These are scheduling diagnostics. No words were decoded in this study.

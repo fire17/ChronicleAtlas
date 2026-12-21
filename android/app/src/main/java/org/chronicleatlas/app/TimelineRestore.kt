@@ -89,6 +89,7 @@ internal object TimelineRestore {
                 preview?.let {
                     put("previewId",token).put("retentionDays",days ?: Archive.days(context))
                     if (folder) put("hasEndReceipt",it.hasEndReceipt)
+                        .put("partialReceiptRetries",it.partialReceiptRetries)
                     put("unreferencedAudio",it.unreferencedAudio).put("duplicateReceipts",it.duplicateReceipts)
                     put("startedAt",it.startedAt).put("endedAt",it.endedAt).put("durationMs",it.durationMs)
                     put("totalSegments",it.segments).put("totalBytes",it.bytes)

@@ -20,7 +20,8 @@ internal data class RestorePreview(
     val sourceSessionId: String, val bytes: Long, val segments: Int,
     val startedAt: Long, val endedAt: Long, val durationMs: Long,
     val manifestDigest: String, val audioCrc: Long, val sourceType: String = "zip",
-    val unreferencedAudio: Int = 0, val duplicateReceipts: Int = 0, val hasEndReceipt: Boolean = false
+    val unreferencedAudio: Int = 0, val duplicateReceipts: Int = 0, val hasEndReceipt: Boolean = false,
+    val partialReceiptRetries: Int = 0
 ) {
     // Estimate file allocation, directory entries, checksums and metadata, plus the capture reserve.
     val requiredBytes get() = bytes + segments * 8192L + 65_536 + Capture.RESERVE_BYTES
