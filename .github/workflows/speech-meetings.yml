@@ -1,7 +1,7 @@
 name: Meeting room speech check
 on:
   push:
-    paths: ['speech/meetings.py', 'speech/room_context.py', '.github/workflows/speech-meetings.yml']
+    paths: ['speech/room_context.py']
   workflow_dispatch:
     inputs:
       study:

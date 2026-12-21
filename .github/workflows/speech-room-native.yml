@@ -1,14 +1,14 @@
 name: Room ID second pass
 on:
   push:
-    paths: ['speech/room_native.py', 'speech/room_stream.py', 'speech/room_overlap.py', 'speech/stream_abi.py', '.github/workflows/speech-room-native.yml']
+    paths: ['speech/room_native.py', 'speech/room_stream.py', 'speech/room_overlap.py', 'speech/room_budget.py', 'speech/stream_abi.py', '.github/workflows/speech-room-native.yml']
   workflow_dispatch:
     inputs:
       study:
         description: Study to run
         type: choice
-        default: overlap
-        options: [overlap, streaming, baseline]
+        default: budget
+        options: [budget, overlap, streaming, baseline]
 permissions: {contents: read}
 jobs:
   identity:
@@ -41,8 +41,10 @@ jobs:
           else
             abi="$(find "$dir" -type f -name 'libnemo_speech_asr_c.so*' -print -quit)"
             test -f "$abi"
-            module="speech.room_overlap"
-            if [[ "$STUDY" == "streaming" ]]; then
+            module="speech.room_budget"
+            if [[ "$STUDY" == "overlap" ]]; then
+              module="speech.room_overlap"
+            elif [[ "$STUDY" == "streaming" ]]; then
               module="speech.room_stream"
             fi
             LD_LIBRARY_PATH="$(dirname "$abi")" python -m "$module" --library "$abi" --allow-download | tee -a "$GITHUB_STEP_SUMMARY"

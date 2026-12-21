@@ -23,7 +23,7 @@ def advance(delays, count, samples):
     delays.extend(max(0, elapsed-(k+1)*10) for k in range(len(delays), count))
 
 
-def run(lib, model, pcm):
+def run(lib, model, pcm, *, bursts=None):
     import numpy as np
     delays, scheduled = [], []
     # An 80 ms push is the native coarse encoder cadence. Simulate real-time arrivals
@@ -36,7 +36,10 @@ def run(lib, model, pcm):
             start = time.perf_counter()
             count = lib.feed(stream, block)
             end_ms = (k+len(block))/16
-            available_ms = max(available_ms, end_ms)+(time.perf_counter()-start)*1000
+            elapsed_ms = (time.perf_counter()-start)*1000
+            available_ms = max(available_ms, end_ms)+elapsed_ms
+            if bursts is not None and count > len(delays):
+                bursts.append(elapsed_ms)
             advance(delays, count, k+len(block))
             scheduled.extend(max(0, available_ms-(i+1)*10) for i in range(len(scheduled), count))
         before = time.perf_counter()

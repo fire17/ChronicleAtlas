@@ -69,13 +69,16 @@ class Library:
                           ct.POINTER(ct.c_size_t)])
 
     @contextmanager
-    def model(self, path, chunk_frames=0):
+    def model(self, path, chunk_frames=0, *, right_frames=0, cache_frames=0):
         # Negative left context and zero other optional values keep this preset's defaults.
         if not isinstance(chunk_frames, int) or not 0 <= chunk_frames <= 264:
             raise ValueError("Use up to 264 frames per center chunk or 0 for the preset")
+        if (not isinstance(right_frames, int) or not 0 <= right_frames <= 40
+                or not isinstance(cache_frames, int) or (cache_frames != 0 and not 64 <= cache_frames <= 264)):
+            raise ValueError("Invalid lookahead or cache size")
         model = Handle()
         config = Config(ct.sizeof(Config), bytes(Path(path).resolve(strict=True)), -1,
-                        b"v3-offline", chunk_frames, 0, -1, 0, 0, 0)
+                        b"v3-offline", chunk_frames, right_frames, -1, 0, cache_frames, 0)
         require(self.create(ct.byref(config), ct.byref(model)))
         try:
             if self.num_speakers(model) != 8 or abs(self.seconds_per_frame(model)-.01) > 1e-7:
