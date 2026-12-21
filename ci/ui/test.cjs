@@ -91,6 +91,7 @@ async function demo(browser){
   await page.keyboard.press('Enter');
   assert.equal(await page.locator('.scale.active').getAttribute('data-value'),'1');
   await click(page,'today');
+  await rail.evaluate(el=>el.scrollIntoView({block:'center'}));
   const track=await rail.boundingBox();
   await page.mouse.move(track.x+track.width*.2,track.y+16);
   await page.mouse.down();
@@ -143,6 +144,21 @@ async function demo(browser){
   await assertText(page,'.date',/17/);
   await click(page,'today');
   await nav(page,'transcript');
+  await click(page,'daily');
+  await assertText(page,'.daily-panel',/Review the day/);
+  await assertText(page,'.daily-stat.pending bdi',/^17$/);
+  await assertText(page,'.daily-stat.accepted bdi',/^2$/);
+  await page.locator('.daily-stat.accepted').click();
+  assert.equal(await page.locator('.excerpt').count(),2);
+  await page.locator('[data-act="kind"][data-value="decision"]').click();
+  assert.equal(await page.locator('.excerpt').count(),1);
+  await click(page,'dayProject');
+  await page.fill('#day-project','Tide map');
+  await page.locator('#day-project-form .primary').click();
+  assert.equal(await page.locator('.excerpt').count(),1);
+  await page.screenshot({path:path.join(dir,'day-review.png')});
+  await click(page,'today');
+  await nav(page,'transcript');
   await click(page,'search');
   await page.fill('#search-input','gold');
   await page.locator('#search button').click();
@@ -156,10 +172,23 @@ async function demo(browser){
   await page.fill('#review-project','Project example');
   await page.selectOption('#review-decision','accepted');
   await page.locator('#review button.primary').click();
+  await assertText(page,'.modal-status',/Recheck/);
+  await page.fill('#review-topics','One / Two / Three / Four / Five / Six / Seven');
+  await page.locator('#review button.primary').click();
+  await assertText(page,'.modal-status',/levels/);
+  await page.fill('#review-topics','Project example / Design\nAnother topic');
+  await page.selectOption('#review-kind','vision');
+  await page.locator('#review-relevance').press('End');
+  assert.equal(await page.locator('#review-decision').inputValue(),'pending');
+  await page.selectOption('#review-decision','accepted');
+  await page.locator('#review button.primary').click();
   await click(page,'clearSearch');
   await click(page,'search');await page.fill('#search-input','hypothetical');
   await page.locator('#search button').click();
   await assertText(page,'.source-label',/Edited version/);
+  await assertText(page,'.synthesis',/Vision.*100%/);
+  await assertText(page,'.tags',/Project example \/ Design/);
+  await assertText(page,'.revision-tools',/Accepted/);
   assert.equal(await page.locator('.compare blockquote').textContent(),original);
   await click(page,'history');
   assert.equal(await page.locator('.revision').count(),2);
@@ -217,8 +246,24 @@ function fakeNative(){
     switch(r.action){
       case 'state':return JSON.stringify({...res,...state});
       case 'list':res.sessions=recordings;break;
-      case 'query':{
-        const subset=rows.filter(i=>i.startedAt>=r.from&&i.startedAt<r.to&&(!r.q||i.text.includes(r.q)));
+      case 'query':case 'rollup':{
+        const hits=rows.filter(i=>i.startedAt>=r.from&&i.startedAt<r.to&&(!r.q||i.text.includes(r.q))&&
+          (!r.sessionId||r.sessionId===i.sessionId)&&(!r.project||r.project===i.project)&&
+          (!r.topic||i.topics.some(path=>r.topic.every((label,z)=>label===path[z]))));
+        const subset=hits.filter(i=>(!r.kind||r.kind===i.kind)&&(!r.decision||(i.decision||'pending')===r.decision));
+        res.matchedCount=subset.length;
+        if(r.action==='rollup'){
+          const counts=new Map();
+          for(const i of subset)for(const path of i.topics){
+            const key=JSON.stringify(path);
+            counts.set(key,(counts.get(key)||0)+1);
+          }
+          res.items=[...counts].map(([path,count])=>({topics:JSON.parse(path),count}));
+          res.more=false;break;
+        }
+        if(r.tally)res.tally={all:hits.length,pending:hits.filter(i=>!i.decision).length,
+          accepted:hits.filter(i=>i.decision==='accepted').length,rejected:0,
+          actions:hits.filter(i=>i.kind==='action').length,decisions:0,stale:0};
         res.items=subset.slice(r.offset,r.offset+r.limit);res.more=r.offset+r.limit<subset.length;break;
       }
       case 'engine':Object.assign(res,engine);break;
@@ -255,12 +300,18 @@ async function nativeBridge(browser){
   const page=await pageFor(browser,390,844,true);
   await click(page,'language');
   await assertText(page,'.source',/On device/);
-  assert.equal(await page.locator('.total').textContent(),'100');
+  assert.equal(await page.locator('.total').textContent(),'208');
+  assert.equal(await page.locator('.node-label').first().textContent(),'Local');
+  await assertText(page,'.crumbs',/topic links/);
+  await page.locator('.node[aria-label^="Local"]').click();
+  assert.ok(await page.evaluate(()=>window.calls.some(c=>c.action==='query'&&c.topic?.[0]==='Local')));
+  await click(page,'rootTopic');
   await click(page,'older');await click(page,'older');
-  assert.equal(await page.locator('.total').textContent(),'8');
+  assert.equal(await page.locator('.total').textContent(),'208');
+  await assertText(page,'.paging',/201–208/);
   assert.equal(await page.locator('.paging [data-act="older"]').first().isDisabled(),true);
   await click(page,'newer');await click(page,'newer');
-  assert.equal(await page.locator('.total').textContent(),'100');
+  assert.equal(await page.locator('.total').textContent(),'208');
   await click(page,'showAll');
   await assertText(page,'.excerpt:last-child',/Speech detected without a transcript/);
   await assertText(page,'.excerpt:last-child',/Overlap/);
@@ -270,12 +321,28 @@ async function nativeBridge(browser){
   await click(page,'review');
   await page.fill('#review-text','Human-reviewed text');
   await page.locator('#verified').check();
+  await page.fill('#review-topics','Local / Outreach\nPeople');
+  await page.selectOption('#review-kind','decision');
+  await page.fill('#review-project','Field');
+  await page.locator('#review-relevance').press('End');
+  await page.selectOption('#review-decision','accepted');
   await page.locator('#review button.primary').click();
   const update=await page.evaluate(()=>window.calls.find(c=>c.action==='review'));
   assert.equal(update.baseRevision,0);assert.equal(update.changes.verified,true);
+  assert.deepEqual(update.changes.topics,[['Local','Outreach'],['People']]);
+  assert.equal(update.changes.relevance,1);assert.equal(update.changes.kind,'decision');
   await assertText(page,'.source-label',/Verified transcript/);
   await click(page,'history');assert.equal(await page.locator('.revision').count(),2);
   await dialogClick(page,'close');
+  await click(page,'daily');
+  await assertText(page,'.daily-stat.pending bdi',/^207$/);
+  await page.locator('.daily-stat.accepted').click();
+  await page.locator('[data-act="kind"][data-value="decision"]').click();
+  await click(page,'dayProject');
+  await page.fill('#day-project','Field');
+  await page.locator('#day-project-form .primary').click();
+  assert.equal(await page.locator('.excerpt').count(),1);
+  assert.ok(await page.evaluate(()=>window.calls.some(c=>c.action==='query'&&c.decision==='accepted'&&c.kind==='decision'&&c.project==='Field')));
   await nav(page,'record');
   assert.equal(await page.evaluate(()=>window.calls.some(c=>c.action==='start')),false);
   await dialogClick(page,'start');

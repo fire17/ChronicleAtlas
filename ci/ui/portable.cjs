@@ -75,6 +75,10 @@ module.exports=async browser=>{
     await click('projectView');assert.equal(await page.locator('.total').textContent(),'5000');
     await click('library');assert.equal(await page.locator('.index-row').count(),50);
     await click('dayView');assert.equal(await page.locator('.total').textContent(),'1000');
+    await click('daily');
+    assert.equal(await page.locator('.daily-stat.pending bdi').textContent(),'1000');
+    assert.equal(await page.locator('[data-act="review"]').count(),0);
+    await page.locator('nav [data-act="transcript"]').click();
     await click('search');await page.fill('#search-input','Voice line 47523 ');
     await page.locator('#search button').click();
     assert.equal(await page.locator('.excerpt').count(),1);

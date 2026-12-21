@@ -33,7 +33,7 @@ function createAtlasDemo(english) {
     [835,1,'coast/photo','idea','בצילום הבא אפשר להשאיר יותר שמיים.','יותר שמיים בתצלום הבא','Leave more sky in the next photo'],
     [893,1,'garden/water','question','هل تحتاج النباتات إلى ماء اليوم؟','צורך בהשקיה היום','Do the plants need water today?'],
     [943,0,'work/design','note','הקו על המפה סוף סוף זז עם המים.','תנועת הקו לפי המים פועלת','The line now moves with the water'],
-    [1052,1,'culture/music','idea','בואו נשמע את התקליט הזה מההתחלה.','האזנה חוזרת לתקליט','Listen to the record from the beginning'],
+    [1052,1,'culture/music','vision','החזון שלנו הוא גינה של מוזיקה שפתוחה לכל מי שעובר כאן.','גינת מוזיקה פתוחה לכולם','Create an open music garden'],
     [1116,0,'culture/book','action','מחר אחזיר את הספר לספרייה.','החזרת הספר לספרייה מחר','Return the book tomorrow']
   ];
   const pivot=new Date(2026,5,18,9,4,0).getTime();
@@ -50,7 +50,7 @@ function createAtlasDemo(english) {
         id:'sample-'+index+'-'+i,sessionId:'sample-'+index,startedAt,endAt:startedAt+4500,
         speaker:people[voice],verified:i%4!==3,confidence:i===7?.52:.95,overlap:i===6||i===7,
         text,topics,kind,summary:pick(he,en),project:path.startsWith('work')?project:'',
-        relevance:[.32,.77,.95][i%3],demo:true
+        relevance:[.32,.77,.95][i%3],demo:true,decision:[6,13].includes(i)?'accepted':i===14?'rejected':undefined
       });
     });
   });

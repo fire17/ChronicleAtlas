@@ -1,0 +1,24 @@
+# Interface checks
+
+The GitHub Actions workflow `ui.yml` exercises the checked-in assets directly with Chromium. Packaging the Android APK and publishing the fictional demo run independently.
+
+## What the suite verifies
+
+| Surface | Tested behavior | Verification boundary |
+| --- | --- | --- |
+| Hebrew and English | Widths 320, 390, 760, 768, 1051, 1440, header collisions, horizontal overflow, visible controls | CSS geometry and desktop Chromium screenshots |
+| Time dial | Pointer drag, keyboard arrows, date selection, five scales and cumulative counts | Synthetic calendar events |
+| Timeline | Drag to scrub, keyboard navigation, direct zoom, ordering and citation playback | Timestamps and simulated bridge offsets |
+| Topic map | Parent and child navigation, counts of shared sources, hierarchy pagination | Supplied topic paths |
+| Transcript | Exact text, HTML escaping, unverified labels, edited revision and initial source retained, proposal controls | Source presentation and bridge request shape |
+| Android controls | Simulated consent, pause/resume, silent input, live mode, retention, optional capture settings, model installation and export requests | In-memory bridge substitute |
+| Portable export | 50,000 rows, script terminators and CRLF, navigation by day, project, action and fragment, invalid replacements, file permissions | Disposable synthetic data on the CI runner |
+| Optional media | Reject a same-name, same-size file with a different digest, then open a generated WAV at a part-relative timestamp | In-memory browser audio objects |
+
+The Android device workflow owns microphone-service and lifecycle checks. Acoustic accuracy and diarization error require a separate benchmark with reference speech. These browser tests provide no accuracy or battery-life estimates. The performance line records wall-clock intervals on a shared runner. Use repeated runs and identical fixtures before drawing comparisons.
+
+## Artifacts and privacy
+
+The screenshots in `web-previews/` contain only generated examples, including a fake recorder timer and synthetic correction history. The large snapshot tests use a separate disposable temp folder and produce no screenshots. These checks do not need access to private recordings, connected accounts, API keys or external model services.
+
+To reproduce inside an isolated test checkout using the hosted Ubuntu image, run the exact commands pinned in [the interface workflow](../../.github/workflows/ui.yml). Do not put personal audio or exports in the checkout.
