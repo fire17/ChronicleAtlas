@@ -17,7 +17,7 @@ permissions: {contents: read}
 jobs:
   device:
     if: inputs.speed == '0' || (inputs.seconds != '36000' && inputs.seconds != '86400')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 330
     env:
       DURATION: ${{ inputs.seconds }}
@@ -34,11 +34,19 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Build debug and test APKs before starting the emulator
+        run: |
+          gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest --parallel --build-cache --console=plain --no-daemon -Dorg.gradle.jvmargs=-Xmx2g
+          df -h /
+          free -h
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
           arch: x86_64
           target: google_apis
+          ram-size: 2048M
+          disk-size: 3072M
+          cores: 2
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash ci/soak.sh
