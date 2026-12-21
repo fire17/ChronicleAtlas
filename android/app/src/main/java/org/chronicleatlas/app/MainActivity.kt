@@ -124,6 +124,7 @@ class MainActivity : Activity() {
         // Present a responsive window before cold Chromium startup or archive recovery.
         host.postOnAnimation {
             archiveTasks.execute {
+                TimelineRestore.onStartup(applicationContext)
                 Archive.maintain(applicationContext)
                 runCatching { AudioBackup.onStartup(applicationContext) }
                 runCatching { Integration.onStartup(applicationContext) }
@@ -244,6 +245,10 @@ class MainActivity : Activity() {
                 }
                 "pausePlayback" -> playback.pause()
                 "settings" -> Archive.configure(applicationContext, request)
+                "restoreStatus", "restoreTimeline", "confirmRestore", "cancelRestore", "dismissRestore" -> {
+                    if (action != "restoreStatus" && !visible) return fail(getString(R.string.background_error))
+                    return TimelineRestore.call(this@MainActivity,request,permissionPending)
+                }
                 "backupStatus" -> return AudioBackup.status(applicationContext)
                 "chooseBackup" -> {
                     check(visible)
@@ -309,6 +314,7 @@ class MainActivity : Activity() {
             return
         }
         if (!Capture.begin()) return
+        TimelineRestore.recordingStarted(applicationContext)
         try {
             startForegroundService(Intent(this, RecorderService::class.java).setAction("start"))
             Capture.changed()
@@ -344,7 +350,9 @@ class MainActivity : Activity() {
                 val segments = Archive.segments(applicationContext, id)
                 check(segments.isNotEmpty() && uri.scheme == "content")
                 checkNotNull(contentResolver.openOutputStream(uri, "w")).buffered().use { output ->
-                    Timeline.write(output, id, segments, timeline)
+                    val row = Archive.read(Archive.dir(applicationContext,id))
+                    val source = row?.optString("sourceSessionId")?.takeIf { it.isNotEmpty() } ?: id
+                    Timeline.write(output, source, segments, timeline)
                 }
                 emit(JSONObject().put("type", "exported").put("id", id))
             } catch (_: Exception) {
@@ -357,7 +365,9 @@ class MainActivity : Activity() {
 
     @Deprecated("Platform activity result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == AudioBackup.PICK) {
+        if (requestCode == TimelineRestore.PICK) {
+            TimelineRestore.picked(applicationContext,resultCode,data)
+        } else if (requestCode == AudioBackup.PICK) {
             AudioBackup.picked(applicationContext,resultCode,data)
         } else if (requestCode == EXPORT) {
             awaitingPicker = false
@@ -390,6 +400,7 @@ class MainActivity : Activity() {
             web.onResume()
             Capture.changed()
             pendingAudits.values.toList().forEach { emit(it) }
+            TimelineRestore.notifyScreen(applicationContext)
         }
     }
     override fun onStop() {

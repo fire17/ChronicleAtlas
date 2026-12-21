@@ -27,6 +27,40 @@ internal object Archive {
         require(validId.matches(id))
         return File(root(context), id)
     }
+    private const val STAGE = ".restore-"
+    fun staging(context: Context, token: String): File {
+        require(validId.matches(token))
+        return File(root(context), STAGE + token)
+    }
+
+    // Called once per process before accepting imports. Temporary data never enters the library.
+    fun clearInterruptedImports(context: Context): Boolean {
+        var found = false
+        root(context).listFiles().orEmpty().forEach { folder ->
+            if (folder.name.startsWith(STAGE) && validId.matches(folder.name.removePrefix(STAGE))) {
+                found = true
+                folder.deleteRecursively()
+            }
+        }
+        return found
+    }
+
+    fun duplicate(context: Context, sourceId: String): Boolean {
+        if (dir(context, sourceId).exists() || File(root(context), ".$sourceId.deleting").exists()) return true
+        return root(context).listFiles().orEmpty().any { folder ->
+            validId.matches(folder.name) && File(folder, ".imported").isFile &&
+                (read(folder)?.optString("sourceSessionId") == sourceId ||
+                    runCatching { File(folder, ".imported").readText() == sourceId }.getOrDefault(false))
+        }
+    }
+
+    fun publish(context: Context, token: String, id: String) {
+        val destination = dir(context,id)
+        ensureRestore(!destination.exists(), "duplicate")
+        ensureRestore(staging(context,token).renameTo(destination), "storage")
+        root(context).syncDirectory()
+    }
+
     fun segments(context: Context, id: String): List<Segment> = Segment.read(dir(context, id))
     fun days(context: Context) = context.getSharedPreferences("archive", 0).getInt("days", 0)
     fun profile(context: Context): RecordingProfile {
@@ -106,8 +140,10 @@ internal object Archive {
         return JSONArray().apply {
             for (row in sessions) {
                 if (row.getString("id") == Capture.id) row.put("status", Capture.status)
-                if (!row.has("segmentSeconds")) row.put("segmentSeconds", 30)
-                if (!row.has("bitrateKbps")) row.put("bitrateKbps", 48)
+                if (row.optString("origin") != "timeline") {
+                    if (!row.has("segmentSeconds")) row.put("segmentSeconds", 30)
+                    if (!row.has("bitrateKbps")) row.put("bitrateKbps", 48)
+                }
                 put(row)
             }
         }
@@ -136,7 +172,8 @@ internal object Archive {
 
     fun expired(record: JSONObject, now: Long = System.currentTimeMillis()): Boolean {
         val retention = record.optInt("retentionDays")
-        val start = record.optLong("startedAt")
+        val start = if (record.optString("origin") == "timeline") record.optLong("importedAt")
+            else record.optLong("startedAt")
         return retention in 1..90 && start > 0 && now >= start + retention * DAY
     }
 
@@ -154,6 +191,16 @@ internal object Archive {
                 }
                 if (!validId.matches(id) || !folder.isDirectory) return@runCatching
                 val record = read(folder) ?: JSONObject().put("id", id)
+                // Even with damaged metadata an imported session must never enter the live pipeline.
+                val imported = File(folder, ".imported")
+                if (imported.isFile && record.optString("origin") != "timeline") {
+                    val source = runCatching { imported.readText() }.getOrNull()
+                    if (source != null && validId.matches(source)) record.put("sourceSessionId",source)
+                    record.put("origin","timeline").put("importedAt",imported.lastModified())
+                        .put("recovered",false).put("needsInspection",true)
+                    write(folder,record)
+                }
+                val restored = record.optString("origin") == "timeline"
                 val started = record.optLong("startedAt")
                 if (expired(record)) {
                     delete(context, id)
@@ -162,7 +209,7 @@ internal object Archive {
                 if (record.optString("status") in setOf("completed", "interrupted")) return@runCatching
                 // A crash can happen just before or just after a rename. Both cases are recoverable.
                 if (!record.has("stopReason")) record.put("stopReason", "process_loss")
-                record.put("status", "interrupted").put("recovered", true)
+                record.put("status", "interrupted").put("recovered", !restored)
                 val chunks = runCatching {
                     folder.listFiles().orEmpty().filter { it.extension == "part" }
                         .forEach { AudioIntegrity.recover(it) }
@@ -183,8 +230,9 @@ internal object Archive {
                 record.put("segments", chunks.size).put("durationMs", tail.offsetMs + tail.durationMs)
                     .put("bytes", chunks.sumOf { it.file.length() })
                     .put("endedAt", tail.startedAt + tail.durationMs)
-                    .put("status", "interrupted").put("recovered", true)
+                    .put("status", "interrupted").put("recovered", !restored)
                 write(folder, record)
+                if (restored) return@runCatching
                 runCatching {
                     Integration.onSegment(context, id, tail.file, tail.offsetMs, tail.durationMs, tail.startedAt)
                 }

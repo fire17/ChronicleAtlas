@@ -20,8 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal data class BackupGrant(
     val generation: String, val tree: String, val current: String?, val includeExisting: Boolean
 ) {
-    fun includes(row: JSONObject): Boolean = includeExisting ||
-        (current != null && row.optString("id") == current) || generation == row.optString("backupScope")
+    fun includes(row: JSONObject): Boolean = row.optString("origin") != "timeline" && (includeExisting ||
+        (current != null && row.optString("id") == current) || generation == row.optString("backupScope"))
 }
 
 internal object AudioBackup {

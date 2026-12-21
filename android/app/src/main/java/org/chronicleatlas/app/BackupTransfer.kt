@@ -203,7 +203,8 @@ internal class BackupTransfer(
         if (!destination.allowed()) throw SecurityException()
         // A persisted worker may start before the first UI maintenance pass after a reboot.
         val metadata = Archive.read(folder)
-        if (metadata == null || metadata.optInt("sealedDigests",0) <= item.ordinal ||
+        if (metadata == null || metadata.optString("origin") == "timeline" ||
+            metadata.optInt("sealedDigests",0) <= item.ordinal ||
             item.session != Capture.id && Archive.expired(metadata)) {
             guarded(item) { queue.finish(item,null) }
             return
