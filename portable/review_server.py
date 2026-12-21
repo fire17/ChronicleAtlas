@@ -82,10 +82,7 @@ class Review:
         if not self.parts:
             raise ValueError
         # Never execute source HTML, CSS, CSP or scripts supplied by a snapshot.
-        styles = (atlas.WEB / "atlas.css").read_text(encoding="utf-8")
-        scripts = [p.read_text(encoding="utf-8") for p in (
-            atlas.HERE / "reader.js", atlas.HERE / "clip_client.js",
-            atlas.WEB / "replay.js", atlas.WEB / "atlas.js")]
+        styles, scripts = atlas.viewer_assets(local_clips=True)
         head = io.StringIO()
         policy = atlas.html_start(head, scripts, styles, True, local_clips=True)
         self.policy = policy + "; frame-ancestors 'none'"

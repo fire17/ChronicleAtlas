@@ -116,6 +116,11 @@ def validate(row, include_words=False):
         if not all(isinstance(name, str) and len(name) <= 512 and "\x00" not in name for name in path):
             raise ValueError
     if include_words:
+        for key in ("primary_speaker", "secondary_speaker", "cross_check"):
+            if row.get(key) is not None:
+                if not isinstance(row[key], str) or len(row[key]) > 256 or "\x00" in row[key]:
+                    raise ValueError
+                obj[key] = row[key]
         if row.get("candidates") is not None:
             obj["candidates"] = speaker_list(row["candidates"])
         if row.get("words") is not None:
@@ -224,6 +229,14 @@ def rows_to_html(src, out, include_words=False):
     return count
 
 
+def viewer_assets(local_clips=False):
+    styles = "\n".join(p.read_text(encoding="utf-8") for p in (WEB / "atlas.css", HERE / "voices.css"))
+    paths = [HERE / "reader.js", HERE / "voices.js", WEB / "replay.js", WEB / "atlas.js"]
+    if local_clips:
+        paths.insert(1, HERE / "clip_client.js")
+    return styles, [p.read_text(encoding="utf-8") for p in paths]
+
+
 def build(source, destination, pivot=None, media=None, force=False, include_words=False):
     source = Path(source)
     destination = Path(destination)
@@ -235,9 +248,7 @@ def build(source, destination, pivot=None, media=None, force=False, include_word
         raise ValueError("output exists, use --force to replace it")
     manifest = read_manifest(Path(media) if media else None)
     settings = {"pivot": parse_pivot(pivot), "media": manifest}
-    styles = (WEB / "atlas.css").read_text(encoding="utf-8")
-    scripts = [p.read_text(encoding="utf-8") for p in
-               (HERE / "reader.js", WEB / "replay.js", WEB / "atlas.js")]
+    styles, scripts = viewer_assets()
     temp = None
     try:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=destination.parent, delete=False) as out:

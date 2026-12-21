@@ -1,0 +1,114 @@
+/* Included in standalone snapshots only. */
+#voices{min-width:0;overflow-wrap:anywhere}
+#voices .heading{padding-bottom:10px;flex-wrap:wrap}
+#voices button,.v-preview button{white-space:normal}
+#voices .soft{font-size:14px}
+#v-preview .soft{color:var(--gold)}
+.v-note{font-size:15px;color:#bed0cb;max-width:74ch;margin-bottom:20px}
+.v-controls{display:grid;grid-template-columns:1.45fr repeat(3,minmax(0,1fr));gap:12px}
+.v-controls label,.v-edit label{color:var(--muted);font-size:14px;min-width:0}
+#voices select,#voices input{display:block;width:100%;max-width:100%;min-width:0;font-size:16px;border:1px solid var(--line);border-radius:10px;color:var(--text);background:var(--surface);padding:10px;margin-top:5px;min-height:46px;text-overflow:ellipsis}
+#voices select:disabled{opacity:.6}
+.v-grid{display:grid;grid-template-columns:minmax(0,.88fr) minmax(0,1.12fr);align-items:start;gap:22px;margin-top:21px}
+.v-compare-wrap,.v-timeline,.v-totals,.v-queue{border:1px solid var(--line);border-radius:18px;background:#112225;padding:20px 22px;min-width:0}
+.v-compare-wrap{margin-top:17px;padding-block:13px}
+.v-compare{display:grid;grid-template-columns:minmax(120px,1.6fr) repeat(4,1fr);gap:10px;align-items:center;padding:9px 0}
+.v-compare+.v-compare{border-top:1px solid var(--line)}
+.v-compare strong{display:flex;align-items:center;gap:8px}
+.v-compare i{display:inline-grid;place-items:center;flex:none;width:25px;height:25px;background:var(--mint);color:var(--base);font:14px var(--mono);border-radius:8px}
+.v-compare+.v-compare i{background:var(--gold)}
+.v-compare span{color:var(--muted);font-size:14px}
+.v-compare span bdi{color:var(--text);font-family:var(--mono)}
+.v-summary{min-width:0;display:grid;gap:18px}
+.v-timeline .row{flex-wrap:wrap}
+.v-timeline .link{min-height:28px}
+.v-timeline .link .ico{height:16px;width:16px}
+.v-legend,.v-stamps,.v-when,.v-who,.v-run{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.v-legend{margin:17px 0 10px;font-size:13px;gap:8px 18px}
+.v-legend span{display:flex;align-items:center;gap:7px;min-width:0;max-width:100%}
+.v-legend span::before{content:"";width:8px;height:8px;border-radius:3px;background:var(--mint);flex:none}
+.v-legend span:nth-child(2)::before{background:var(--gold)}
+.v-legend span:nth-child(3)::before{background:var(--coral)}
+.v-bars{display:flex;background:#0c191c;border-radius:10px;height:101px;padding-inline:5px;align-items:center}
+.v-bin{flex:1;max-width:66px;min-width:0;height:94px;align-self:center;border-radius:4px}
+.v-bin svg{width:100%;height:90px}
+.v-a{fill:var(--mint)}
+.v-b{fill:var(--gold)}
+.v-mid{fill:#48615f}
+.v-o{fill:var(--coral)}
+.v-bin:hover,.v-bin[aria-pressed=true]{background:#385850}
+.v-bin[aria-pressed=true]{box-shadow:0 0 0 1px var(--gold)}
+.v-stamps,.v-when{justify-content:space-between}
+.v-stamps{margin:8px 0;font:12px var(--mono);color:var(--muted)}
+.v-timeline>small,.v-totals>small,.v-queue>small,.v-edit>small,.v-preview small{display:block;font-size:13px;line-height:1.6;margin-top:8px}
+.v-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:19px 0 16px}
+.v-metrics>div{display:flex;flex-direction:column;gap:3px;align-items:center;text-align:center}
+.v-metrics>div+div{border-inline-start:1px solid var(--line)}
+.v-metrics bdi{font-size:26px;color:var(--gold);line-height:1.1}
+.v-totals p{font-size:14px;color:#ccd8d3;margin-top:14px}
+.v-queue{background:linear-gradient(144deg,#152b2d,#102023 47%);scroll-margin-block:85px}
+.v-queue:focus-visible{outline-offset:4px}
+#v-count{font:16px var(--mono);color:var(--gold)}
+#v-current{margin-top:18px;border-top:1px solid var(--line);padding-top:17px}
+.v-when{font-size:13px;color:var(--muted);gap:6px}
+.v-when>bdi{font:13px var(--mono);color:var(--gold)}
+.v-who{margin:12px 0 7px;gap:8px 13px}
+.v-who strong{font-size:20px}
+.v-who span,.v-candidates{font-size:13px;color:var(--gold)}
+.v-candidates bdi{font-family:var(--mono)}
+.v-queue .original{margin:17px 0}
+.v-queue blockquote{max-height:32vh;overflow:auto;overflow-wrap:anywhere}
+.v-run{gap:8px;margin-top:12px}
+.v-run small{flex-basis:100%}
+.v-run .link{font-size:14px;min-height:30px}
+.v-staged{margin-top:14px;color:var(--mint)}
+.v-edit{margin:18px 0 0;padding:0;border:none;min-inline-size:0}
+.v-edit legend{font-size:16px;font-weight:600;padding-bottom:7px}
+.v-edit .actions{margin-top:13px}
+.v-edit .primary{font-size:14px;min-height:41px}
+.v-edit input{margin-bottom:10px}
+.v-empty{margin-bottom:15px}
+.v-preview{margin:18px 0;max-height:43vh;overflow:auto}
+.v-preview>div{border-bottom:1px solid var(--line);padding-block:9px;overflow-wrap:anywhere}
+.v-preview strong{display:block;color:var(--mint)}
+.v-preview small{margin:2px 0}
+@media(min-width:1051px) and (max-width:1190px){
+  #nav .navlink{padding-inline:9px;gap:5px;font-size:13px}
+}
+@media(max-width:900px){
+  .v-grid{grid-template-columns:minmax(0,.91fr) minmax(0,1.09fr);gap:15px}
+  .v-controls{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .v-compare-wrap,.v-timeline,.v-totals,.v-queue{padding:16px}
+}
+@media(max-width:740px){
+  #voices .heading h1{font-size:22px}
+  #v-preview .soft{padding:6px 10px}
+  #v-preview .ico{width:17px}
+  .v-grid{display:flex;flex-direction:column;align-items:stretch}
+  .v-summary{display:contents}
+  .v-timeline{order:0}
+  .v-queue{order:1}
+  .v-totals{order:2}
+  .v-compare{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 12px}
+  .v-compare strong{grid-column:1/-1}
+  .v-compare span{font-size:13px}
+  .v-compare-wrap{margin-top:12px}
+  .v-controls{gap:8px}
+  .v-grid{margin-top:13px}
+  .v-timeline{padding-block:11px}
+  .v-timeline h2{font-size:17px}
+  .v-bars,.v-bin{height:72px}
+  .v-bin svg{height:66px}
+  .v-legend{margin:7px 0}
+  .v-timeline>small{font-size:12px}
+  .v-note{font-size:14px;margin-bottom:11px}
+  .v-controls label{font-size:13px}
+  .v-queue .row{gap:5px}
+  .v-queue .row .soft{padding-inline:10px}
+  #v-count{font-size:14px}
+}
+@media(max-width:375px){
+  #nav .navlink{font-size:10px;padding-inline:2px}
+  .v-compare-wrap,.v-timeline,.v-totals,.v-queue{padding:12px}
+  #voices .heading h1{font-size:20px}
+}

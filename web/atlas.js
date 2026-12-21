@@ -23,6 +23,7 @@ const scales=['minute','hour','day','month','year'];
 const scaleNames=()=>[t('דקה','Min'),t('שעה','Hour'),t('יום','Day'),t('חודש','Month'),t('שנה','Year')];
 const kinds=()=>({action:t('משימה','Action'),idea:t('רעיון','Idea'),vision:t('חזון','Vision'),decision:t('החלטה','Decision'),question:t('שאלה','Question'),note:t('הערה','Note')});
 const paths={
+  voices:'M2 10v4m4-8v12m4-15v18m4-14v10m4-8v6m4-5v4',
   atlas:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 1v3m0 16v3M1 12h3m16 0h3M15 6l-1.2 7.8L9 18l1.2-7.8L15 6Z',
   map:'M5 7a2.5 2.5 0 1 0 0 .1ZM16 5a2.5 2.5 0 1 0 0 .1ZM12 19a2.5 2.5 0 1 0 0 .1ZM23 14a2.5 2.5 0 1 0 0 .1ZM5 7l6-2m4.5 2 4 5m-1 3L12 18M4 9l4 8m5-10-3 9',
   transcript:'M4 4h16v14H9l-5 4ZM8 9h8m-8 4h5',
@@ -381,7 +382,7 @@ function chrome(){
   document.documentElement.lang=english?'en':'he';document.documentElement.dir=english?'ltr':'rtl';
   const src=archive?t('לקריאה בלבד','Read only'):source==='demo'?t('הדגמה','Demo'):source==='file'?t('קובץ','File'):t('במכשיר','On device');
   const menu=[['map',t('מפה','Map')],['transcript',t('תמליל','Transcript')],...(archive?
-    [['library',t('ימים','Days')],['prefs',t('פרויקטים','Projects')]]:
+    [...(window.AtlasVoices?[['voices',t('קולות','Voices')]]:[]),['library',t('ימים','Days')],['prefs',t('פרויקטים','Projects')]]:
     [['record',''],['library',t('ארכיון','Library')],['prefs',t('הגדרות','Settings')]])];
   $('#header').innerHTML='<div class="wrap">'+button('home',icon('atlas')+'<span dir="ltr">ATLAS</span>','brand','aria-label="Chronicle Atlas"')+
     button('source','<i></i>'+src,'source '+source)+'<span class="spacer"></span>'+
@@ -423,7 +424,11 @@ function render(){
   deferredData=false;
   if(page!=='map')discardReplay();
   chrome();
-  if(archive&&['library','prefs'].includes(page))$('#main').innerHTML=archiveIndex();
+  if(archive&&page==='voices'&&window.AtlasVoices){
+    items=archive.rows;
+    window.AtlasVoices.mount({t,esc,icon,displayDate,clock,duration,sourceLine,popup,close,toast});
+  }
+  else if(archive&&['library','prefs'].includes(page))$('#main').innerHTML=archiveIndex();
   else if(page==='library')$('#main').innerHTML=library();
   else if(page==='prefs')$('#main').innerHTML=settings();
   else {
@@ -1458,6 +1463,7 @@ function click(target){
     case 'clearVote':decision='';break;
     case 'dayProject':dayProject();return;
     case 'pathsNext':case 'pathsPrev':assignmentOffset=Math.max(0,assignmentOffset+(action==='pathsNext'?100:-100));break;
+    case 'voices':if(archive&&window.AtlasVoices)go(action);return;
     case 'map':case 'transcript':case 'library':case 'prefs':go(action);return;
     case 'language':
       english=!english;setPref('lang',english?'en':'he');if(!archive)sample=createAtlasDemo(english);
@@ -1612,7 +1618,7 @@ modal.addEventListener('submit',e=>{
   if(e.target.id==='search'){
     if(archive&&$('#all-time'))whole=$('#all-time').checked;
     query=$('#search-input').value.trim();
-    if(page==='library'||page==='prefs')page='transcript';
+    if(page==='library'||page==='prefs'||page==='voices')page='transcript';
   }
   if(e.target.id==='filter'){
     speaker=$('#speaker').value;project=$('#project').value;relevance=Number($('#relevance').value);

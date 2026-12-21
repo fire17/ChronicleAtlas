@@ -133,6 +133,7 @@ module.exports=async browser=>{
     assert.ok(fs.readFileSync(html).includes('safe'));
     assert.deepEqual(errors,[]);
     await require('./review.cjs')(browser,dir,wav);
+    await require('./voices.cjs')(browser,dir);
   }finally{
     await page.close();
     fs.rmSync(dir,{recursive:true,force:true});
