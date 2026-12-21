@@ -57,3 +57,24 @@ In the [initial AMI trial](https://github.com/fire17/ChronicleAtlas/actions/runs
 | Three frames ≥ 0.12 | 3 | 3 | 0.15% | 0% |
 
 Reject the standalone rule. Three positive frames at the strictest nonempty threshold cannot establish field precision. Simulated harmonic tones pass the stream-equivalence check, which tests chunking and consistency only. [Corpus attribution](../speech/NOTICES.md#public-room-recording-evaluation).
+
+## A small temporal classifier
+
+The [second experiment](patterns.py) combines 16 band energies, 16 measures of spectral concentration, 8 pitch statistics and 26 periodicity bins. Five dilated temporal layers with 24 channels look back up to 62 frames. A 64 ms analysis window advances by 20 ms, yielding 1.304 s of waveform context. The 10,443 trainable scalars occupy 41,772 bytes at float32. That excludes feature tables, normalization, the active history and runtime. Consecutive packets are processed incrementally. The context does not grow with recording duration. A fresh session clears the history. No identity labels are emitted.
+
+[Unit tests](test_patterns.py) compare gradients with finite differences and replay the same signal across several packet sizes. Public AMI SDM training shards 0–3 provided 913,413 frames from 29 recordings. Training uses a weighted three-class objective on contiguous excerpts, with the same random seed and update count for each run. Sessions stay separate. Evaluation uses three different recordings on validation shard 0 from seconds 60 through 240, measuring reference concurrency every 20 ms without a collar. The held validation set has 1,267 positive frames out of 26,991. Adjacent frames are dependent. This table is exploratory and reuses a validation set. It does not establish accuracy on new rooms.
+
+| Later audio beyond window end | Training shards | Features | Threshold | Precision | Recall | F1 | Solo frames flagged |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [100 ms](https://github.com/fire17/ChronicleAtlas/actions/runs/50753725352) | 0–1 | All | .70 | .212 | .236 | .223 | 4.99% |
+| [0 ms](https://github.com/fire17/ChronicleAtlas/actions/runs/50754033941) | 0–3 | All | .60 | .331 | .253 | .287 | 2.86% |
+| [100 ms](https://github.com/fire17/ChronicleAtlas/actions/runs/50754039508) | 0–3 | Energies | .60 | .123 | .253 | .166 | 10.20% |
+| 100 ms | 0–3 | Energies and concentration | .60 | .158 | .154 | .156 | 4.66% |
+| 100 ms | 0–3 | All | .60 | .350 | .274 | .307 | 2.85% |
+| [200 ms](https://github.com/fire17/ChronicleAtlas/actions/runs/50754045137) | 0–3 | All | .60 | .364 | .303 | .331 | 2.96% |
+| [100 ms](https://github.com/fire17/ChronicleAtlas/actions/runs/50754284219) | 0–3 | Vary gain and slope during training | .50 | .361 | .332 | .346 | 3.30% |
+| 100 ms | 0–3 | Relative energy in each band | .60 | .437 | .394 | .415 | 2.84% |
+
+[Relative energy](pattern_scale.py) subtracts two running log spectra, one with a 12-frame time scale and another with 200 frames. It initializes with the current observation. This reduces sensitivity to fixed channel gain. The relative model has 11,043 weights due to the extra 16 inputs. [Streaming checks](test_scale.py) test offsets and the lack of leakage from later samples. The reference measurement uses four frames per inference call. A call can wait an additional 60 ms for its block, plus the 32 ms from frame center to window end. The final missing frames count against recall.
+
+The comparison on six additional rooms freezes the 100 ms relative version at .60. The reference segmenter uses two-second updates with up to two seconds of past audio. The two models have different temporal budgets. Neither the training procedure nor a trained network is installed on the phone. The temporary training job discards its parameters.
