@@ -22,14 +22,18 @@ def features(clips):
     """One non-overlapping 200 ms decision. No lookahead into the next block."""
     m=np.lib.stride_tricks.sliding_window_view(clips,FRAME,axis=1)[:,::HOP,:]
     mag=np.abs(np.fft.rfft(WINDOW*m,axis=2))[:,:,1:].astype(np.float32)
+    return describe(mag)
+
+
+def describe(mag):
     power=mag*mag
     scaled=power/np.maximum(power.mean(axis=2,keepdims=True),EPS)
     # 32-ms harmonics plus octave-like band statistics. All features invariant to
     # the same gain applied to both speakers, to within the silence floor.
     spec=np.log1p(4*scaled)
-    bands=np.log1p(scaled.reshape(len(m),N,32,8).mean(axis=3))
+    bands=np.log1p(scaled.reshape(len(mag),N,32,8).mean(axis=3))
     base=spec.mean(axis=1)
-    level=base.reshape(len(m),64,4).mean(axis=2)
+    level=base.reshape(len(mag),64,4).mean(axis=2)
     peak=(base-np.repeat(level,4,axis=1))[:,:64]
     cep=np.fft.irfft(spec,axis=2).astype(np.float32).mean(axis=1)[:,40:201:4]
     return np.concatenate([level,peak,bands.std(axis=1),cep],axis=1)

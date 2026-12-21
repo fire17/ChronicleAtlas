@@ -50,3 +50,19 @@ class Projection(unittest.TestCase):
         np.testing.assert_allclose(model.predict(mix),model.predict(mix*.15),atol=2.e-3)
         with self.assertRaises(ValueError):
             Score.fit(self.a,self.a)
+
+    def test_independent_mixture_blocks(self):
+        from acoustics.gate import Gate
+        from acoustics.pair_score import BLOCK
+        gate=Gate.fit(self.a,self.b)
+        signal=self.a+self.b*.25
+        rows=gate.components(signal)
+        calls=gate.pick(rows)
+        self.assertEqual(len(rows),len(signal)//BLOCK)
+        self.assertTrue(np.all(calls==1))
+        self.assertTrue(np.all(gate.pick(gate.components(self.b))==-1))
+        self.assertTrue(np.all(gate.components(np.zeros_like(self.b))==0))
+        self.assertFalse(len(gate.pick(gate.components(self.b[:2000]))))
+        self.assertTrue(np.all(gate.pick(np.array([[.8,-.8],[.7,0.],[.2,.9]]))==0))
+        np.testing.assert_allclose(rows[0],gate.components(signal[:BLOCK])[0],atol=1.e-5)
+        np.testing.assert_allclose(rows[:,1],gate.score.predict(signal),atol=1.e-5)
