@@ -22,6 +22,7 @@ from .pulse import Segmenter
 from .room_entries import measures, paths
 from .room_native import disagreement_mask, wav
 from .room_overlap import union
+from .session_veto import Agreement
 from .smoke import report
 from .stream_abi import Library
 
@@ -91,7 +92,29 @@ def boundary_check(tracks, blocks, net):
     return union(extra), timing, payload
 
 
-def compare(blocks, baseline, extractor, lib, model, net, delay):
+def history_checks(blocks, outputs, candidates, elapsed, full, alternate):
+    witness = outputs["independent"]
+    other = withheld(witness["tracks"], union(witness["mask"]))
+    state = Agreement()
+    disputed, strict, times = [], [], []
+    for start, signal in blocks:
+        before = time.perf_counter()
+        veto, all_missing = state.observe(start, start+len(signal)//16, candidates, other)
+        times.append(time.perf_counter()-before)
+        disputed.extend(veto)
+        strict.extend(all_missing)
+    # Reuse the isolated native replay for local and session-wide agreement.
+    # The second anonymous index and its embeddings also have a cost.
+    replay = elapsed["isolated"]+elapsed["independent"]
+    temporal = sum(full[1])-sum(item[-1] for item in alternate)
+    return {
+        "causal": (union(disputed), times, replay),
+        "strict": (union(strict), times, replay),
+        "joint": (union(full[0], disputed), times, replay+temporal),
+    }
+
+
+def compare(blocks, baseline, extractor, lib, model, net, delay, *, history=False):
     outputs, policies, elapsed, alternate = paths(blocks, baseline, extractor, lib, model, retain=True)
     raw = outputs["supported"]
     candidates = withheld(raw["tracks"], union(raw["mask"]))
@@ -101,9 +124,16 @@ def compare(blocks, baseline, extractor, lib, model, net, delay):
         "independent": ([], [], 0),
         "supported": ([], [], 0),
         "full": file_check(candidates, alternate, True),
-        "existing": file_check(candidates, alternate, False),
-        "boundary": boundary_check(candidates, blocks, net),
     }
+    saved = {}
+    if history:
+        for name, (mask, times, replay) in history_checks(blocks, outputs, candidates, elapsed,
+                                                         checks["full"], alternate).items():
+            checks[name] = (mask, times, 0)
+            saved[name] = replay
+    else:
+        checks["existing"] = file_check(candidates, alternate, False)
+        checks["boundary"] = boundary_check(candidates, blocks, net)
     for name, (extra, times, pcm_bytes) in checks.items():
         primary = "independent" if name == "independent" else "supported"
         phase = "isolated" if name == "independent" else "continuous"
@@ -117,10 +147,11 @@ def compare(blocks, baseline, extractor, lib, model, net, delay):
         future = [(max(a, 30_000+delay), b) for a, b in extra if b > 30_000+delay]
         stats.update(owner_counts(truth, out["tracks"], union(out["mask"], future), delay=delay))
         stats.update(policies[primary].stats)
+        extra_time = sum(times)+saved.get(name, 0.)
         stats.update(asserted_errors=after["missed_ms"]+after["confusion_ms"]+after["false_alarm_ms"],
                      unknown_ms=sum(b-a for a, b, s in asserted if s == UNKNOWN),
-                     pcm_bytes=pcm_bytes, extra_s=sum(times), seconds=seconds,
-                     elapsed=elapsed["common"]+elapsed[phase]+elapsed[primary]+sum(times))
+                     pcm_bytes=pcm_bytes, extra_s=extra_time, seconds=seconds,
+                     elapsed=elapsed["common"]+elapsed[phase]+elapsed[primary]+extra_time)
         yield name, stats, times
 
 
@@ -132,21 +163,23 @@ def details(counts, times):
                 check_p95_ms=float(np.quantile(times, .95))*1000 if times else None)
 
 
-def trial(root, lib):
+def trial(root, lib, *, history=False):
     import numpy as np
     seg = fetch(root/"segments.onnx", URL, 5992913, DIGEST, True)
     speaker = fetch_encoder(root, "wespeaker", True)
     baseline = processor(seg, speaker, .10)
     extractor = encoder(speaker, threads=1)
-    net = Segmenter(seg, threads=1)
+    net = None if history else Segmenter(seg, threads=1)
     excluded, checksums = PREVIOUS.copy(), set()
     totals, times = defaultdict(Counter), defaultdict(list)
     with lib.model(model_path(root, True), chunk_frames=100) as model:
         for split in SHARDS:
-            readers = sources(root, split, excluded, count=32)
+            readers = sources(root, split, excluded, count=40 if history and split == "clean" else 32)
             for i in range(0, len(readers), 4):
                 group = "paired" if i < 20 else "shifted"
                 lead = 0 if i < 20 else 3270
+                if i >= 32:
+                    group, lead = "fresh", 6300
                 case = f"{group}-{split}-{i//4+1}"
                 signal = np.pad(mix(readers[i:i+4], seed=613+i), (lead*16, 0))
                 source = root/f"{case}.wav"
@@ -158,7 +191,7 @@ def trial(root, lib):
                 blocks = rollovers(audio, 234)
                 report(case+"_input", dict(correlation=correlation, files=len(blocks)))
                 for name, counts, samples in compare(blocks, baseline, extractor, lib, model, net,
-                                                     delay=43+lead):
+                                                     delay=43+lead, history=history):
                     totals[group, name].update(counts)
                     times[group, name].extend(samples)
                     report(case+"_"+name, details(counts, samples))
@@ -170,15 +203,21 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--library", type=Path, required=True)
     p.add_argument("--allow-download", action="store_true", required=True)
+    p.add_argument("--history", action="store_true")
     args = p.parse_args()
     print("OpenSLR 12 LibriSpeech, Panayotov et al., CC BY 4.0. Scripted 3 to 2 and entry.")
     print("Ten repeated sessions and six shifted by 3270 ms from 24 newly selected readers.")
     print("Masks only remove solo claims. Raw DER fixes the original unmasked candidate mapping.")
     print("Assertion DER treats all masked speakers as unknown and recomputes one ID permutation.")
-    print("Full replays, existing pyannote evidence or 1.5s Pyannote audio per file join.")
+    if args.history:
+        print("Additional two clean sessions shifted 6300 ms from eight new public readers.")
+        print("32x32 agreement table. Data through the current sealed file only.")
+        print("Matrix policy p95 excludes independent inference. Wall RTF includes that inference.")
+    else:
+        print("Full replays, existing pyannote evidence or 1.5s pyannote audio per file join.")
     print("Linux CPU. Extra time includes temporal matching, excludes scoring and model startup.")
     with tempfile.TemporaryDirectory() as directory:
-        trial(Path(directory), Library(args.library))
+        trial(Path(directory), Library(args.library), history=args.history)
 
 
 if __name__ == "__main__":

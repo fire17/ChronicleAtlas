@@ -1,14 +1,14 @@
 name: Room ID second pass
 on:
   push:
-    paths: ['speech/room_*.py', 'speech/epoch_policy.py', 'speech/entry_fixtures.py', 'speech/app_trial.py', 'speech/handoff.py', 'speech/stream_abi.py', '.github/workflows/speech-room-native.yml', '!speech/room_probe.py', '!speech/room_context.py']
+    paths: ['speech/room_*.py', 'speech/session_veto.py', 'speech/epoch_policy.py', 'speech/entry_fixtures.py', 'speech/app_trial.py', 'speech/handoff.py', 'speech/stream_abi.py', '.github/workflows/speech-room-native.yml', '!speech/room_probe.py', '!speech/room_context.py']
   workflow_dispatch:
     inputs:
       study:
         description: Study to run
         type: choice
-        default: veto
-        options: [veto, entries, brief, epochs, integrated, handoff, packets, budget, overlap, streaming, baseline]
+        default: history
+        options: [history, veto, entries, brief, epochs, integrated, handoff, packets, budget, overlap, streaming, baseline]
 permissions: {contents: read}
 jobs:
   identity:
@@ -42,7 +42,10 @@ jobs:
             abi="$(find "$dir" -type f -name 'libnemo_speech_asr_c.so*' -print -quit)"
             test -f "$abi"
             module="speech.room_veto"
-            if [[ "$STUDY" == "entries" ]]; then
+            options=()
+            if [[ -z "$STUDY" || "$STUDY" == "history" ]]; then
+              options+=(--history)
+            elif [[ "$STUDY" == "entries" ]]; then
               module="speech.room_entries"
             elif [[ "$STUDY" == "brief" ]]; then
               module="speech.room_brief"
@@ -71,5 +74,5 @@ jobs:
               fi
               env -u LD_LIBRARY_PATH ffmpeg -version | sed -n '1p'
             fi
-            LD_LIBRARY_PATH="$(dirname "$abi")" python -m "$module" --library "$abi" --allow-download | tee -a "$GITHUB_STEP_SUMMARY"
+            LD_LIBRARY_PATH="$(dirname "$abi")" python -m "$module" --library "$abi" --allow-download "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
