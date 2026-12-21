@@ -1,0 +1,19 @@
+name: Meeting room speech check
+on:
+  push:
+    paths: ['speech/meetings.py', '.github/workflows/speech-meetings.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: '3.11'}
+      - run: python -m pip install -r speech/requirements.txt "https://files.pythonhosted.org/packages/46/1f/7f02009bc7fc8955c391defee5348f510e589a020e4b40ca05edcb847854/pyarrow-20.0.0-cp311-cp311-manylinux_2_28_x86_64.whl#sha256=a6ad3e7758ecf559900261a4df985662df54fb7fdb55e8e3b3aa99b23d526b62"
+      - run: python -m speech.meetings --allow-download | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+        env: {OPENBLAS_NUM_THREADS: '1'}
