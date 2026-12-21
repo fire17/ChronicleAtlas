@@ -1,0 +1,53 @@
+{
+  "run": 50728455645,
+  "code": "fb20f1f",
+  "task": "Infer the louder member of an already known pair in a 200 ms window",
+  "gate": "estimated energy ratio > 2, regression magnitude > 0.2, same direction",
+  "assumptions": [
+    "32 disjoint LibriSpeech readers, three subsets",
+    "one enrollment clip and other utterances for mixtures",
+    "energy ratio >= 2 for a reference decision",
+    "several scenes reuse the same utterances",
+    "third speaker test repeats negative probes across pair orders"
+  ],
+  "state_bytes": 197924,
+  "results": [
+    {
+      "split": "development",
+      "readers": 8,
+      "eligible": 674,
+      "called": 412,
+      "wrong": 37,
+      "tied": 129,
+      "tied_called": 50,
+      "stranger": 417,
+      "stranger_called": 211,
+      "rtf": 0.0005
+    },
+    {
+      "split": "additional",
+      "readers": 12,
+      "eligible": 1006,
+      "called": 559,
+      "wrong": 44,
+      "tied": 207,
+      "tied_called": 65,
+      "stranger": 699,
+      "stranger_called": 331,
+      "rtf": 0.0017
+    },
+    {
+      "split": "third",
+      "readers": 12,
+      "eligible": 981,
+      "called": 610,
+      "wrong": 48,
+      "tied": 203,
+      "tied_called": 71,
+      "stranger": 522,
+      "stranger_called": 264,
+      "rtf": 0.0008
+    }
+  ],
+  "decision": "reject as speaker identification. Only usable to prioritize manual review of a known pair."
+}

@@ -1,0 +1,60 @@
+{
+  "task": "Cross-window link registry on synthetic embeddings only",
+  "unit": "12 synthetic sessions per candidate, same 12 fixed seeds, multiple comparisons",
+  "harness": "ci/speaker_holdout.py",
+  "evaluation": "mean and sample standard deviation",
+  "gates": "Require no increase in false links and retain at least 90% coverage. Re-evaluate on annotated speech before real-world use.",
+  "records": [
+    {
+      "name": "last_match",
+      "run": 50719557607,
+      "link_f1": [
+        0.438757,
+        0.070724
+      ],
+      "false_link_rate": [
+        0.069478,
+        0.104431
+      ],
+      "coverage": [
+        1,
+        0
+      ],
+      "decision": "reference"
+    },
+    {
+      "name": "registry_initial",
+      "run": 50719557607,
+      "link_f1": [
+        0.789688,
+        0.17421
+      ],
+      "false_link_rate": [
+        0.095078,
+        0.159577
+      ],
+      "coverage": [
+        0.814659,
+        0.120653
+      ],
+      "decision": "reject"
+    },
+    {
+      "name": "registry_competition",
+      "run": 50719929039,
+      "link_f1": [
+        0.924476,
+        0.018034
+      ],
+      "false_link_rate": [
+        0,
+        0
+      ],
+      "coverage": [
+        0.909347,
+        0.015948
+      ],
+      "decision": "continue to audio tests"
+    }
+  ]
+}
