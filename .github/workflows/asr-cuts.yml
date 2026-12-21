@@ -1,0 +1,22 @@
+name: ASR at storage boundaries
+on:
+  push:
+    paths: ['ci/asr_cuts.py','.github/workflows/asr-cuts.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  language:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        locale: [he_il,ar_eg,en_us]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: '3.11'}
+      - run: python -m pip install -r speech/requirements.txt onnx==1.18.0
+      - run: PYTHONPATH=. python ci/asr_cuts.py "${{ matrix.locale }}" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
