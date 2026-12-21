@@ -1,7 +1,7 @@
 package org.chronicleatlas.app
 
 /**
- * Trial only. Given the peak of each successive 1024-sample PCM frame at
+ * Optional recording policy. Given the peak of each successive 1024-sample PCM frame at
  * 24 kHz, prefer a quarter second of low energy near the planned checkpoint.
  * The current checkpoint length is always the hard maximum. No lookahead,
  * samples, voice inference, files or allocations on the frame path.

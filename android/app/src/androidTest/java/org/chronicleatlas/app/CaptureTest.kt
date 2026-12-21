@@ -78,7 +78,7 @@ class CaptureTest {
         created.forEach { if (Archive.dir(ctx, it).isDirectory) Archive.delete(ctx, it) }
         Archive.configure(ctx, JSONObject().put("retentionDays", originalRetention)
             .put("segmentSeconds", originalProfile.segmentSeconds)
-            .put("bitrateKbps", originalProfile.bitrateKbps))
+            .put("bitrateKbps", originalProfile.bitrateKbps).put("quietCuts",originalProfile.quietCuts))
         InputFactory.synthetic = null
         InputFactory.availableBytes = null
     }
@@ -345,7 +345,9 @@ class CaptureTest {
 
     @Test fun profileEditsAreAtomicAndApplyOnlyToNewSessions() {
         launch()
-        ok("settings", "retentionDays" to 7, "segmentSeconds" to 10, "bitrateKbps" to 32)
+        ok("settings", "retentionDays" to 7, "segmentSeconds" to 10, "bitrateKbps" to 32, "quietCuts" to false)
+        assertFalse(call("settings","retentionDays" to 1,"quietCuts" to "true").getBoolean("ok"))
+        assertFalse(ok("state").getBoolean("quietCuts"))
         assertFalse(call("settings", "retentionDays" to 1, "bitrateKbps" to 31).getBoolean("ok"))
         assertFalse(call("settings", "segmentSeconds" to 10.5).getBoolean("ok"))
         assertEquals(7, ok("state").getInt("retentionDays"))
@@ -357,11 +359,13 @@ class CaptureTest {
         ok("pause")
         await("paused profile") { Capture.status == "paused" }
         val cursor = Capture.savedMs
+        ok("settings","quietCuts" to true)
         ok("settings", "bitrateKbps" to 64)
         ok("settings", "segmentSeconds" to 15)
         assertEquals(7, ok("state").getInt("retentionDays"))
         assertEquals(64, ok("state").getInt("bitrateKbps"))
         assertEquals(15, ok("state").getInt("segmentSeconds"))
+        assertTrue(ok("state").getBoolean("quietCuts"))
         ok("resume")
         await("resumed short rollover") { Capture.savedMs > cursor + 11_000 }
         ok("stop")
@@ -370,6 +374,7 @@ class CaptureTest {
         val row = (0 until rows.length()).map { rows.getJSONObject(it) }.single { it.getString("id") == id }
         assertEquals(10, row.getInt("segmentSeconds"))
         assertEquals(32, row.getInt("bitrateKbps"))
+        assertFalse(row.getBoolean("quietCuts"))
         val chunks = Archive.segments(ctx, id)
         assertEquals(234L, chunks.first().frames)
         assertEquals(234L, chunks.first { it.offsetMs == cursor }.frames)
@@ -385,6 +390,72 @@ class CaptureTest {
         val firstRate = chunks.first().file.length() / chunks.first().durationMs.toDouble()
         val laterRate = later.first().file.length() / later.first().durationMs.toDouble()
         assertTrue("Changing AAC bitrate did not change encoded density", laterRate > firstRate * 1.2)
+    }
+
+    @Test fun quietCutsUseInputPeaksAcrossRealCodecBuffering() {
+        InputFactory.synthetic = {
+            val tone = Tone()
+            object : AudioInput by tone {
+                private var frame = 0
+                override fun read(buffer: ByteBuffer, length: Int): Int {
+                    val count = tone.read(buffer,length)
+                    if (++frame in 166..192) for (i in 0 until count) buffer.put(i,0)
+                    return count
+                }
+            }
+        }
+        launch()
+        ok("settings","segmentSeconds" to 10,"quietCuts" to true)
+        ok("start","consent" to true)
+        await("quiet and loud intervals") { Capture.elapsedMs > 19_500 }
+        val id = checkNotNull(Capture.id)
+        created += id
+        ok("stop")
+        await("quiet boundary stop") { Capture.status == "idle" }
+        val parts = Archive.segments(ctx,id)
+        assertEquals(176L,parts[0].frames)
+        assertEquals(234L,parts[1].frames)
+        assertTrue(parts.all { it.frames in 1..234L })
+        assertTrue(checkNotNull(Archive.read(Archive.dir(ctx,id))).getBoolean("quietCuts"))
+        assertEquals("verified",AudioIntegrity.audit(ctx,id).getString("state"))
+    }
+
+    @Test fun enablingAnalysisMidRunCannotReachBufferedAudio() {
+        org.junit.Assume.assumeTrue(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
+        org.junit.Assume.assumeTrue(!Integration.enabled(ctx) && Archive.list(ctx).length() == 0 &&
+            !VoicePack(ctx).ready() && Integration.db(ctx).pending() == 0)
+        launch()
+        ok("settings","segmentSeconds" to 10,"quietCuts" to false)
+        ok("start","consent" to true)
+        await("initial disabled capture") { Capture.elapsedMs > 1000 }
+        val id = checkNotNull(Capture.id)
+        created += id
+        try {
+            // Install no model and start no network job. The durable ledger is enough to inspect scope.
+            AnalysisGrant.enable(ctx)
+            assertTrue(ok("state").getBoolean("analysisWaitingForResume"))
+            await("two disabled segments") { Capture.elapsedMs > 21000 }
+            ok("pause")
+            await("permission pause") { Capture.status == "paused" }
+            assertFalse(ok("state").getBoolean("analysisWaitingForResume"))
+            assertEquals(0,Integration.db(ctx).pending())
+            val before = checkNotNull(Archive.read(Archive.dir(ctx,id)))
+            assertFalse(before.has("analysisGrant") || before.has("analysisFromFrame"))
+            val cursor = Capture.savedMs
+            ok("resume")
+            await("fresh encoder") { Capture.status == "recording" && Capture.elapsedMs > cursor+11000 }
+            assertFalse(ok("state").getBoolean("analysisWaitingForResume"))
+            await("newly permitted recording") { Integration.db(ctx).pending() > 0 }
+            ok("stop")
+            await("granted stop") { Capture.status == "idle" }
+            Integration.db(ctx).readableDatabase.rawQuery(
+                "SELECT min(pos) FROM segments WHERE s=?",arrayOf(id)).use {
+                assertTrue(it.moveToFirst() && !it.isNull(0))
+                assertEquals(cursor,it.getLong(0))
+            }
+        } finally {
+            check(AnalysisGrant.disable(ctx))
+        }
     }
 
     @Test fun stopStillWorksWhenTheAudioRouteStalls() {

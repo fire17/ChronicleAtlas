@@ -97,6 +97,19 @@ The [decoder-only study](https://github.com/fire17/ChronicleAtlas/actions/runs/5
 
 All 48 early-policy cuts in this study were inactive on the right. Each matched the continuous reference exactly in the first 100 ms. The two independent experiments both observed a 2,048-sample delay (85.33 ms) between submitted PCM and continuous AAC decode, with normalized correlation of 0.997 or higher in all eight copies. Each produced 8,064 output packets from 8,064 submitted PCM frames. The fixture ends in deliberate silence, so separate non-silent end markers are needed to determine whether speech can be lost at stop.
 
+## Review service precheck
+
+A [paired service benchmark](https://github.com/fire17/ChronicleAtlas/actions/runs/50749711453) used 40 synthetic windows from the fixed 10-second profile. The same warmed service received the original and prechecked requests in A/B/B/A order. Both paths decoded every file in the main process. The candidate skipped requesting review only when the primary engine's existing threshold excluded the input. Here all 28 excluded windows contained only decoded zero samples. The original service produced no spans in them. On the 12 eligible windows, the first pass generated 19 spans. All 36 comparisons with subsequent passes agreed exactly in time, masks and overlap flags.
+
+| Pass | Service calls | Main decode and gate | Eligible review | Excluded review | Total |
+|---|---:|---:|---:|---:|---:|
+| Original | 40 | 3.47 s | 18.45 s | 43.86 s | 65.78 s |
+| Precheck | 12 | 3.41 s | 13.73 s | 0 | 17.13 s |
+| Precheck | 12 | 2.75 s | 11.58 s | 0 | 14.33 s |
+| Original | 40 | 2.51 s | 10.69 s | 18.65 s | 31.85 s |
+
+The mean elapsed ratio was 3.10× (48.82 versus 15.73 s). A 12.06 s warmup preceded the measurement. Both original passes took longer than either prechecked pass. The large difference between original passes shows that host speed varied considerably. This benchmark excludes speech recognition, app queueing and capture, and the high proportion of digital silence limits how far this result can generalize.
+
 ## Inference queue
 
 The [initial WorkManager handoff test](https://github.com/fire17/ChronicleAtlas/actions/runs/50745607520) delivered 20,000 wake requests from eight threads in 54 ms while the first worker was held. The largest sampled number of unfinished workers and the largest observed history length for the unique job were both one. A single insert after a worker released the app queue, while WorkManager still reported the worker as running, drained without another input event. A committed row without a wake drained after a force-stop and relaunch. A fourth pending row stayed unprocessed after disabling the engine. This revision covered rows already committed to the ledger. Subsequent tests also hold the SQLite writer during recording and interrupt before that step.

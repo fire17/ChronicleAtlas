@@ -68,7 +68,8 @@ internal object Archive {
     fun days(context: Context) = context.getSharedPreferences("archive", 0).getInt("days", 0)
     fun profile(context: Context): RecordingProfile {
         val prefs = context.getSharedPreferences("archive", 0)
-        return RecordingProfile.restored(prefs.getInt("segmentSeconds", 30), prefs.getInt("bitrateKbps", 48))
+        return RecordingProfile.restored(prefs.getInt("segmentSeconds", 30), prefs.getInt("bitrateKbps", 48),
+            prefs.getBoolean("quietCuts",false))
     }
 
     fun setDays(context: Context, days: Int) = configure(context, JSONObject().put("retentionDays", days))
@@ -81,16 +82,18 @@ internal object Archive {
             require(value is Number && value.toDouble() == value.toInt().toDouble())
             return value.toInt()
         }
-        require(request.has("retentionDays") || request.has("segmentSeconds") || request.has("bitrateKbps"))
+        require(request.has("retentionDays") || request.has("segmentSeconds") ||
+            request.has("bitrateKbps") || request.has("quietCuts"))
         val retention = number("retentionDays", days(context))
         require(retention in setOf(0, 1, 7, 30, 90))
         val old = profile(context)
         val next = RecordingProfile(number("segmentSeconds", old.segmentSeconds),
-            number("bitrateKbps", old.bitrateKbps))
+            number("bitrateKbps", old.bitrateKbps),
+            if (request.has("quietCuts")) request.get("quietCuts") as Boolean else old.quietCuts)
         check(context.getSharedPreferences("archive", 0).edit()
             .putInt("days", retention)
             .putInt("segmentSeconds", next.segmentSeconds)
-            .putInt("bitrateKbps", next.bitrateKbps).commit())
+            .putInt("bitrateKbps", next.bitrateKbps).putBoolean("quietCuts",next.quietCuts).commit())
     }
 
     private fun meta(folder: File) = AtomicFile(File(folder, "session.json"))
@@ -127,6 +130,7 @@ internal object Archive {
         val settings = profile(context)
         val json = JSONObject().put("id", id).put("startedAt", System.currentTimeMillis())
             .put("segmentSeconds", settings.segmentSeconds).put("bitrateKbps", settings.bitrateKbps)
+            .put("quietCuts",settings.quietCuts)
             .put("durationMs", 0L).put("segments", 0).put("retentionDays", days(context))
             .put("bytes", 0L).put("status", "recording").put("recovered", false)
             .put("sealedDigests", 0).put("routeChanges", 0).put("signalWarnings", 0)
@@ -143,6 +147,7 @@ internal object Archive {
         if (row.optString("origin") != "timeline") {
             if (!row.has("segmentSeconds")) row.put("segmentSeconds", 30)
             if (!row.has("bitrateKbps")) row.put("bitrateKbps", 48)
+            if (!row.has("quietCuts")) row.put("quietCuts",false)
         }
         return row
     }
@@ -296,10 +301,12 @@ internal object Archive {
 internal class Journal(private val context: Context, private val json: JSONObject) {
     val id: String = json.getString("id")
     val input = InputSignal()
-    val profile = RecordingProfile.restored(json.optInt("segmentSeconds"), json.optInt("bitrateKbps"))
+    val profile = RecordingProfile.restored(json.optInt("segmentSeconds"), json.optInt("bitrateKbps"),
+        json.opt("quietCuts") == true)
     private val folder = Archive.dir(context, id)
     private val digest = AudioIntegrity.digest()
-    private val delivery = AnalysisDelivery(AnalysisGrant.active(context))
+    private var runGrant = AnalysisGrant.active(context)
+    private val delivery = AnalysisDelivery(runGrant)
     private var stream: FileOutputStream? = null
     private lateinit var partial: File
     private var start = 0L
@@ -307,10 +314,19 @@ internal class Journal(private val context: Context, private val json: JSONObjec
     var frames = 0L
         private set
 
-    fun append(frame: ByteArray, length: Int, epochMs: Long) {
+    /** Never authorize buffered audio by a permission granted after this encoder started. */
+    fun beginRun(): String? {
+        check(stream == null)
+        runGrant = AnalysisGrant.active(context)
+        return runGrant
+    }
+
+    private fun permitted() = runGrant?.takeIf { it == AnalysisGrant.active(context) }
+
+    fun append(frame: ByteArray, length: Int, epochMs: Long, quietBoundary: Boolean = false) {
         if (stream == null) {
             start = frames
-            delivery.open(AnalysisGrant.active(context))
+            delivery.open(permitted())
             wall = epochMs
             val name = start.toString().padStart(16, '0') + "_$wall.part"
             partial = File(folder, name)
@@ -322,7 +338,7 @@ internal class Journal(private val context: Context, private val json: JSONObjec
         digest.update(frame, 0, length)
         frames++
         Capture.elapsedMs = Adts.ms(frames)
-        if (frames - start >= profile.segmentFrames) seal()
+        if (frames - start >= profile.segmentFrames || (profile.quietCuts && quietBoundary)) seal()
         else if ((frames - start) % Adts.SYNC_FRAMES == 0L) {
             stream!!.fd.sync()
             Capture.savedMs = Adts.ms(frames)
@@ -343,7 +359,7 @@ internal class Journal(private val context: Context, private val json: JSONObjec
             .put("segments", json.getInt("segments") + 1).put("durationMs", Capture.savedMs)
             .put("endedAt", wall + Adts.ms(frames) - Adts.ms(start))
         input.snapshot(checkpointOnly=true)?.let { json.put("inputSignal",it) }
-        val grant = AnalysisGrant.active(context)
+        val grant = permitted()
         val ticket = delivery.seal(grant,start,frames)
         AnalysisGrant.save(json,delivery.pending(grant))
         Archive.write(folder, json)
@@ -359,7 +375,7 @@ internal class Journal(private val context: Context, private val json: JSONObjec
         seal()
         if (frames > 0L) {
             input.snapshot(checkpointOnly=false)?.let { json.put("inputSignal",it) }
-            AnalysisGrant.save(json,delivery.pending(AnalysisGrant.active(context),frames))
+            AnalysisGrant.save(json,delivery.pending(permitted(),frames))
             Archive.write(folder, json.put("status", "completed").put("stopReason", "completed"))
             runCatching { AudioBackup.onComplete(context,json) }
                 .onFailure { Capture.error("Audio saved. Retry folder backup in settings.") }

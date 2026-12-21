@@ -32,6 +32,8 @@ internal object Capture {
     @Volatile var screen = WeakReference<MainActivity>(null)
     @Volatile var status = "idle"
     @Volatile var id: String? = null
+    @Volatile var recordingGrant: String? = null
+        private set
     @Volatile var startedAt = 0L
     @Volatile var elapsedMs = 0L
     @Volatile var savedMs = 0L
@@ -52,6 +54,7 @@ internal object Capture {
     fun reset() = synchronized(signal) {
         LiveCaptions.stop()
         id = null
+        recordingGrant = null
         startedAt = 0
         elapsedMs = 0
         savedMs = 0
@@ -73,6 +76,9 @@ internal object Capture {
         if (action!="resume") LiveCaptions.stop()
         signal.notifyAll()
         true
+    }
+    fun beginRun(journal: Journal) {
+        recordingGrant = journal.beginRun()
     }
     fun transition(next: String) = synchronized(signal) {
         if (!stopping) status = next
@@ -246,6 +252,7 @@ class RecorderService : Service() {
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 codec.start()
                 if (Capture.stopping || Capture.pauseRequested) return null
+                Capture.beginRun(journal)
                 recorder.start()
                 Capture.muted = false
                 Capture.transition("recording")
@@ -264,6 +271,7 @@ class RecorderService : Service() {
 
     private fun pump(journal: Journal, recorder: AudioInput, codec: MediaCodec): String? {
         val firstFrame = journal.frames
+        val boundaries = if (journal.profile.quietCuts) QuietBoundaries(journal.profile.segmentFrames) else null
         val epoch = System.currentTimeMillis()
         val frame = ByteArray(8191)
         val info = MediaCodec.BufferInfo()
@@ -352,6 +360,7 @@ class RecorderService : Service() {
                         if (!muted && count==pcmBytes && !Capture.pauseRequested && !Capture.stopping)
                             LiveCaptions.offer(buffer)
                         codec.queueInputBuffer(input, 0, pcmBytes, pts, 0)
+                        boundaries?.submit(peak)
                         journal.input.submit(count/2,peak == 0,policySilenced,samples == 0L,recorder.sourceRate)
                         samples += Adts.SAMPLES
                     }
@@ -367,7 +376,7 @@ class RecorderService : Service() {
                         data.position(info.offset)
                         data.get(frame, Adts.HEADER, info.size)
                         val wall = epoch + Adts.ms(journal.frames - firstFrame)
-                        journal.append(frame, Adts.HEADER + info.size, wall)
+                        journal.append(frame, Adts.HEADER + info.size, wall,boundaries?.output() == true)
                         lastProgress = SystemClock.elapsedRealtime()
                     }
                     if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return failure

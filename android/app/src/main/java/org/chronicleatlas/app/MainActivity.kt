@@ -208,6 +208,10 @@ class MainActivity : Activity() {
             val profile = Archive.profile(this@MainActivity)
             put("bitrateKbps", profile.bitrateKbps)
             put("segmentSeconds", profile.segmentSeconds)
+            put("quietCuts",profile.quietCuts)
+            val active = AnalysisGrant.active(this@MainActivity)
+            put("analysisWaitingForResume",Capture.status == "recording" && active != null &&
+                active != Capture.recordingGrant)
         }
 
     private fun fail(reason: String) = JSONObject().put("ok", false).put("error", reason)
