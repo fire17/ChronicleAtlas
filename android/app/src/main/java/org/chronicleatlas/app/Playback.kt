@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.os.Build
 import android.os.SystemClock
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -18,6 +19,21 @@ import java.util.concurrent.atomic.AtomicLong
 internal class Playback(private val context: Context) {
     private val audio = context.getSystemService(AudioManager::class.java)!!
     private val generation = AtomicLong()
+    private class Trace {
+        @Volatile var phase = "queued"
+        @Volatile var boundaries = 0
+        @Volatile var written = 0L
+        @Volatile var presented = 0L
+        @Volatile var reason = ""
+    }
+    @Volatile private var trace = Trace()
+    private val errors = AtomicLong()
+    internal fun progress(): JSONObject {
+        val current = trace
+        return JSONObject().put("phase",current.phase).put("reason",current.reason)
+            .put("boundaries",current.boundaries).put("submitted",current.written)
+            .put("presented",current.presented).put("failures",errors.get())
+    }
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile private var playing = false
     @Volatile var id: String? = null
@@ -26,6 +42,7 @@ internal class Playback(private val context: Context) {
     // Only one completed session's file index is retained. Audio stays bounded to a segment.
     @Volatile private var index: Pair<String,List<Segment>>? = null
 
+    @Synchronized
     fun state(): Any = id?.let { JSONObject().put("id", it).put("offsetMs", offset).put("playing", playing) }
         ?: JSONObject.NULL
 
@@ -33,6 +50,8 @@ internal class Playback(private val context: Context) {
     fun play(session: String, offsetMs: Long) {
         require(Capture.status == "idle" && Archive.dir(context, session).isDirectory)
         val token = generation.incrementAndGet()
+        val current = Trace()
+        trace = current
         playing = true
         offset = offsetMs.coerceAtLeast(0)
         id = session
@@ -43,10 +62,17 @@ internal class Playback(private val context: Context) {
             val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attributes)
                 .setOnAudioFocusChangeListener { gain ->
-                    if (gain < 0 && token == generation.get()) pause()
+                    if (gain < 0) synchronized(this@Playback) {
+                        if (token == generation.get()) {
+                            current.reason = "focus-lost"
+                            pause()
+                        }
+                    }
                 }.build()
             try {
+                current.phase = "focus"
                 check(audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                current.phase = "index"
                 val chunks = index?.takeIf { it.first == session }?.second
                     ?: Archive.segments(context,session).also {
                         synchronized(this@Playback) {
@@ -56,12 +82,22 @@ internal class Playback(private val context: Context) {
                 if (token != generation.get()) return@execute
                 val tail = chunks.last()
                 val seek = Adts.seek(offsetMs,tail.startFrame+tail.frames)
-                decode(chunks,seek,token,attributes)
-                if (token == generation.get()) pause(clear = true)
-            } catch (_: Exception) {
-                if (token == generation.get()) {
-                    pause(clear = true)
-                    Capture.error(context.getString(R.string.play_error))
+                current.phase = "decoder"
+                decode(chunks,seek,token,attributes,current)
+                synchronized(this@Playback) {
+                    if (token == generation.get()) {
+                        current.phase = "ended"
+                        pause(clear = true)
+                    }
+                }
+            } catch (failure: Exception) {
+                synchronized(this@Playback) {
+                    if (token == generation.get()) {
+                        errors.incrementAndGet()
+                        current.reason = failure.javaClass.simpleName
+                        pause(clear = true)
+                        Capture.error(context.getString(R.string.play_error))
+                    }
                 }
             } finally {
                 audio.abandonAudioFocusRequest(focus)
@@ -87,7 +123,8 @@ internal class Playback(private val context: Context) {
         executor.shutdown()
     }
 
-    private fun decode(chunks: List<Segment>, seek: Adts.Seek, token: Long, attributes: AudioAttributes) {
+    private fun decode(chunks: List<Segment>, seek: Adts.Seek, token: Long,
+                       attributes: AudioAttributes, current: Trace) {
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, Adts.RATE, 1)
         format.setByteBuffer("csd-0", ByteBuffer.wrap(byteArrayOf(0x13, 0x08))) // AAC-LC, 24k mono
         val track = AudioTrack.Builder().setAudioAttributes(attributes)
@@ -101,8 +138,7 @@ internal class Playback(private val context: Context) {
             try {
                 codec.configure(format, null, null, 0)
                 codec.start()
-                track.play()
-                pump(codec, track, chunks, seek, token)
+                pump(codec, track, chunks, seek, token, current)
             } finally {
                 runCatching { codec.stop() }
                 codec.release()
@@ -113,7 +149,9 @@ internal class Playback(private val context: Context) {
         }
     }
 
-    private fun pump(codec: MediaCodec, track: AudioTrack, chunks: List<Segment>, seek: Adts.Seek, token: Long) {
+    private fun pump(codec: MediaCodec, track: AudioTrack, chunks: List<Segment>, seek: Adts.Seek,
+                     token: Long, current: Trace) {
+        current.phase = "seek"
         val point = chunks.binarySearch { it.startFrame.compareTo(seek.firstFrame) }
         var index = if (point >= 0) point else -point-2
         var data = chunks[index].audio()
@@ -127,17 +165,45 @@ internal class Playback(private val context: Context) {
         var written = 0L
         var eof = false
         var progress = SystemClock.elapsedRealtime()
+        var started = false
+        val capacity = track.bufferSizeInFrames
+        check(capacity > 0)
+        // Android recommends filling a streaming AudioTrack until its first short write before
+        // play(). Starting it empty can leave a short final seek permanently below the threshold.
+        fun startOutput() {
+            if (started || written == 0L || token != generation.get()) return
+            if (written < capacity) {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    check(track.setStartThresholdInFrames(written.toInt()) > 0)
+                } else {
+                    track.setBufferSizeInFrames(written.toInt())
+                }
+            }
+            synchronized(this@Playback) {
+                if (token != generation.get()) return
+                track.play()
+                started = true
+                current.phase = "playing"
+            }
+        }
+        current.phase = "priming"
         // AudioTrack wraps after ~49.7h at 24 kHz.
         var previous = 0L
         var wraps = 0L
         fun head(): Long {
             val now = track.playbackHeadPosition.toLong() and 0xffffffffL
-            if (now < previous) wraps += 1L shl 32
+            if (previous-now > 0x7fffffffL) wraps += 1L shl 32
             previous = now
-            return wraps + now
+            return minOf(written,wraps+now)
         }
-        fun position() {
-            if (token == generation.get()) offset = seek.positionMs + head() * 1000 / Adts.RATE
+        fun position(): Long {
+            if (!started) return 0L
+            val played = maxOf(current.presented,head())
+            current.presented = played
+            synchronized(this@Playback) {
+                if (token == generation.get()) offset = seek.positionMs + played * 1000 / Adts.RATE
+            }
+            return played
         }
         while (generation.get() == token) {
             if (!eof) {
@@ -146,6 +212,7 @@ internal class Playback(private val context: Context) {
                     val pts = sent * Adts.SAMPLES * 1_000_000 / Adts.RATE
                     if (cursor == data.size && ++index < chunks.size) {
                         data = chunks[index].audio()
+                        current.boundaries++
                         cursor = 0
                     }
                     if (cursor == data.size) {
@@ -173,24 +240,31 @@ internal class Playback(private val context: Context) {
                         buffer.position(info.offset+skip*2)
                         buffer.limit(info.offset + info.size)
                         while (buffer.hasRemaining() && token == generation.get()) {
-                            val count = track.write(buffer,buffer.remaining(),AudioTrack.WRITE_NON_BLOCKING)
+                            val requested = buffer.remaining()
+                            val count = track.write(buffer,requested,AudioTrack.WRITE_NON_BLOCKING)
                             check(count >= 0 && count % 2 == 0)
+                            if (count > 0) {
+                                written += count / 2
+                                current.written = written
+                                progress = SystemClock.elapsedRealtime()
+                            }
+                            if (!started && (count < requested || written >= capacity)) startOutput()
+                            position()
                             if (count == 0) {
                                 // An interrupted output route cannot monopolize the playback queue.
                                 check(SystemClock.elapsedRealtime() - progress < 5000)
                                 Thread.sleep(12)
-                            } else {
-                                written += count / 2
-                                position()
                             }
                         }
                         progress = SystemClock.elapsedRealtime()
                     }
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                        val deadline = SystemClock.elapsedRealtime() + 2000
-                        while (token == generation.get() && head() < written &&
-                            SystemClock.elapsedRealtime() < deadline) {
-                            position()
+                        startOutput()
+                        current.phase = "draining"
+                        val deadline = SystemClock.elapsedRealtime() + 2000 +
+                            (written-current.presented)*1000L/Adts.RATE
+                        while (token == generation.get() && position() < written) {
+                            check(SystemClock.elapsedRealtime() < deadline)
                             Thread.sleep(20)
                         }
                         return

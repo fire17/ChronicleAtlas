@@ -174,19 +174,37 @@ class CaptureTest {
         verifyTimeline(id, segments)
         assertEquals("verified", AudioIntegrity.audit(ctx, id).getString("state"))
         assertEquals("checking", ok("auditRecording", "id" to id).getString("state"))
-        ok("play", "id" to id, "offsetMs" to 29_750)
-        await("playback crossing a segment boundary") {
-            (ok("state").optJSONObject("playback")?.optLong("offsetMs") ?: 0L) >= 30_400L
+        fun stats(): JSONObject {
+            lateinit var result: JSONObject
+            screen.onActivity { result = it.playbackProgress() }
+            assertEquals("Transient decoder error $result",0L,result.getLong("failures"))
+            return result
         }
+        fun advancing(wanted: Long): Boolean {
+            val player = ok("state").optJSONObject("playback")
+            val values = stats()
+            check(player != null && player.optBoolean("playing")) { "Playback stopped early $values" }
+            return player.getLong("offsetMs") >= wanted
+        }
+        ok("play", "id" to id, "offsetMs" to 29_750)
+        await("playback crossing a segment boundary") { advancing(30_400L) }
+        val crossing = stats()
+        assertTrue("No decoder rollover $crossing",crossing.getInt("boundaries") >= 1)
+        assertTrue("Output cursor did not cross boundary $crossing",
+            crossing.getLong("presented") >= 650L*Adts.RATE/1000)
         ok("pausePlayback")
         assertFalse(ok("state").getJSONObject("playback").getBoolean("playing"))
         val boundary = segments[1].offsetMs
         // Superseded scrubs must not start playing after the last selected position.
         for (target in listOf(0L,boundary+1,boundary)) ok("play","id" to id,"offsetMs" to target)
-        await("play from the exact segment timestamp") {
-            (ok("state").optJSONObject("playback")?.optLong("offsetMs") ?: 0L) >= boundary+250
-        }
+        await("play from the exact segment timestamp") { advancing(boundary+250) }
         ok("pausePlayback")
+        // A seek closer to the end than the output buffer still has to play and drain.
+        ok("play","id" to id,"offsetMs" to row.getLong("durationMs")-125)
+        await("short tail drain") { stats().getString("phase") == "ended" }
+        val tail = stats()
+        assertTrue("Empty tail $tail",tail.getLong("presented") >= 120L*Adts.RATE/1000)
+        assertEquals(tail.getLong("submitted"),tail.getLong("presented"))
         ok("delete", "id" to id)
         assertFalse(Archive.dir(ctx, id).exists())
         assertFalse(File(Archive.dir(ctx, id).parentFile, ".$id.deleting").exists())

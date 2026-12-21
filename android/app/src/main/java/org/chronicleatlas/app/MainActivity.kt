@@ -196,6 +196,8 @@ class MainActivity : Activity() {
         }
     }
 
+    internal fun playbackProgress() = playback.progress()
+
     private fun state(): JSONObject = JSONObject().put("ok", true)
         .put("status", Capture.status).put("id", Capture.id ?: JSONObject.NULL)
         .put("startedAt", Capture.startedAt).put("elapsedMs", Capture.elapsedMs)
