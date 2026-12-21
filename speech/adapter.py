@@ -81,10 +81,15 @@ class Worker:
             min_duration_on=.18, min_duration_off=.12)
         if not config.validate():
             raise ValueError("Invalid diarization configuration")
+        self.config = config
         self.diarizer = sherpa.OfflineSpeakerDiarization(config)
         self.extractor = sherpa.SpeakerEmbeddingExtractor(extractor)
         if self.diarizer.sample_rate != RATE:
             raise ValueError("Unexpected diarizer sample rate")
+
+    def set_threshold(self, threshold):
+        self.config.clustering.threshold = threshold
+        self.diarizer.set_config(self.config)
 
     def observe(self, audio):
         import numpy as np
@@ -113,9 +118,13 @@ class Worker:
                     observations[track] = (vector, len(clean) // 16)
         return turns, timeline, observations
 
-    def block(self, audio, session, offset_ms, registry):
+    def block(self, audio, session, offset_ms, registry, *, probe=None):
         turns, timeline, observations = self.observe(audio)
-        labels = registry.assign(observations)
+        revision = probe(self, audio, registry, turns) if probe else None
+        if revision is None:
+            labels = registry.assign(observations)
+        else:
+            turns, timeline, labels = revision
         intervals = [dict(session=session, start_ms=t.start_ms + offset_ms,
                           end_ms=t.end_ms + offset_ms, window_ms=offset_ms,
                           track=t.track, speaker=labels.get(t.track, UNKNOWN)) for t in turns]
