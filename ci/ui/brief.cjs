@@ -33,7 +33,7 @@ function fixture(){
     card(2,{kind:'question',title:'איפה אפשר לשמוע את גלי הים?',topics:[['קהילה','מוזיקה'],['שטח','צל ורוח']],
       body:'המיקום של מעגל התופים נשאר פתוח. ייתכן שכדאי לבחון שני אזורי התכנסות בשעות שונות.',project:'קולות החוף',prior:[1]}),
     card(3,{kind:'decision',title:'אימות נקודת המפגש',body:'האם מישהו אישר את המיקום?',topics:[['קהילה','מפגשים']],prior:[1]}),
-    card(4,{kind:'idea',title:'A pocket-sized tide chart',body:'A sketch could help visitors compare the two routes.',topics:[['תכנון','שילוט']],project:null}),
+    card(4,{kind:'idea',title:'A pocket-sized tide chart',body:'The tide table is easier to read',topics:[['תכנון','שילוט']],project:null}),
     card(5,{kind:'belief',title:'اتجاه الرياح عند الجسر',body:'احتمال تغيّر اتجاه الرياح في المساء.',topics:[['שטח','צל ורוח']],priority:.99})
   ];
   for(let i=6;i<84;i++){
@@ -187,6 +187,9 @@ async function testPage(browser,url,width,height,runAll){
     await get('#project').selectOption('-');
     assert.equal(await get('article').count(),1);
     assert.equal(await get('article').first().getAttribute('id'),'b-4');
+    assert.equal(await get('#b-4 blockquote').textContent(),'The tide table is easier to read');
+    assert.equal(await get('#b-4 p.body').count(),0);
+    assert.match(await get('#b-4 figure strong').textContent(),/תמלול המשוער|unverified transcript/);
     await get('.reset').click();
     await get('#search').fill('تغير مسار');
     await page.waitForFunction(()=>document.querySelectorAll('.note').length===1);

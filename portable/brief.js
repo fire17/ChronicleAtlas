@@ -243,6 +243,7 @@ function pager(act,n,start,end,total,size){
 }
 function article(c){
   const n=c.number,refs=references(c),e=evidence(c);
+  const exact=c.body&&c.proof.find(s=>s.text.includes(c.body));
   const format=c.end-c.start<60000?precise:clock;
   const time=(c.days.size>1||c.ends!==c.proof[0].day||state.day===allDays?date(c.proof[0].day)+' · ':'')+
     '<bdi dir="ltr">'+format(c.start)+(c.end>c.start?' – '+(c.ends!==c.proof[0].day?date(c.ends)+' · ':'')+format(c.end):'')+'</bdi>';
@@ -252,9 +253,14 @@ function article(c){
     '<div class="kicker"><bdi>№ '+pad(n)+'</bdi><span class="type type-'+c.kind+'">'+name(c.kind)+'</span>'+
     (c.project?btn('project',projects.indexOf(c.project),bdi(c.project),'project'):'')+'<time>'+time+'</time></div>'+
     '<h3 dir="auto" id="title-'+n+'">'+esc(c.title)+'</h3>'+
-    '<div class="origin" id="origin-'+n+'">'+t('פרשנות AI לבדיקה','AI interpretation · unverified')+
+    '<div class="origin" id="origin-'+n+'">'+(exact?
+      t('קטע תמלול שנבחר בידי AI · הכותרת משוערת','Transcript selected by AI · provisional title'):
+      t('פרשנות AI לבדיקה','AI interpretation · unverified'))+
       (state.order==='priority'?' · '+t('עדיפות מוצעת','Suggested priority')+' '+Math.round(c.priority*100)+'/100':'')+'</div>'+
-    (c.body?'<p class="body" dir="auto">'+esc(c.body)+'</p>':'')+
+    (exact?'<figure><figcaption><strong>'+(exact.verified?t('תמלול שנבדק','Reviewed transcript'):
+      t('העתק מדויק מהתמלול המשוער','Exact text from unverified transcript'))+'</strong>'+
+      atlasLink('#e-'+exact.anchor,exact.anchor,'cite')+'</figcaption><blockquote dir="auto">'+esc(c.body)+'</blockquote></figure>':
+      c.body?'<p class="body" dir="auto">'+esc(c.body)+'</p>':'')+
     (topicButtons?'<div class="paths">'+topicButtons+'</div>':'')+
     '<div class="tools">'+e.action+refs.action+'</div>'+e.section+refs.section+'</article>';
 }
