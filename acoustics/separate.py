@@ -15,6 +15,20 @@ SIZE=228294331
 SHA256="4eee2e8b4bbff1f2af598755a9743b177f5852743abf3b7c0e807948df59e7ff"
 
 
+# Runner-only comparisons. Both smaller exports are CC-BY-SA-4.0.
+MODELS={
+    "moss": (NAME,URL,SIZE,SHA256),
+    "clean": ("convtasnet_16k.onnx",
+        "https://huggingface.co/welcomyou/convtasnet-libri2mix-16k-onnx/resolve/"
+        "da50e0fa7789356790994bc898290134fef5d42d/convtasnet_16k.onnx",
+        20154131,"22185d8e13bf5251c0eeab09e52099ac76c063cd9a5e5df1f5c242f535f6f151"),
+    "noisy": ("convtasnet_sepnoisy_16k.onnx",
+        "https://huggingface.co/iamdgarcia/ConvTasNet_Libri2Mix_sepnoisy_16k-onnx/resolve/"
+        "da34e6715813c8825f2b238977b35ebdf21e3c7e/convtasnet_sepnoisy_16k.onnx",
+        20166704,"3fa85c7bb2537ced4bb7acb2ea91255c7d6b222fd3d0fae5088e8a3999a963fd"),
+}
+
+
 def normalized(x):
     x=np.asarray(x,dtype="float32")
     centered=x-x.mean(axis=-1,keepdims=True)
@@ -46,9 +60,11 @@ class Split:
 
 
 class Separator:
-    def __init__(self,blob,threads=1):
+    def __init__(self,blob,threads=1,*,model="moss"):
         import onnxruntime as rt
-        if not isinstance(blob,bytes) or len(blob)!=SIZE or hashlib.sha256(blob).hexdigest()!=SHA256:
+        _,_,size,sha=MODELS[model]
+        self.input="mix" if model=="moss" else "mixture"
+        if not isinstance(blob,bytes) or len(blob)!=size or hashlib.sha256(blob).hexdigest()!=sha:
             raise ValueError("Unexpected model")
         options=rt.SessionOptions()
         options.intra_op_num_threads=max(1,min(threads,6))
@@ -57,7 +73,7 @@ class Separator:
         options.enable_cpu_mem_arena=False
         options.add_session_config_entry("session.intra_op.allow_spinning","0")
         self.net=rt.InferenceSession(blob,options,providers=["CPUExecutionProvider"])
-        if [v.name for v in self.net.get_inputs()]!=["mix"] or [v.name for v in self.net.get_outputs()]!=["sources"]:
+        if [v.name for v in self.net.get_inputs()]!=[self.input] or len(self.net.get_outputs())!=1:
             raise ValueError("Unexpected model interface")
 
     def separate(self,mix,*,left=0,right=0):
@@ -69,7 +85,7 @@ class Separator:
         tail=right+(-(len(mix)+left+right-8))%2048
         gain=min(30.,.90/max(1e-6,float(np.max(abs(mix)))))
         x=np.pad(mix*gain,(left,tail))[None,:]
-        raw=self.net.run(["sources"],{"mix":x})[0]
+        raw=self.net.run(None,{self.input:x})[0]
         if raw.shape!=(1,2,x.shape[-1]) or not np.isfinite(raw).all():
             raise ValueError("Invalid separation output")
         return raw[0,:,left:left+len(mix)].copy()/gain

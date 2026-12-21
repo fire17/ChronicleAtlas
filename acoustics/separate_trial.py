@@ -14,7 +14,7 @@ from speech.reader_extra import FILES as HELD
 from speech.reader_third import FILES as MORE
 from speech.reader_fourth import FILES as FOURTH
 from speech.smoke import report
-from .separate import NAME,URL,SIZE,SHA256,Separator,assign,consistency
+from .separate import MODELS,Separator,assign,consistency
 from .trial import si_sdr,scenes
 
 
@@ -66,17 +66,20 @@ def run(voices,worker,encoders):
     report("paired",dict(examples))
     report("benefit",dict(mean_gain_db=float(np.mean(gains)),median_gain_db=float(np.median(gains)),
                           p10_gain_db=float(np.percentile(gains,10))))
-    report("timing",dict(**timing,two_pass_rtf=timing["separation_s"]/timing["seconds"]))
+    import resource
+    report("timing",dict(peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,**timing,two_pass_rtf=timing["separation_s"]/timing["seconds"]))
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--allow-download",action="store_true",required=True)
     p.add_argument("--split",choices=["initial","held","more","fourth"],required=True)
+    p.add_argument("--model",choices=list(MODELS),default="moss")
     args=p.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
-        model=Separator(fetch(root/NAME,URL,SIZE,SHA256,True).read_bytes())
+        name,url,size,sha=MODELS[args.model]
+        model=Separator(fetch(root/name,url,size,sha,True).read_bytes(),model=args.model)
         workers=[encoder(fetch_encoder(root,name,True),1) for name in ["campplus","titanet"]]
         voices=sources(root,dict(initial=FILES,held=HELD,more=MORE,fourth=FOURTH)[args.split])
         run(voices,model,workers)

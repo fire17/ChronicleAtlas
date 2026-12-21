@@ -3,6 +3,12 @@ on:
   push:
     paths: ['acoustics/separate*.py', 'acoustics/test_separate.py', '.github/workflows/separation.yml']
   workflow_dispatch:
+    inputs:
+      model:
+        type: choice
+        description: Compare the full separator or a compact alternative
+        default: moss
+        options: [moss,clean,noisy]
 permissions: {contents: read}
 jobs:
   compare:
@@ -23,4 +29,6 @@ jobs:
       - run: python -m pip install -r speech/requirements.txt onnxruntime==1.22.1
       - run: python -m unittest acoustics.test_separate -v
       - shell: bash
-        run: python -m acoustics.separate_trial --allow-download --split "${{ matrix.split }}" | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          MODEL: ${{ inputs.model || 'clean' }}
+        run: python -m acoustics.separate_trial --allow-download --model "$MODEL" --split "${{ matrix.split }}" | tee -a "$GITHUB_STEP_SUMMARY"
