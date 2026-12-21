@@ -4,9 +4,14 @@ on:
     branches: [main]
     paths: ['android/app/src/main/**', 'android/**/*.kts', 'android/gradle.properties', 'android/**.pro', 'web/**', 'ci/android-runtime.sh', '.github/workflows/apk.yml']
   workflow_dispatch:
+    inputs:
+      review:
+        description: Package the optional local acoustic review runtime and notices
+        type: boolean
+        default: false
 permissions: {contents: read}
 concurrency:
-  group: android-preview-${{ github.ref }}
+  group: android-preview-${{ github.ref }}-${{ inputs.review == true }}
   cancel-in-progress: true
 jobs:
   package:
@@ -28,6 +33,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with: {gradle-version: '8.11.1'}
       - run: bash ci/android-runtime.sh
+      - name: Package the optional ARM64 and x86-64 runtime and attribution
+        if: inputs.review == true
+        run: bash ci/review-runtime.sh arm64-v8a x86_64
       - name: Assemble without tests or lint
         run: gradle -p android :app:assembleRelease -x lintVitalRelease --parallel --build-cache --console=plain
       - name: Sign installable preview
@@ -47,10 +55,20 @@ jobs:
           sha256sum ChronicleAtlas.apk > SHA256SUMS
       - name: Publish preview with commit and checksum
         env:
+          REVIEW: ${{ inputs.review == true }}
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="preview-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
-          gh release create "$tag" ChronicleAtlas.apk SHA256SUMS --verify-tag --title "Android 0.1.$GITHUB_RUN_NUMBER · preview" --prerelease --notes "Experimental build from $GITHUB_SHA. Checks run independently. Verify with a short disposable recording first. Keep independent copies of critical audio. Model download is optional."
+          extras=()
+          flavor="preview"
+          note="Includes the standard local speech path."
+          if [[ "$REVIEW" == true ]]; then
+            flavor="preview + acoustic review"
+            note="Includes experimental NeMo-Speech.cpp on ARM64 and x86-64. The 107 MB model is a separate opt-in download. This preview can run behind real time. Identity remains tentative. See acoustic-licenses in the app assets and the companion notices."
+            (cd android/app/src/main/assets && zip -q -r "$GITHUB_WORKSPACE/AcousticNotices.zip" acoustic-licenses)
+            extras+=(AcousticNotices.zip)
+          fi
+          gh release create "$tag" ChronicleAtlas.apk SHA256SUMS "${extras[@]}" --verify-tag --title "Android 0.1.$GITHUB_RUN_NUMBER · $flavor" --prerelease --notes "Experimental build from $GITHUB_SHA. $note Checks run independently. Verify with a short disposable recording first. Keep independent copies of critical audio. Model download is optional."
 
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
