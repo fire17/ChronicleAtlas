@@ -43,6 +43,61 @@ class AtlasReplay {
 }
 
 /**
+ * Accumulate a bounded native metadata projection without retaining speaker labels,
+ * transcripts or audio. The final index is usable only when every page is present.
+ * Keys are stable even when simultaneous utterances cross page boundaries.
+ */
+class AtlasReplayIndex {
+  static allowed(n){return Number.isSafeInteger(n)&&n>0&&n<=20000}
+  constructor(from,to,count){
+    this.from=from;this.to=to;this.count=count;
+    this.rows=[];this.after=null;this.paths=new Map();this.chars=0;this.pages=0;
+  }
+  static compare(a,b){
+    return a[0]-b[0]||(a[1]===b[1]?a[2]-b[2]:a[1]<b[1]?-1:1);
+  }
+  add(page){
+    const check=ok=>{if(!ok)throw Error('Replay metadata unavailable')};
+    check(AtlasReplayIndex.allowed(this.count)&&++this.pages<=96&&page?.ok&&
+      Array.isArray(page.rows)&&page.rows.length>0&&page.rows.length<=512&&
+      Array.isArray(page.keys)&&page.keys.length===page.rows.length&&typeof page.more==='boolean'&&
+      Array.isArray(page.paths)&&page.paths.length<=4096);
+    const dictionary=page.paths.map(path=>{
+      check(Array.isArray(path)&&path.length>0&&path.length<=6&&path.every(label=>
+        typeof label==='string'&&label.length>0&&label.length<=80));
+      const signature=JSON.stringify(path);
+      if(!this.paths.has(signature)){
+        this.chars+=signature.length;
+        check(this.chars<=2000000&&this.paths.size<16000);
+        this.paths.set(signature,path);
+      }
+      return this.paths.get(signature);
+    });
+    const before=this.rows.length;
+    for(let i=0;i<page.rows.length;i++){
+      const values=page.rows[i],pair=page.keys[i];
+      check(Array.isArray(values)&&values.length>0&&values.length<=9&&
+        Number.isSafeInteger(values[0])&&values[0]>=this.from&&values[0]<this.to&&
+        Array.isArray(pair)&&pair.length===2&&typeof pair[0]==='string'&&pair[0].length>0&&
+        Number.isSafeInteger(pair[1]));
+      const key=[values[0],...pair],delta=this.after?AtlasReplayIndex.compare(key,this.after):1;
+      if(delta===0&&i===0)continue;
+      check(delta>0);
+      const topics=values.slice(1).map(id=>{
+        check(Number.isInteger(id)&&id>=0&&id<dictionary.length);
+        return dictionary[id];
+      });
+      this.rows.push({startedAt:key[0],topics});this.after=key;
+    }
+    check(this.rows.length>before&&this.rows.length<=this.count);
+    if(!page.more){check(this.rows.length===this.count);return true}
+    check(this.rows.length<this.count&&Array.isArray(page.next)&&page.next.length===3&&
+      page.next.every((v,i)=>v===this.after[i]));
+    return false;
+  }
+}
+
+/**
  * Sparse postings for one map projection. At most six roots, thirty satellites and fifteen
  * edges retain row positions. The complete tree is available through the separate list view.
  * A position points at one source regardless of how many paths share the same prefix.
@@ -113,6 +168,14 @@ class AtlasTopicHistory {
       lane.peak=Math.max(1,...lane.bins);
       for(const [key,values] of lane.children)lane.children.set(key,Uint32Array.from(values));
     }
+  }
+  stopAt(ms){
+    let lo=0,hi=this.rows.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(this.rows[mid].startedAt<=ms)lo=mid+1;else hi=mid;
+    }
+    return lo;
   }
   total(stop){return AtlasTopicHistory.bound(this.openings,stop)}
   edge(a,b,stop){return AtlasTopicHistory.bound(this.pairs[6*Math.min(a,b)+Math.max(a,b)],stop)}

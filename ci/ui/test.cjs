@@ -309,6 +309,18 @@ function fakeNative(){
   const versions=new Map();
   const notify=()=>setTimeout(()=>window.atlasEvent({type:'changed'}),25);
   window.calls=[];
+  window.largeReplayFixture=(n=1300)=>{
+    const previous=new Date(start);previous.setDate(previous.getDate()-1);
+    const synthetic=Array.from({length:n+24},(_,p)=>{
+      const i=p-24,stamp=(i<0?+previous:start)+(i===512?511:i)*1000;
+      return {id:'large-'+p,sessionId:id,startedAt:stamp,endAt:stamp+750,offsetMs:p*1000,
+        speaker:i%2===0?'S001':'S002',kind:'action',relevance:i%4<2 ? .95 : .4,
+        text:'Synthetic '+i,summary:'Derived '+i,project:'Atlas',verified:false,
+        topics:[['Studio','Draft'],...(i>=0&&i<180?[['Garden','Care']]:[]),...(i%5?[]:[['Studio','Revision']])]};
+    });
+    rows.splice(0,rows.length,...synthetic.reverse());
+    window.atlasEvent({type:'evidence',sessionId:id});
+  };
   window.AtlasNative={call(raw){
     const r=JSON.parse(raw),res={ok:true};
     if(r.action!=='state')window.calls.push(r);
@@ -327,13 +339,36 @@ function fakeNative(){
         restore={...restore,state:'restoring',retentionDays:r.retentionDays};break;
       case 'cancelRestore':restore={state:'cancelling'};break;
       case 'dismissRestore':restore={state:'idle'};break;
-      case 'query':case 'rollup':{
+      case 'query':case 'rollup':case 'replayIndex':{
         const hits=rows.filter(i=>i.startedAt>=r.from&&i.startedAt<r.to&&(!r.q||i.text.includes(r.q))&&
           (!r.sessionId||r.sessionId===i.sessionId)&&(!r.project||r.project===i.project)&&
+          (!r.speaker||r.speaker===(i.speaker||'unknown'))&&(!r.minRelevance||i.relevance>=r.minRelevance)&&
+          (!r.related||i.topics.some(path=>r.related.every((label,z)=>label===path[z])))&&
           (!r.topic||i.topics.some(path=>r.topic.every((label,z)=>label===path[z]))));
         const subset=hits.filter(i=>(!r.kind||r.kind===i.kind)&&(!r.decision||(i.decision||'pending')===r.decision));
+        if(r.action==='replayIndex'){
+          subset.reverse();
+          const key=i=>[i.startedAt,i.sessionId,i.offsetMs];
+          const prev=r.after?subset.findIndex(i=>key(i).every((x,j)=>x===r.after[j])):-1;
+          if(r.after&&prev<0)throw Error('Invalid cursor');
+          const offset=prev>=0&&window.repeatBoundary?prev:prev+1;
+          const part=subset.slice(offset,offset+Math.min(512,r.limit));
+          const dict=new Map();res.paths=[];res.rows=[];res.keys=[];
+          for(const row of part){
+            res.rows.push([row.startedAt,...row.topics.map(path=>{
+              const code=JSON.stringify(path);
+              if(!dict.has(code)){dict.set(code,res.paths.length);res.paths.push(path)}
+              return dict.get(code);
+            })]);
+            res.keys.push([row.sessionId,row.offsetMs]);
+          }
+          res.more=offset+part.length<subset.length;
+          if(res.more)res.next=window.malformedPage?key(part[0]):key(part.at(-1));
+          if(window.cancelIndex)setTimeout(()=>document.querySelector('[data-act="endReplay"]')?.click(),0);
+          break;
+        }
         if(r.order==='asc')subset.reverse();
-        res.matchedCount=subset.length;
+        if(r.tally||r.action==='rollup')res.matchedCount=subset.length;
         if(r.action==='rollup'){
           const counts=new Map();
           for(const i of subset)for(const path of i.topics){
@@ -494,6 +529,91 @@ async function restoreBridge(browser){
   await page.close();
 }
 
+async function replayBridge(browser){
+  const page=await pageFor(browser,390,944,true);
+  const status=state=>page.waitForSelector('#replay-index[data-state="'+state+'"]');
+  const ready=()=>status('ready');
+  const range=page.locator('#replay-range');
+  const lane=name=>page.locator('.history-row').filter({hasText:name});
+  const metadata=()=>page.evaluate(()=>window.calls.filter(c=>c.action==='replayIndex'));
+  const total=async n=>assert.equal(await page.locator('.total').textContent(),String(n));
+  await click(page,'language');
+  await page.evaluate(()=>{window.repeatBoundary=true;window.largeReplayFixture()});
+  await click(page,'replay');await ready();
+  await total(1);
+  assert.equal(await page.locator('#preview-text').textContent(),'Synthetic 0');
+  const pages=await metadata();
+  assert.equal(pages.length,3);
+  assert.ok(pages.every(r=>r.limit===512&&!r.offset));
+  assert.equal(pages[1].after[2],535000,'cursor disambiguates two simultaneous utterances');
+  assert.ok(await page.evaluate(()=>document.activeElement.id==='replay-range'));
+  await range.press('End');await total(1300);
+  assert.equal(await lane('Studio').getAttribute('data-current'),'1300','one count per row across paths');
+  assert.equal(await lane('Garden').getAttribute('data-current'),'180');
+  await assertText(page,'.relation .count',/^180$/);
+  await assertText(page,'#preview-text',/^Synthetic 1299$/);
+  await assertText(page,'#summary-text',/^Derived 1299$/);
+  await assertText(page,'#readings .notice',/transcript is paged/);
+  await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:dir+'/android-replay.png'});
+  await click(page,'older');await total(1300);
+  await assertText(page,'#preview-text',/^Synthetic 1299$/);
+  await click(page,'preview');
+  await assertText(page,'dialog blockquote',/^Synthetic 1299$/);
+  await dialogClick(page,'focusMinute');
+  await assertText(page,'.source-target blockquote',/^Synthetic 1299$/);
+  await click(page,'returnReplay');await ready();await total(1300);
+  await page.evaluate(()=>{
+    const r=document.querySelector('#replay-range');
+    r.value=String(Number(r.min)+511000);
+    r.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await page.waitForFunction(()=>document.querySelector('.total')?.textContent==='513');
+  await range.press('ArrowRight');await total(514);
+  await range.press('ArrowLeft');await total(513);
+  assert.ok(await page.evaluate(()=>window.calls.filter(c=>c.action==='query').every(c=>c.limit<=100)));
+  const before=await page.evaluate(()=>window.calls.length);
+  await lane('Garden').locator('.history-track').press('End');await total(180);
+  await range.press('End');await total(1300);
+  const seeks=await page.evaluate(n=>window.calls.slice(n),before);
+  assert.equal(seeks.filter(c=>c.action==='query').length,2);
+  assert.ok(seeks.every(c=>c.action!=='replayIndex'&&c.action!=='rollup'&&!c.tally),'seek does not rebuild native tallies');
+  await click(page,'relation');await ready();await total(180);
+  assert.deepEqual((await metadata()).at(-1).related,['Garden']);
+  await click(page,'rootTopic');await ready();
+  await range.press('Home');
+  await click(page,'cumulative');await ready();await total(25);
+  assert.equal(await lane('Studio').getAttribute('data-earlier'),'24');
+  assert.equal(await lane('Studio').getAttribute('data-current'),'1');
+  await click(page,'cumulative');await ready();
+  await range.press('End');
+  await click(page,'filters');
+  await page.selectOption('#speaker',JSON.stringify(['native-test','S001']));
+  await page.selectOption('#relevance','0.6');
+  await page.locator('#filter button.primary').click();await ready();await total(325);
+  const filtered=(await metadata()).at(-1);
+  assert.deepEqual([filtered.sessionId,filtered.speaker,filtered.minRelevance],['native-test','S001',.6]);
+  assert.equal(await lane('Garden').getAttribute('data-current'),'45');
+  await page.evaluate(()=>{window.malformedPage=true;window.atlasEvent({type:'evidence'})});
+  // A short, single-page selection does not expose a continuation cursor.
+  await ready();await click(page,'clearRelevance');await status('unavailable');
+  assert.equal(await page.locator('#topic-history').count(),0,'never present partial pages as a complete history');
+  await range.press('End');await total(650);
+  await click(page,'endReplay');
+  await click(page,'clearSpeaker');
+  await page.evaluate(()=>{window.malformedPage=false;window.cancelIndex=true});
+  const n=(await metadata()).length;
+  await click(page,'replay');
+  await page.waitForSelector('#replay',{state:'detached'});
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+  assert.equal((await metadata()).length,n+1,'leaving replay cancels queued pages');
+  await page.evaluate(()=>{window.cancelIndex=false;window.largeReplayFixture(20001)});
+  await click(page,'replay');await status('limited');
+  assert.equal((await metadata()).length,n+1,'over-budget windows use the indexed fallback immediately');
+  await range.press('End');await total(20001);
+  await page.close();
+  console.log('Native history projection passed with simultaneous rows, shared topics, scoped voices, paging, cancellation and fallback.');
+}
+
 async function nativeBridge(browser){
   const page=await pageFor(browser,390,844,true);
   await click(page,'language');
@@ -650,7 +770,7 @@ async function nativeBridge(browser){
   fs.mkdirSync(dir,{recursive:true});
   const browser=await chromium.launch();
   try {
-    await Promise.allSettled([responsive(browser),demo(browser),nativeBridge(browser),restoreBridge(browser),
+    await Promise.allSettled([responsive(browser),demo(browser),nativeBridge(browser),restoreBridge(browser),replayBridge(browser),
       require('./growth.cjs')(browser,pageFor,dir)]).then(results=>{
       for(const r of results)if(r.status==='rejected')problems.push(r.reason.stack);
     });
