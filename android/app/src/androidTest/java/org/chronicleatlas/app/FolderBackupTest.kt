@@ -19,6 +19,7 @@ import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.UUID
 
 /** Explicitly enabled on a disposable, empty, English-language API 33 emulator only. */
@@ -28,10 +29,10 @@ class FolderBackupTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val resolver get() = context.contentResolver
-    private val marker = "Atlas-" + UUID.randomUUID().toString().take(8)
+    private var marker = "Atlas-" + UUID.randomUUID().toString().take(8)
     private val authority = "com.android.externalstorage.documents"
-    private val root = "primary:Documents/$marker"
-    private val tree = DocumentsContract.buildTreeDocumentUri(authority,root)
+    private val root get() = "primary:Documents/$marker"
+    private val tree get() = DocumentsContract.buildTreeDocumentUri(authority,root)
     private val packet = ByteArray(96).also { Adts.header(it,it.size-Adts.HEADER) }
     private val created = mutableListOf<String>()
 
@@ -137,6 +138,7 @@ class FolderBackupTest {
         val command = automation.executeShellCommand("mkdir /sdcard/Documents/$marker")
         ParcelFileDescriptor.AutoCloseInputStream(command).bufferedReader().use { check(it.readText().isBlank()) }
         val screen = openTestScreen()
+        var staged = false
         try {
             lateinit var host: MainActivity
             screen.onActivity { host = it }
@@ -178,16 +180,91 @@ class FolderBackupTest {
             Archive.delete(context,live.id)
             verified(1)
             assertEquals(4,children(groups.single { it.second == live.id }.first).size)
-            AudioBackup.disable(context)
-            until("detached") {
-                AudioBackup.status(context).getString("state") == "off" &&
-                    resolver.persistedUriPermissions.isEmpty()
+            if (InstrumentationRegistry.getArguments().getString("phase") == "stage") {
+                stageMissedSeal()
+                staged = true
+                report("staged")
+            } else {
+                detach()
+                report("passed")
             }
-            report("passed")
         } finally {
             Capture.reset()
-            if (AudioBackup.scope(context) != null) AudioBackup.disable(context)
-            for (id in created) if (Archive.dir(context,id).exists()) Archive.delete(context,id)
+            if (!staged) cleanup()
+            screen.finishTestScreen()
+        }
+    }
+
+    /** Simulate a completed sync and digest commit, followed by process death before onSeal. */
+    private fun stageMissedSeal() {
+        val row = Archive.new(context)
+        val id = row.getString("id")
+        created.add(id)
+        val folder = Archive.dir(context,id)
+        val file = File(folder,"0000000000000000_1750000000000.aac")
+        file.outputStream().use { it.write(packet); it.fd.sync() }
+        AudioIntegrity.remember(folder,0,AudioIntegrity.digest().digest(packet))
+        Archive.write(folder,row.put("segments",1).put("sealedDigests",1)
+            .put("bytes",packet.size).put("durationMs",Adts.ms(1)))
+        Capture.reset()
+        val before = AudioBackup.status(context)
+        assertEquals(1,before.getInt("verified"))
+        assertEquals(0,before.getInt("pending"))
+    }
+
+    private fun detach() {
+        AudioBackup.disable(context)
+        until("detached") {
+            AudioBackup.status(context).getString("state") == "off" &&
+                resolver.persistedUriPermissions.isEmpty()
+        }
+    }
+
+    private fun cleanup() {
+        if (AudioBackup.scope(context) != null) AudioBackup.disable(context)
+        for (id in created) if (Archive.dir(context,id).exists()) Archive.delete(context,id)
+    }
+
+    @Test fun coldStartBackfillsOnlyTheUnqueuedSeal() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("folderTest") == "yes" && args.getString("phase") == "recover")
+        check(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
+        check(AudioBackup.scope(context) != null && !Integration.enabled(context))
+        val persisted = resolver.persistedUriPermissions.single()
+        val document = DocumentsContract.getTreeDocumentId(persisted.uri)
+        check(Regex("primary:Documents/Atlas-[0-9a-f]{8}").matches(document))
+        marker = document.substringAfterLast('/')
+        check(persisted.uri == tree && persisted.isReadPermission && persisted.isWritePermission)
+        val rows = Archive.list(context)
+        assertEquals(3,rows.length())
+        for (i in 0 until rows.length()) {
+            val session = rows.getJSONObject(i).getString("id")
+            val bytes = Archive.segments(context,session).single().audio()
+            assertArrayEquals(packet,bytes)
+            created.add(session)
+        }
+        val screen = openTestScreen()
+        try {
+            verified(2)
+            screen.recreate()
+            verified(2)
+            val parent = children(root).single()
+            check(parent.second == "ChronicleAtlas-v1")
+            val sessions = children(parent.first)
+            // The previously deleted session remains, the opted-out prior session does not.
+            check(sessions.size == 3)
+            check(sessions.count { it.second in created } == 2)
+            val sizes = sessions.map { children(it.first).size }.sorted()
+            assertEquals(listOf(2,2,4),sizes)
+            val recovered = Archive.list(context)
+            check((0 until recovered.length()).count {
+                recovered.getJSONObject(it).optBoolean("recovered")
+            } == 1)
+            report("backfilled")
+            detach()
+            report("passed")
+        } finally {
+            cleanup()
             screen.finishTestScreen()
         }
     }
