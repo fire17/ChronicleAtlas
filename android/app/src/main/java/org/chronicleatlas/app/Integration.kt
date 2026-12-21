@@ -118,6 +118,7 @@ internal object Integration {
             "selectHebrew" -> AnalysisGrant.select { HebrewPack.select(ctx,request.get("enabled") as Boolean) }
             "removeHebrew" -> AnalysisGrant.select { HebrewPack.remove(ctx) }
             "removeEngine" -> {
+                LiveCaptions.stop()
                 val saved = AnalysisGrant.disable(ctx)
                 ReviewPack.remove(ctx)
                 HebrewPack.remove(ctx)
@@ -275,24 +276,31 @@ class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,paramet
                         val c=store.next() ?: break
                         val index=store.load(c.session)
                         try {
-                            val requested=client!=null && ReviewPack.available(ctx)
-                            val additional=if (requested) client?.check(c) {
-                                !isStopped && ReviewPack.requested(ctx) && c.file.isFile
-                            } else null
                             if (isStopped || grant!=AnalysisGrant.active(ctx)) break
-                            if (requested && !ReviewPack.requested(ctx)) continue
-                            val decision=AcousticDecision(requested,additional)
-                            // Any neighboring context must share this segment's consent and clock interval.
-                            val rows=engine.infer(c,index,decision.review,decision.fallback)
-                            if (requested && !ReviewPack.requested(ctx)) continue
-                            if (!HebrewPack.sameSelection(ctx,engine.hebrewDir)) break
-                            if (!isStopped) AnalysisGrant.commit(ctx,grant) {
-                                if (!HebrewPack.sameSelection(ctx,engine.hebrewDir) ||
-                                    (requested && !ReviewPack.requested(ctx))) return@commit
-                                store.complete(c,rows,index)
-                                if (decision.warn(rows.isNotEmpty()) && ReviewPack.requested(ctx))
-                                    Integration.prefs(ctx).edit().putBoolean("reviewFallback",true).apply()
-                            }
+                            val samples=pcm16k(c.file)
+                            try {
+                                val eligible=speechInputEligible(samples)
+                                val requested=eligible && client!=null && ReviewPack.available(ctx)
+                                fun allowed() = !isStopped && grant==AnalysisGrant.active(ctx) &&
+                                    HebrewPack.sameSelection(ctx,engine.hebrewDir) &&
+                                    (!requested || ReviewPack.requested(ctx)) && c.file.isFile
+                                if (!allowed()) continue
+                                val additional=if (requested) client?.check(c,::allowed) else null
+                                if (!allowed()) continue
+                                val decision=AcousticDecision(requested,additional)
+                                // Any neighboring context must share this segment's consent and clock interval.
+                                val rows=if (eligible) {
+                                    engine.infer(c,index,samples,decision.review,decision.fallback,::allowed)
+                                        ?: continue
+                                } else emptyList()
+                                if (!allowed()) continue
+                                AnalysisGrant.commit(ctx,grant) {
+                                    if (!allowed()) return@commit
+                                    store.complete(c,rows,index)
+                                    if (decision.warn(rows.isNotEmpty()) && ReviewPack.requested(ctx))
+                                        Integration.prefs(ctx).edit().putBoolean("reviewFallback",true).apply()
+                                }
+                            } finally { samples.fill(0f) }
                         } catch (_: Exception) {
                             if (!isStopped) AnalysisGrant.commit(ctx,grant) {
                                 if (!HebrewPack.sameSelection(ctx,engine.hebrewDir)) return@commit

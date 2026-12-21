@@ -57,7 +57,8 @@ internal class ReviewGateStudy(
                     val samples = pcm16k(chunk.file)
                     val eligible = try {
                         // Exact existing Inference.infer condition, including strict comparison.
-                        val keep = samples.size >= 3200 && samples.any { abs(it) > .001f }
+                        val keep = speechInputEligible(samples)
+                        check(keep == (samples.size >= 3200 && samples.any { abs(it) > .001f }))
                         if (pass == 0 && !keep) {
                             when {
                                 samples.size < 3200 -> short++

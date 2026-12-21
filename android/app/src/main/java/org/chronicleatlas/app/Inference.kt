@@ -13,6 +13,10 @@ import kotlin.math.*
 
 internal data class Chunk(val session:String, val file:File, val offset:Long, val duration:Long, val wall:Long)
 
+/** The existing primary-engine cutoff. Apply it once before requesting any optional review. */
+internal fun speechInputEligible(samples: FloatArray) =
+    samples.size >= 3200 && samples.any { abs(it) > .001f }
+
 /** Decodes at most one rolling segment. AAC packets are kept separate during decode. */
 internal fun pcm16k(file: File): FloatArray {
     require(file.length() in 1..(8191L*Adts.SEGMENT_FRAMES))
@@ -114,13 +118,15 @@ internal class Inference(dir: File,val hebrewDir:File?=null): AutoCloseable {
         } finally { stream.release() }
     }
 
-    fun infer(chunk:Chunk,index:VoiceIndex,review:List<ReviewSpan>?=null,fallback:Boolean=false): List<JSONObject> {
-        val samples = pcm16k(chunk.file)
-        if (samples.size < 3200 || samples.none { abs(it)>.001f }) return emptyList()
+    /** The caller owns and clears the decoded PCM. A withdrawn request has no result. */
+    fun infer(chunk:Chunk,index:VoiceIndex,samples:FloatArray,review:List<ReviewSpan>?,
+              fallback:Boolean,allowed:()->Boolean):List<JSONObject>? {
+        if (!allowed()) return null
         val turns = diar.process(samples).map {
             Span((it.start*16000).toInt().coerceIn(0,samples.size),
                 (it.end*16000).toInt().coerceIn(0,samples.size),setOf(it.speaker))
         }
+        if (!allowed()) return null
         val baseline=disjoint(turns)
         val spans=if (review==null) baseline else reviewSpans(baseline,review,samples.size)
         val recognizer=if (hebrew!=null) "zipformer2-he-66m-int8" else "whisper-base-int8"
@@ -139,8 +145,11 @@ internal class Inference(dir: File,val hebrewDir:File?=null): AutoCloseable {
                 at += n
                 if (at == voiced.size) break
             }
-            if (!sufficientVoice(voiced)) continue
-            index.assign(vector(voiced), identities.values.toSet())?.let { identities[key] = it }
+            try {
+                if (!allowed()) return null
+                if (sufficientVoice(voiced))
+                    index.assign(vector(voiced), identities.values.toSet())?.let { identities[key] = it }
+            } finally { voiced.fill(0f) }
         }
         val out = mutableListOf<JSONObject>()
         fun label(v:Int?)=v?.let { "S"+(it+1).toString().padStart(3,'0') } ?: "unknown"
@@ -149,10 +158,15 @@ internal class Inference(dir: File,val hebrewDir:File?=null): AutoCloseable {
             .put("attribution",voice.reason)
             .put("candidates",JSONArray(voice.options.map { label(it) }))
         for (window in utterances(spans,samples.size)) {
+            if (!allowed()) return null
             val duration=window.end-window.start
             val audio=if (duration>=4800) samples.copyOfRange(window.start,window.end) else null
-            val result=if (audio!=null && hebrew==null) decode(audio) else null
-            val he=audio?.let { hebrew?.decode(it) }
+            val result=if (audio!=null && hebrew==null) {
+                try { decode(audio) } finally { audio.fill(0f) }
+            } else null
+            val he=if (audio!=null && hebrew!=null) {
+                try { hebrew.decode(audio) } finally { audio.fill(0f) }
+            } else null
             val timed=when {
                 he!=null -> emissionWords(he.text,he.tokens,he.timestamps,window)
                 result!=null && timing -> alignWords(result.text,result.tokens,result.timestamps,result.durations,window)
