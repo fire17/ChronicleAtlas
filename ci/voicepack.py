@@ -2,6 +2,7 @@
 import concurrent.futures
 import hashlib
 import json
+import time
 from pathlib import Path
 import subprocess
 import tempfile
@@ -36,9 +37,19 @@ if __name__=="__main__":
         turns=diar.process(pcm).sort_by_start_time()
         for turn in turns: print(turn.start,turn.end,turn.speaker)
         assert turns
-        asr=so.OfflineRecognizer.from_whisper(encoder="encoder.onnx",decoder="decoder.onnx",tokens="tokens.txt",language="",task="transcribe",num_threads=2)
-        stream=asr.create_stream()
-        stream.accept_waveform(16000,pcm)
-        asr.decode_stream(stream)
-        print(stream.result.text)
-        assert stream.result.text.strip()
+        for token,segment in [(False,False),(True,False),(False,True)]:
+            asr=so.OfflineRecognizer.from_whisper(
+                encoder="encoder.onnx",decoder="decoder.onnx",tokens="tokens.txt",language="",
+                task="transcribe",num_threads=2,enable_token_timestamps=token,enable_segment_timestamps=segment)
+            stream=asr.create_stream()
+            stream.accept_waveform(16000,pcm)
+            before=time.monotonic()
+            asr.decode_stream(stream)
+            out=stream.result
+            print("Decode",token,segment,"seconds",round(time.monotonic()-before,3),flush=True)
+            print(out.text)
+            assert out.text.strip()
+            print("Token coverage",len(out.tokens),len(out.timestamps),len(getattr(out,"durations",[])))
+            print("Lossless token join","".join(out.tokens)==out.text)
+            print("Segments",{k:getattr(out,k) for k in dir(out) if k.startswith("segment")})
+            del stream,asr
