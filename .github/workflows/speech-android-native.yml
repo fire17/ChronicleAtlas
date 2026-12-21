@@ -1,7 +1,7 @@
 name: Native Android diarization prototype
 on:
   push:
-    paths: ['speech/android-native/**', '.github/workflows/speech-android-native.yml']
+    paths: ['speech/android-native/**', '!speech/android-native/*.md', '.github/workflows/speech-android-native.yml']
   workflow_dispatch:
 permissions: {contents: read}
 jobs:
@@ -17,3 +17,22 @@ jobs:
         with: {persist-credentials: false}
       - name: Cross-compile and inspect Android JNI
         run: bash speech/android-native/build.sh "${{ matrix.abi }}"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        if: matrix.abi == 'x86_64'
+        with: {distribution: temurin, java-version: '17'}
+      - name: Compile the Kotlin harness and prepare the synthetic input
+        if: matrix.abi == 'x86_64'
+        run: bash speech/android-native/provision.sh
+      - name: Check the JNI stream on the API 33 emulator
+        if: matrix.abi == 'x86_64'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          ram-size: 2048M
+          disk-size: 3072M
+          cores: 2
+          disable-animations: true
+          emulator-options: -no-window -no-audio -gpu software -feature -Vulkan -no-boot-anim -no-snapshot
+          script: bash speech/android-native/device.sh
