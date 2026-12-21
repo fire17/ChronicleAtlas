@@ -302,6 +302,18 @@ class RecorderService : Service() {
                             count += n
                         }
                     }
+                    if (count < pcmBytes && (Capture.stopping || Capture.pauseRequested || failure != null)) {
+                        // Flush the short low-pass lookahead without reading the microphone again.
+                        scratch.clear()
+                        val n = recorder.drain(scratch,pcmBytes-count)
+                        check(n in 0..pcmBytes-count && n%2 == 0)
+                        if (n > 0) {
+                            scratch.position(0)
+                            scratch.limit(n)
+                            buffer.put(scratch)
+                            count += n
+                        }
+                    }
                     if (count == 0) {
                         runCatching { recorder.stop() }
                         codec.queueInputBuffer(input, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -335,7 +347,7 @@ class RecorderService : Service() {
                             updateNotification()
                         }
                         codec.queueInputBuffer(input, 0, pcmBytes, pts, 0)
-                        journal.input.submit(count/2,peak == 0,policySilenced,samples == 0L)
+                        journal.input.submit(count/2,peak == 0,policySilenced,samples == 0L,recorder.sourceRate)
                         samples += Adts.SAMPLES
                     }
                 }

@@ -210,6 +210,62 @@ class CaptureTest {
         assertFalse(File(Archive.dir(ctx, id).parentFile, ".$id.deleting").exists())
     }
 
+    @Test fun unsupportedInputRatesAreClosedAndPermissionDenialIsNeverRetried() {
+        val denied = mutableListOf<Int>()
+        val input = Microphone { rate -> denied.add(rate); throw SecurityException() }
+        assertTrue(runCatching { input.start() }.exceptionOrNull() is SecurityException)
+        assertEquals(listOf(24_000),denied)
+        input.release()
+
+        launch()
+        for (accepted in listOf(48_000,44_100)) {
+            val attempted = mutableListOf<Int>()
+            val released = mutableListOf<Int>()
+            val exhausted = CountDownLatch(1)
+            val samples = accepted*2+777
+            InputFactory.synthetic = {
+                Microphone { rate ->
+                    attempted.add(rate)
+                    if (rate == Adts.RATE) throw UnsupportedOperationException()
+                    object : AudioInput {
+                        private var cursor = 0
+                        override val sourceRate = rate
+                        override fun start() { check(rate == accepted) }
+                        override fun read(buffer: ByteBuffer,length: Int): Int {
+                            if (cursor == samples) { exhausted.countDown(); return 0 }
+                            val n = minOf(701,length/2,samples-cursor)
+                            buffer.order(ByteOrder.nativeOrder())
+                            repeat(n) { i ->
+                                val sample = (sin(2*PI*997*cursor++/rate)*8192).toInt().toShort()
+                                buffer.putShort(i*2,sample)
+                            }
+                            return n*2
+                        }
+                        override fun stop() {}
+                        override fun release() { released.add(rate) }
+                    }
+                }
+            }
+            ok("start","consent" to true)
+            assertTrue(exhausted.await(15,TimeUnit.SECONDS))
+            val id = checkNotNull(Capture.id)
+            created += id
+            ok("stop")
+            await("converted input finalization") { Capture.status == "idle" }
+            val route = if (accepted == 48_000) listOf(48_000) else listOf(48_000,44_100)
+            assertEquals(listOf(24_000)+route,attempted)
+            assertEquals(route,released)
+            val audit = AudioIntegrity.audit(ctx,id)
+            val observed = audit.getJSONObject("inputSignal")
+            val expected = samples.toLong()*Adts.RATE/accepted
+            assertEquals("verified",audit.getString("state"))
+            assertEquals(accepted,observed.getJSONArray("sourceRatesHz").getInt(0))
+            assertEquals(expected,observed.getLong("convertedSamples"))
+            assertEquals(expected,observed.getLong("inputSamples"))
+            assertEquals(0L,observed.getLong("zeroPacketSamples"))
+        }
+    }
+
     @Test fun notificationControlsCannotBeReplayedAgainstANewerRecording() {
         launch()
         val manager = checkNotNull(ctx.getSystemService(NotificationManager::class.java))
