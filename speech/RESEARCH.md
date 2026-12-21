@@ -144,3 +144,17 @@ A second check combines local signal power with [Silero VAD](https://github.com/
 | Third | Independent WeSpeaker + CAM++ | 26 / 36 | 21.59% | 76.74% |
 
 On the third batch the WeSpeaker guard added 0.0088 RTF. None of those non-speech controls triggered activity. Control outcomes varied considerably between batches. Short replies from a known speaker can still lose their labels. The guard does not create a new persistent identity.
+
+### 11 · Arabic decoder check
+
+[Forced-language trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50725155742) scored 12 further FLEURS readings with 127 Arabic words. Multilingual small had WER 31.50%, multilingual turbo 7.09%, the Arabic small fine-tune 59.06% and Arabic turbo fine-tune 39.37%. The two specialized weights remain restricted to the research comparison. These numbers cannot establish accuracy on other dialects or spontaneous conversation.
+
+### 12 · A bounded overlap detector
+
+The [published pyannote segmentation model](https://huggingface.co/pyannote/segmentation-3.0) labels each frame with a probability over seven possibilities. One class is empty, three involve a single local speaker and three involve pairs. The sum of the last three class probabilities gives an identity-free overlap score. The [sherpa-onnx export](https://github.com/k2-fsa/sherpa-onnx/blob/master/scripts/pyannote/segmentation/export-onnx.py) gives the frame spacing and receptive field. The detector uses 10 ms interpolation, 0.50 onset, 0.35 offset, a 120 ms bridge for brief dips and a 180 ms minimum event. Local speaker slot numbers cannot be treated as identities across calls.
+
+This study draws on [powerset segmentation](https://www.isca-archive.org/interspeech_2023/plaquet23_interspeech.html), [overlap-aware rolling diarization](https://arxiv.org/abs/2109.06483), and [DIART inference optimization](https://arxiv.org/abs/2408.02341). It measures a different task from [verification against a registered target](https://arxiv.org/abs/2608.17972). There is no user enrollment in these tests.
+
+The experimental [stream](pulse.py) accepts 2 s blocks. One policy uses no history. A second keeps 2 s of previous audio and analyzes both parts together. A third rechecks a block with up to 4 s of preceding audio only when at least 120 ms of scores are ambiguous or overlap reaches the leading edge. The 10 s policy uses the original training duration for comparison. Shorter contexts are experimental. No future block participates in the posterior estimate. Hysteresis delays final event boundaries.
+
+The reference pipeline processes 24 s of audio with full clustering, then discards identity labels for comparison. Timing that full pipeline against overlap-only inference cannot establish a speedup for speaker identification. Inference RTF excludes file I/O, loading and initialization. Hosted Linux CPU time cannot establish handset power consumption. Activity truth comes from estimated source clip intervals. The scenes include a second voice for 320, 650, 1,100 and 2,000 ms at different positions, plus single-voice, tone, noise and silence controls. An event is recovered if a detected interval or combination covers at least half its duration. A false event has no intersection with a reference event.

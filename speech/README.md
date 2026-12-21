@@ -115,3 +115,15 @@ python -m speech transcribe /private/Chronicle-EXAMPLE.zip --model small \
 The main output preserves the mixed recording hypothesis. The separate `overlap_candidate` rows are reconstructed speech requiring listening review. Each row carries the source interval, context, decoder words and proposed speaker or unknown. Channel numbers can flip between windows. Filtered speech may omit, duplicate or invent words. Never import these candidates as confirmed speech.
 
 For higher-capacity desktop ASR, `--model turbo` selects multilingual Whisper large-v3-turbo. `--model ivrit-turbo --language he` selects a Hebrew fine-tune for recordings known to be in Hebrew. Each optional checkpoint is about 1.62 GB and must be fetched separately.
+
+### Compare two local ASR hypotheses
+
+If you have two JSONL outputs from the **same audio and media origin**, you can compare their timed words without rerunning any model.
+
+```sh
+umask 077
+python -m speech.audit /private/first.jsonl /private/second.jsonl --session EXAMPLE \
+  > /private/word-review.jsonl
+```
+
+Use different decoder revisions and keep both source files. Inputs must be chronologically ordered, unverified ASR rows. The comparison aligns normalized words in order, permits at most 650 ms of midpoint drift, and never uses one comparison word twice. Original text and speaker tags stay intact. Each proposed match points to the corresponding row ID and zero-based word index in the second file. The review object distinguishes missing words, conflicting evidence, overlap or weak confidence, duplicated decoder versions and supported matches. A supported match is still unverified. The comparison can miss agreement across batch boundaries and cannot find a word absent from both transcripts. The session ID check cannot verify that the recordings are identical.
