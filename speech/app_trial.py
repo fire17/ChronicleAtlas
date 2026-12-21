@@ -66,17 +66,19 @@ def review(lib, model, signal):
                 sample_ranges(lib.intervals(stream, lower_by=.20)))
 
 
-def identify(extractor, profiles, spans, signal):
+def identify(extractor, profiles, spans, signal, *, bound=None):
     """Up to 8 s of the longest unmasked solo spans, as in Android Inference.kt."""
-    import numpy as np
     slots = defaultdict(list)
     for a, b, labels, risk in spans:
         if not risk and len(labels) == 1:
             slots[labels[0]].append((a, b))
-    names = {}
+    # The app baseline passes no prior. Only a verified uninterrupted native
+    # stream can supply bindings, and unassigned slots are always retried.
+    names = {} if bound is None else {k: v for k, v in bound.items() if v != UNKNOWN}
     for slot, regions in sorted(slots.items(), key=lambda r: -sum(b-a for a, b in r[1])):
-        if sum(b-a for a, b in regions) < 16000:
+        if slot in names or sum(b-a for a, b in regions) < 16000:
             continue
+        import numpy as np
         ranked = sorted(regions, key=lambda r: r[0]-r[1])
         clean = np.concatenate([signal[a:b] for a, b in ranked])[:8*16000]
         names[slot] = assign(profiles, extract(extractor, clean), set(names.values()))
@@ -101,6 +103,16 @@ def add(out, spans, names, offset):
             else:
                 out["decode"].append((offset+a//16, offset+stop//16))
             a = stop
+
+
+def measurements(truth, out, seconds, elapsed):
+    result = score(truth, out["tracks"], out["mask"])
+    result.update(seconds=seconds, elapsed=elapsed, skipped=len(out["short"]),
+                  decoded=len(out["decode"]),
+                  skipped_ms=sum(b-a for a, b in out["short"]),
+                  skipped_reference_ms=sum(max(0, min(d, b)-max(a, c))
+                                           for a, b in out["short"] for c, d, _ in truth))
+    return result
 
 
 def evaluate(truth, blocks, baseline, extractor, lib, model):
@@ -130,13 +142,7 @@ def evaluate(truth, blocks, baseline, extractor, lib, model):
                 timings[name] += native
     seconds = sum(len(signal) for _, signal in blocks)/16000
     for name, out in tracks.items():
-        result = score(truth, out["tracks"], out["mask"])
-        result.update(seconds=seconds, elapsed=timings[name], skipped=len(out["short"]),
-                      decoded=len(out["decode"]),
-                      skipped_ms=sum(b-a for a, b in out["short"]),
-                      skipped_reference_ms=sum(max(0, min(d, b)-max(a, c))
-                                               for a, b in out["short"] for c, d, _ in truth))
-        yield name, result
+        yield name, measurements(truth, out, seconds, timings[name])
 
 
 def detail(counts):
@@ -144,30 +150,35 @@ def detail(counts):
                 skipped_ms=counts["skipped_ms"], skipped_speaker_ms=counts["skipped_reference_ms"])
 
 
-def trial(root, lib):
+def recordings(root):
     import numpy as np
+    seen = set()
+    for i, (pcm, truth) in enumerate(clips(root, True, start_s=240, end_s=420)):
+        # Leave headroom on high peaks before lossy AAC conversion.
+        source = root/f"room-{i}.wav"
+        gain = min(1., .70/max(float(np.max(np.abs(pcm))), 1e-6))
+        wav(source, pcm*gain)
+        audio, digest, corr = decoded(source, root/f"room-{i}.aac")
+        if digest in seen:
+            raise ValueError("Unexpected repeated recording")
+        seen.add(digest)
+        report(f"recording_{i+1}_audio", dict(gain=gain, correlation=corr))
+        shifted = [(a+43, b+43, ref) for a, b, ref in truth]
+        yield i+1, audio, shifted
+
+
+def trial(root, lib):
     seg = fetch(root/"segments.onnx", URL, 5992913, DIGEST, True)
     speaker = fetch_encoder(root, "wespeaker", True)
     baseline = processor(seg, speaker, .10)
     extractor = encoder(speaker, threads=1)
     totals = defaultdict(Counter)
-    seen = set()
     with lib.model(model_path(root, True), chunk_frames=100) as model:
-        for i, (pcm, truth) in enumerate(clips(root, True, start_s=240, end_s=420)):
-            # Leave headroom on high peaks before lossy AAC conversion.
-            source = root/f"room-{i}.wav"
-            gain = min(1., .70/max(float(np.max(np.abs(pcm))), 1e-6))
-            wav(source, pcm*gain)
-            audio, digest, corr = decoded(source, root/f"room-{i}.aac")
-            if digest in seen:
-                raise ValueError("Unexpected repeated recording")
-            seen.add(digest)
+        for number, audio, shifted in recordings(root):
             blocks = rollovers(audio, 704)
-            report(f"recording_{i+1}_audio", dict(gain=gain, correlation=corr, blocks=len(blocks)))
-            shifted = [(a+43, b+43, ref) for a, b, ref in truth]
             for name, counts in evaluate(shifted, blocks, baseline, extractor, lib, model):
                 totals[name].update(counts)
-                report(f"recording_{i+1}_{name}", detail(counts))
+                report(f"recording_{number}_{name}", detail(counts))
     for name, counts in totals.items():
         report("integrated_"+name, detail(counts))
 

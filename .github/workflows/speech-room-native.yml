@@ -7,8 +7,8 @@ on:
       study:
         description: Study to run
         type: choice
-        default: integrated
-        options: [integrated, handoff, packets, budget, overlap, streaming, baseline]
+        default: epochs
+        options: [epochs, integrated, handoff, packets, budget, overlap, streaming, baseline]
 permissions: {contents: read}
 jobs:
   identity:
@@ -41,8 +41,10 @@ jobs:
           else
             abi="$(find "$dir" -type f -name 'libnemo_speech_asr_c.so*' -print -quit)"
             test -f "$abi"
-            module="speech.app_trial"
-            if [[ "$STUDY" == "handoff" ]]; then
+            module="speech.room_epochs"
+            if [[ "$STUDY" == "integrated" ]]; then
+              module="speech.app_trial"
+            elif [[ "$STUDY" == "handoff" ]]; then
               module="speech.room_handoff"
             elif [[ "$STUDY" == "packets" ]]; then
               module="speech.room_packets"
@@ -53,7 +55,7 @@ jobs:
             elif [[ "$STUDY" == "streaming" ]]; then
               module="speech.room_stream"
             fi
-            if [[ "$module" == "speech.app_trial" ]]; then
+            if [[ "$module" == "speech.app_trial" || "$module" == "speech.room_epochs" ]]; then
               command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
               # Diagnose accidental interposition from the native runtime before
               # the public fixture encoder launches in its clean environment.
