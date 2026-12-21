@@ -21,23 +21,25 @@ internal fun evidence(session:String, start:Long, end:Long, wall:Long, speaker:S
 }
 
 /** Derived rows have a stable media key. A single commit advances queue, evidence and voice state. */
-internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db",null,5) {
+internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db",null,6) {
     init { setWriteAheadLoggingEnabled(true) }
     override fun onConfigure(db: SQLiteDatabase) { db.rawQuery("PRAGMA secure_delete=ON",null).use { it.moveToFirst() } }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion:Int, newVersion:Int) {
         if (oldVersion<5) ReplayIndex.create(db)
         if (oldVersion<2) addHistory(db)
         if (oldVersion<4) SpeakerReview.create(db)
-        if (oldVersion<3) {
-            addFacets(db)
+        if (oldVersion<3) addFacets(db)
+        else if (oldVersion<6) addSpeakerAndRank(db)
+        if (oldVersion<6) {
             db.rawQuery("SELECT payload FROM evidence ORDER BY rowid",null).use {
                 while (it.moveToNext()) index(db,JSONObject(it.getString(0)))
             }
-        } else if (oldVersion<4) {
-            db.rawQuery("SELECT payload FROM evidence ORDER BY rowid",null).use {
-                while (it.moveToNext()) SpeakerReview.index(db,JSONObject(it.getString(0)))
-            }
         }
+    }
+    private fun addSpeakerAndRank(db:SQLiteDatabase) {
+        db.execSQL("ALTER TABLE facets ADD COLUMN speaker TEXT")
+        db.execSQL("ALTER TABLE facets ADD COLUMN relevance REAL")
+        db.execSQL("CREATE INDEX voice_filter ON facets(speaker,s,pos)")
     }
     private fun addHistory(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE versions(s TEXT, pos INTEGER, revision INTEGER, payload TEXT NOT NULL, PRIMARY KEY(s,pos,revision))")
@@ -45,6 +47,7 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
     private fun addFacets(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE facets(s TEXT,pos INTEGER,kind TEXT,decision TEXT,project TEXT,stale INTEGER,PRIMARY KEY(s,pos))")
         db.execSQL("CREATE INDEX review_filter ON facets(decision,kind,s,pos)")
+        addSpeakerAndRank(db)
         db.execSQL("CREATE INDEX projects ON facets(project,s,pos)")
         db.execSQL("CREATE TABLE paths(s TEXT,pos INTEGER,path TEXT,PRIMARY KEY(s,pos,path))")
         db.execSQL("CREATE INDEX topic_index ON paths(path,s,pos)")
@@ -95,8 +98,9 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
         val id=row.getString("sessionId")
         val pos=row.getLong("start_ms")
         val stale=if (row.optString("classification").endsWith(":prior-text")) 1 else 0
-        db.execSQL("INSERT OR REPLACE INTO facets VALUES(?,?,?,?,?,?)",arrayOf<Any>(
-            id,pos,row.optString("kind","note"),row.optString("decision","pending"),row.optString("project",""),stale))
+        db.execSQL("INSERT OR REPLACE INTO facets VALUES(?,?,?,?,?,?,?,?)",arrayOf<Any>(
+            id,pos,row.optString("kind","note"),row.optString("decision","pending"),row.optString("project",""),stale,
+            row.optString("speaker","").ifBlank { "unknown" },row.optDouble("relevance",-1.0)))
         db.delete("paths","s=? AND pos=?",arrayOf(id,pos.toString()))
         val paths=row.optJSONArray("topics") ?: return
         for (i in 0 until paths.length()) db.execSQL("INSERT OR IGNORE INTO paths VALUES(?,?,?)",
@@ -254,11 +258,20 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
         }
         exact("sessionId","evidence.s")
         exact("project","project")
+        exact("speaker","facets.speaker")
+        if (r.has("minRelevance")) {
+            val minimum=r.getDouble("minRelevance")
+            require(minimum in 0.0..1.0)
+            if (minimum>0.0) {
+                where.append(" AND facets.relevance>=?")
+                params.add(minimum.toString())
+            }
+        }
         val term = r.optString("q").trim().take(200)
         if (term.isNotBlank()) { where.append(" AND instr(lower(body),lower(?))>0"); params.add(term) }
         val result=JSONObject().put("ok",true)
         val joined="evidence JOIN facets USING(s,pos)"
-        r.optJSONArray("topic")?.let {
+        for (dimension in listOf("topic","related")) r.optJSONArray(dimension)?.let {
             if (it.length()>0) {
                 val path=labels(it).toString()
                 val stem=path.dropLast(1)
