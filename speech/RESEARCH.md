@@ -50,3 +50,40 @@ The revised policy compares an incoming cluster against the clean, occupied obse
 | Group 2 stress | 14.20% | 3 / 4 | 112 / 119 / 127 |
 
 At 12 seconds the second stress case had 22 errors among 121 assigned words. At 24 seconds that fell to 7 among 119. Other cases moved differently. Group 1 clean went from 0 errors at 85.96% coverage to 11 at 96.85% coverage. Keeping uncertainty visible matters. Remaining tests include domain shifts, actual device microphones, long absences, multilingual overlap and private, consented human annotation outside public CI.
+
+### 04 · Independent timing evidence and abstention
+
+[Nemotron trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50720928253) compared two native buffering presets to the same Whisper tiny word times. The larger buffer found the quiet fourth reader in group 2 stress and lowered estimated DER from 14.20% to 4.75%. In group 1 clean the fraction of wrong speaker assignments rose from 8.94% to 30.89%. Neither native preset reliably replaced the first recognizer.
+
+[Cross-check](https://github.com/fire17/ChronicleAtlas/actions/runs/50721956392) aligns anonymous IDs by time and declines to attribute words where independent evidence is weak. The same policy then ran on [12 additional readers](https://github.com/fire17/ChronicleAtlas/actions/runs/50722548229) in three new groups with the same two conditions per group. All estimates exclude overlap and gap midpoints. An abstention keeps the text and removes its proposed speaker. Linguistic correctness is outside this metric.
+
+| Mixtures | Eligible words | Policy | Assigned | Incorrect | Coverage |
+|---|---:|---|---:|---:|---:|
+| Initial four | 514 | Primary | 497 | 19 | 96.69% |
+| Initial four | 514 | Streaming agreement | 433 | 0 | 84.24% |
+| Additional six | 747 | Primary | 701 | 33 | 93.84% |
+| Additional six | 747 | Streaming agreement | 658 | 0 | 88.09% |
+| Additional six | 747 | Larger-buffer agreement | 657 | 0 | 87.95% |
+
+These estimates have substantial dependence between words from the same reader and recording. Both methods shared the same failure on the eSpeak pair, despite agreement. Twenty-one of the 39 words there retained an incorrect assignment. Independent models can share blind spots. The corroboration pass is opt-in.
+
+### 05 · Detecting language changes
+
+Use [FLEURS](https://huggingface.co/datasets/google/fleurs) public development recordings for ASR only. [The collection paper](https://arxiv.org/abs/2205.12446) describes crowdsourced readings of supplied sentences. These tests do no voice matching or name inference. Each batch takes six distinct phrases per language from the 3.5–6.5 s duration range in table order. Each of the six language permutations occurs once with a 600 ms inserted pause between phrases. Switching language here also switches recording and usually speaker. Real multilingual conversation can switch mid-sentence without any pause.
+
+The [first run](https://github.com/fire17/ChronicleAtlas/actions/runs/50721100245) showed that detecting a language for each pause-delimited clip can substantially reduce text errors, at additional inference cost. Scoring applies NFKC, case folding, combining mark removal and alphanumeric tokenization. CER omits spaces. Scores use beam one and a fixed temperature of zero. The CLI defaults differ. ASR output remains intact.
+
+| Batch | Model | One-pass WER | Split WER | One-pass CER | Split CER |
+|---|---|---:|---:|---:|---:|
+| First | base | 92.21% | 61.90% | 78.70% | 29.75% |
+| First | small | 95.67% | 43.29% | 86.78% | 20.57% |
+| [Alternate](https://github.com/fire17/ChronicleAtlas/actions/runs/50721900438) | small | 84.00% | 29.78% | 78.48% | 11.47% |
+| Alternate | large-v3 | 82.67% | 15.11% | 76.87% | 4.93% |
+
+In the alternate 225-word set, split recognition required 19 model calls instead of six. CPU RTF rose from 0.21 to 0.57 with small and from 0.84 to 2.34 with large-v3. On 81 Hebrew words with language specified, WER was 50.62% for small, 23.46% for large-v3 and 19.75% for [ivrit-turbo](https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ct2). The specialist's score on six clips motivates a separate dispatch experiment. A model's language probability is a model score without a calibration guarantee.
+
+### 06 · Simultaneous speakers
+
+[Known-overlap probe](https://github.com/fire17/ChronicleAtlas/actions/runs/50722397339) summed two independent English LibriSpeech voices at the start of each of four clips. [MossFormer2](https://huggingface.co/alibabasglab/MossFormer2_SS_16K) separated each mixture. The same tiny recognizer decoded the mixture and each output channel. The error metric minimizes summed word errors over the two possible speaker orders and divides by total reference words. The mixture supplies one transcript plus an empty second transcript.
+
+Over 131 reference words, permutation-minimized WER fell from 79.39% to 9.92%. Scale-invariant signal-to-distortion ratio gains ranged from 17.6 to 23.8 dB. The separate channel assignment diagnostic used a different clean clip per reader as a prototype and assigned all eight channels correctly. No dual-energy output passed the gate on four solo controls. This small trial supplies the overlap window, the speaker count and clean comparison clips. A streaming recording supplies none of them. The separation step alone cost 2.49–2.59 times audio duration on that CPU runner. Restricting this to opt-in review of short overlaps protects the real-time path.
