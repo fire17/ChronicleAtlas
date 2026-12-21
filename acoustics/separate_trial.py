@@ -49,6 +49,9 @@ def run(voices,worker,encoders,*,sample=False):
         delta=np.array([si_sdr(split.a[order[i]],c)-si_sdr(mix,c) for i,c in enumerate([x,y])])
         gains.extend(delta.tolist())
         examples.update(pairs=1,channels=2,damaged=int((delta<0).sum()))
+        if sample:
+            report("mixture",dict(kind=kind,agreement=float(min(split.stability)),
+                    cross=split.cross,level=split.relative_level,residual=split.residual))
         if split.usable():
             examples.update(kept=2,kept_damaged=int((delta<0).sum()))
             start=time.perf_counter()
@@ -90,7 +93,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         name,url,size,sha=MODELS[args.model]
-        model=Separator(fetch(root/name,url,size,sha,True).read_bytes(),model=args.model)
+        model=Separator(fetch(root/name,url,size,sha,True).read_bytes(),model=args.model,threads=4 if args.model=="moss" else 1)
         workers=[encoder(fetch_encoder(root,name,True),1) for name in ["campplus","titanet"]]
         voices=sources(root,dict(initial=FILES,held=HELD,more=MORE,fourth=FOURTH)[args.split])
         print("Setup complete",args.model,args.split,len(voices),"sample",args.sample,flush=True)
