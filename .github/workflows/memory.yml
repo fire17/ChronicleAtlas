@@ -1,0 +1,21 @@
+name: Temporal graph
+on:
+  push:
+    paths: ['memory/**','ci/memory*.py','.github/workflows/memory.yml']
+  pull_request:
+    paths: ['memory/**','ci/memory*.py','.github/workflows/memory.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  provenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix: {version: ['3.11','3.14']}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: '${{ matrix.version }}'}
+      - run: python -m unittest discover -s memory -v
