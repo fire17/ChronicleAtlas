@@ -11,6 +11,7 @@ import tempfile
 import time
 import unicodedata
 
+from .language import ranges, flags
 from .models import fetch, prepare_asr
 from .versions import WHISPER
 from .smoke import report
@@ -76,20 +77,6 @@ def examples(tmp, language, offset, count):
     return [clips[name] for name in selected]
 
 
-def ranges(audio, mode):
-    if mode == "whole":
-        return [(0, len(audio))]
-    from faster_whisper.vad import get_speech_timestamps
-    detected = get_speech_timestamps(audio, min_silence_duration_ms=550, speech_pad_ms=140)
-    # Choose midpoint cuts without discarding the samples between them.
-    edges = [0]
-    for left, right in zip(detected, detected[1:]):
-        cut = (left["end"] + right["start"]) // 2
-        if min(cut - edges[-1], len(audio) - cut) >= 16000:
-            edges.append(cut)
-    return list(zip(edges, edges[1:] + [len(audio)]))
-
-
 def score(model, samples, mode):
     total = Counter()
     start = time.perf_counter()
@@ -101,10 +88,14 @@ def score(model, samples, mode):
                                               beam_size=1, vad_filter=True, temperature=0,
                                               word_timestamps=True, condition_on_previous_text=False,
                                               vad_parameters={"min_silence_duration_ms": 600})
-            transcript.extend(s.text for s in segments)
+            output = [s.text for s in segments]
+            transcript.extend(output)
+            label = flags(" ".join(output), meta)["language_hint"] if output else "unknown"
             total["parts"] += 1
             if expected:
                 total["language"] += int(meta.language == expected)
+                total["known"] += int(label != "unknown")
+                total["wrong_known"] += int(label not in ("unknown", expected))
         ref = tokens(reference)
         hyp = tokens(" ".join(transcript))
         total["words"] += len(ref)
@@ -118,6 +109,8 @@ def score(model, samples, mode):
                   characters=total["chars"], cer=total["char_errors"] / total["chars"])
     if samples[0][2]:
         result["language_accuracy"] = total["language"] / len(samples)
+        result["assigned_language_count"] = total["known"]
+        result["wrong_assigned_language_count"] = total["wrong_known"]
     return result
 
 

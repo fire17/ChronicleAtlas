@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .core import Registry, Turn, UNKNOWN, solo_ranges, spans, window_rows
 from .models import prepare
+from .language import annotate, ranges
 
 RATE = 16000
 FORMATS = {".aac": "aac", ".wav": "wav", ".flac": "flac", ".mp3": "mp3",
@@ -62,7 +63,8 @@ class Worker:
     """Create once, then reuse with one Registry per session."""
 
     def __init__(self, cache, *, model="small", language=None, device="cpu",
-                 allow_download=False, cluster_threshold=.5, threads=2, beam=3):
+                 allow_download=False, cluster_threshold=.5, threads=2, beam=3,
+                 language_mode="whole", expected=(), min_language_score=.65):
         import sherpa_onnx as sherpa
         from faster_whisper import WhisperModel
 
@@ -71,6 +73,8 @@ class Worker:
                                 compute_type="int8" if device == "cpu" else "float16",
                                 cpu_threads=threads)
         self.language, self.model, self.beam = language, model, beam
+        self.language_mode, self.expected = language_mode, expected
+        self.min_language_score = min_language_score
         extractor = sherpa.SpeakerEmbeddingExtractorConfig(model=embed, num_threads=threads)
         config = sherpa.OfflineSpeakerDiarizationConfig(
             segmentation=sherpa.OfflineSpeakerSegmentationModelConfig(
@@ -130,12 +134,20 @@ class Worker:
                           track=t.track, speaker=labels.get(t.track, UNKNOWN)) for t in turns]
         if len(audio) < 160 * 16:
             return [], intervals
-        segments, info = self.asr.transcribe(
-            audio, task="transcribe", language=self.language, multilingual=not self.language,
-            beam_size=self.beam, word_timestamps=True, condition_on_previous_text=False,
-            vad_filter=True, vad_parameters={"min_silence_duration_ms": 600})
-        rows = list(window_rows(session, offset_ms, len(audio) // 16, segments,
-                                timeline, labels, f"faster-whisper-{self.model}", info.language))
+        rows = []
+        for a, b in ranges(audio, self.language_mode):
+            segments, info = self.asr.transcribe(
+                audio[a:b], task="transcribe", language=self.language, multilingual=not self.language,
+                beam_size=self.beam, word_timestamps=True, condition_on_previous_text=False,
+                vad_filter=True, vad_parameters={"min_silence_duration_ms": 600})
+            # Decode each portion independently while keeping one diarization timeline.
+            local = [(left - a // 16, right - a // 16, tracks)
+                     for left, right, tracks in timeline if right > a // 16 and left < b // 16]
+            for row in window_rows(session, offset_ms + a // 16, (b - a) // 16, segments,
+                                   local, labels, f"faster-whisper-{self.model}", info.language):
+                annotate(row, info, forced=self.language, expected=self.expected,
+                         min_probability=self.min_language_score)
+                rows.append(row)
         return rows, intervals
 
     def transcribe(self, path, session, *, offset_ms=0, registry=None, seconds=24):

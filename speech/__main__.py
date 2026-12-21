@@ -33,6 +33,11 @@ def parser():
     run.add_argument("--turns", type=Path, help="Save speech intervals to a NEW file")
     run.add_argument("--allow-download", action="store_true", help="Allow fetching missing models")
     run.add_argument("--language", help="Force a language, e.g. he, ar or en. Default is auto.")
+    run.add_argument("--language-mode", choices=("whole", "split"), default="whole",
+                     help="Split language detection at pauses within each analysis block")
+    run.add_argument("--expected-languages", help="Flag unexpected languages, e.g. he,ar,en")
+    run.add_argument("--min-language-score", type=float, default=.65,
+                     help="Below this model score, mark the language unknown")
     run.add_argument("--window", type=int, default=24, choices=range(10, 31), metavar="10..30")
     run.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     run.add_argument("--threads", type=int, default=2)
@@ -79,10 +84,16 @@ def run(args):
     if (args.offset_ms < 0 or args.threads < 1 or not 1 <= args.beam <= 16 or
             not 0 < args.cluster_threshold < 2 or not args.input.is_file()):
         raise ValueError("Check input file, offset, thread count, beam and cluster threshold")
+    if not 0 <= args.min_language_score <= 1:
+        raise ValueError("Language threshold must be between 0 and 1")
+    expected = [part.strip().lower() for part in (args.expected_languages or "").split(",") if part]
+    if args.language and expected and args.language not in expected:
+        raise ValueError("Forced language must be one of the expected languages")
     registry, next_ms = load(args.state, session)
     model = Worker(args.cache, model=args.model, language=args.language, device=args.device,
                    allow_download=args.allow_download, cluster_threshold=args.cluster_threshold,
-                   threads=args.threads, beam=args.beam)
+                   threads=args.threads, beam=args.beam, language_mode=args.language_mode,
+                   expected=expected, min_language_score=args.min_language_score)
     sink = (open(args.turns, "x", encoding="utf8",
                            opener=lambda name, flags: os.open(name, flags, 0o600))
             if args.turns else nullcontext())

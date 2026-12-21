@@ -15,3 +15,32 @@ class ModelAdapterTests(unittest.TestCase):
         self.assertEqual(tokens("שָׁלוֹם، مَرْحَبًا! Yes."), ["שלום", "مرحبا", "yes"])
         self.assertEqual(edits(tokens("ONE TWO three"), tokens("one too")), 2)
         self.assertEqual(edits("שלום", "שלום"), 0)
+
+
+class LanguagePolicyTests(unittest.TestCase):
+    def test_weak_or_conflicting_signals_keep_raw_text(self):
+        from types import SimpleNamespace
+        from speech.language import annotate
+        info = SimpleNamespace(language="en", language_probability=.55,
+                               all_language_probs=[("en", .55), ("he", .4)])
+        row = dict(text="שלום עולם", words=[{"probability": .14}], speaker="S001",
+                   alignment="word")
+        annotate(row, info, expected=["he", "ar"])
+        self.assertEqual(row["text"], "שלום עולם")
+        self.assertEqual(row["speaker"], "S001")
+        self.assertEqual(row["language_hint"], "unknown")
+        self.assertEqual(set(row["review_reasons"]),
+                         {"uncertain_language", "unexpected_language", "script_mismatch", "weak_asr"})
+
+    def test_forcing_language_does_not_fabricate_a_confidence(self):
+        from speech.language import flags
+        output = flags("שלום", None, forced="he")
+        self.assertEqual(output["language_hint"], "he")
+        self.assertIsNone(output["language_probability"])
+        self.assertEqual(output["language_source"], "forced")
+
+    def test_mixed_scripts_are_reviewable(self):
+        from speech.language import flags
+        output = flags("أهلا hello", None, forced="ar")
+        self.assertEqual(output["language_hint"], "unknown")
+        self.assertIn("multiple_scripts", output["language_review"])
