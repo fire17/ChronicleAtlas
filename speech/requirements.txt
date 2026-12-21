@@ -1,0 +1,6 @@
+# Real inference only. The core algorithms and benchmark use the standard library.
+faster-whisper==1.2.1
+sherpa-onnx==2.0.4
+av==16.0.1
+numpy==2.2.6
+certifi>=2024.7.4

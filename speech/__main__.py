@@ -1,0 +1,114 @@
+"""Read a local recording and write one attributed ASR hypothesis per JSON line."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import tempfile
+from contextlib import nullcontext
+from pathlib import Path
+
+from .adapter import Worker, windows
+from .core import Registry
+from .models import EMBED_HASH, prepare
+from .versions import WHISPER
+
+DEFAULT_CACHE = Path(os.environ.get("XDG_CACHE_HOME", "~/.cache")) / "chronicle-atlas"
+
+
+def parser():
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+    fetch = sub.add_parser("fetch", help="Download and verify models without reading audio")
+    run = sub.add_parser("transcribe", help="Transcribe a local recording")
+    for cmd in (fetch, run):
+        cmd.add_argument("--model", choices=list(WHISPER), default="small")
+        cmd.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
+    run.add_argument("input", type=Path)
+    run.add_argument("--session", help="Required except for Chronicle-<session>.aac exports")
+    run.add_argument("--offset-ms", type=int, default=0, help="Media time of first sample")
+    run.add_argument("--state", type=Path, help="Opt in to persistent voice embeddings and cursor")
+    run.add_argument("--turns", type=Path, help="Save speech intervals to a NEW file")
+    run.add_argument("--allow-download", action="store_true", help="Allow fetching missing models")
+    run.add_argument("--language", help="Force a language, e.g. he, ar or en. Default is auto.")
+    run.add_argument("--window", type=int, default=24, choices=range(10, 31), metavar="10..30")
+    run.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    run.add_argument("--threads", type=int, default=2)
+    run.add_argument("--beam", type=int, default=3)
+    run.add_argument("--cluster-threshold", type=float, default=.5)
+    return p
+
+
+def load(path, session):
+    if path is None or not path.exists():
+        return Registry(), None
+    state = json.loads(path.read_text(encoding="utf8"))
+    if (state["session"], state["embed"]) != (session, EMBED_HASH):
+        raise ValueError("State belongs to a different session or embedding model")
+    return Registry(state["profiles"]), state["next_ms"]
+
+
+def checkpoint(path, session, registry, next_ms):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            json.dump(dict(session=session, embed=EMBED_HASH, profiles=registry.profiles,
+                           next_ms=next_ms), stream, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def run(args):
+    if args.command == "fetch":
+        prepare(args.cache, args.model, True)
+        return
+    session = args.session or args.input.stem.removeprefix("Chronicle-")
+    if not args.session and not args.input.stem.startswith("Chronicle-"):
+        raise ValueError("Pass --session for non-Atlas audio")
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", session):
+        raise ValueError("Use a short session ID with only letters, digits, '_' or '-'")
+    if (args.offset_ms < 0 or args.threads < 1 or not 1 <= args.beam <= 16 or
+            not 0 < args.cluster_threshold < 2 or not args.input.is_file()):
+        raise ValueError("Check input file, offset, thread count, beam and cluster threshold")
+    registry, next_ms = load(args.state, session)
+    model = Worker(args.cache, model=args.model, language=args.language, device=args.device,
+                   allow_download=args.allow_download, cluster_threshold=args.cluster_threshold,
+                   threads=args.threads, beam=args.beam)
+    sink = (open(args.turns, "x", encoding="utf8",
+                           opener=lambda name, flags: os.open(name, flags, 0o600))
+            if args.turns else nullcontext())
+    with sink as turns:
+        for relative, audio in windows(args.input, args.window):
+            start = args.offset_ms + relative
+            end = start + len(audio) // 16
+            if next_ms is not None and start < next_ms:
+                if end <= next_ms:
+                    continue
+                raise ValueError("Checkpoint falls inside a window. Use the original audio and settings")
+            rows, intervals = model.block(audio, session, start, registry)
+            if turns:
+                for turn in intervals:
+                    print(json.dumps(turn), file=turns)
+                turns.flush()
+            for row in rows:
+                print(json.dumps(row, ensure_ascii=False, allow_nan=False))
+            sys.stdout.flush()
+            if args.state:
+                checkpoint(args.state, session, registry, end)
+
+
+if __name__ == "__main__":
+    p = parser()
+    try:
+        run(p.parse_args())
+    except (ValueError, OSError) as err:
+        p.error(str(err))

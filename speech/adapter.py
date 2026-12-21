@@ -1,0 +1,136 @@
+"""Independent neural speech and diarization passes over bounded PCM blocks."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from .core import Registry, Turn, UNKNOWN, solo_ranges, spans, window_rows
+from .models import prepare
+
+RATE = 16000
+FORMATS = {".aac": "aac", ".wav": "wav", ".flac": "flac", ".mp3": "mp3",
+           ".m4a": "mov", ".mp4": "mov", ".ogg": "ogg", ".opus": "ogg",
+           ".webm": "matroska"}
+
+
+def windows(path, seconds=24):
+    """Decode progressively. Prefer a low-energy cut near the end of each window."""
+    import av
+    import numpy as np
+
+    if not 10 <= seconds <= 30:
+        raise ValueError("Use a 10 to 30 second window.")
+    path = Path(path)
+    kind = FORMATS.get(path.suffix.lower())
+    if not kind or not path.is_file():
+        raise ValueError("Expected a local audio file with a supported extension")
+    # An open file object and a fixed demuxer keep playlist inputs out.
+    with path.open("rb") as f, av.open(f, format=kind, options={"protocol_whitelist": "file"}) as media:
+        resampler = av.AudioResampler(format="fltp", layout="mono", rate=RATE)
+        size = seconds * RATE
+        buf = np.empty(size, dtype=np.float32)
+        used = 0
+        elapsed = 0
+
+        def resampled():
+            for frame in media.decode(audio=0):
+                frame.pts = None
+                yield from resampler.resample(frame)
+            yield from resampler.resample(None)
+
+        for frame in resampled():
+            block = frame.to_ndarray().reshape(-1)
+            while len(block):
+                count = min(size - used, len(block))
+                buf[used:used + count] = block[:count]
+                block = block[count:]
+                used += count
+                if used == size:
+                    # Search two seconds of 80 ms bins. Never pad or duplicate samples.
+                    edge = buf[-2 * RATE:].reshape(25, -1)
+                    energy = np.mean(edge * edge, axis=1)
+                    quietest = len(edge) - 1 - int(np.argmin(energy[::-1]))
+                    cut = size - 2 * RATE + quietest * 1280 + 640
+                    yield elapsed // 16, buf[:cut].copy()
+                    elapsed += cut
+                    used = size - cut
+                    buf[:used] = buf[cut:]
+        if used:
+            yield elapsed // 16, buf[:used].copy()
+
+
+class Worker:
+    """Create once, then reuse with one Registry per session."""
+
+    def __init__(self, cache, *, model="small", language=None, device="cpu",
+                 allow_download=False, cluster_threshold=.5, threads=2, beam=3):
+        import sherpa_onnx as sherpa
+        from faster_whisper import WhisperModel
+
+        segment, embed, whisper = prepare(cache, model, allow_download)
+        self.asr = WhisperModel(whisper, device=device, local_files_only=True,
+                                compute_type="int8" if device == "cpu" else "float16",
+                                cpu_threads=threads)
+        self.language, self.model, self.beam = language, model, beam
+        extractor = sherpa.SpeakerEmbeddingExtractorConfig(model=embed, num_threads=threads)
+        config = sherpa.OfflineSpeakerDiarizationConfig(
+            segmentation=sherpa.OfflineSpeakerSegmentationModelConfig(
+                pyannote=sherpa.OfflineSpeakerSegmentationPyannoteModelConfig(model=segment),
+                num_threads=threads),
+            embedding=extractor,
+            clustering=sherpa.FastClusteringConfig(num_clusters=-1, threshold=cluster_threshold),
+            min_duration_on=.18, min_duration_off=.12)
+        if not config.validate():
+            raise ValueError("Invalid diarization configuration")
+        self.diarizer = sherpa.OfflineSpeakerDiarization(config)
+        self.extractor = sherpa.SpeakerEmbeddingExtractor(extractor)
+        if self.diarizer.sample_rate != RATE:
+            raise ValueError("Unexpected diarizer sample rate")
+
+    def observe(self, audio):
+        import numpy as np
+
+        ms = max(1, len(audio) // 16)
+        turns = []
+        if ms >= 160 and np.any(audio):
+            for t in self.diarizer.process(audio).sort_by_start_time():
+                a, b = max(0, round(t.start * 1000)), min(ms, round(t.end * 1000))
+                if a < b:
+                    turns.append(Turn(a, b, t.speaker))
+        timeline = list(spans(turns))
+        observations = {}
+        for track, ranges in solo_ranges(timeline).items():
+            # Prioritize uninterrupted stretches, and keep the second pass bounded.
+            ranges.sort(key=lambda ab: ab[0] - ab[1])
+            clean = np.concatenate([audio[a * 16:b * 16] for a, b in ranges])[:8 * RATE]
+            if len(clean) < 650 * 16:
+                continue
+            stream = self.extractor.create_stream()
+            stream.accept_waveform(sample_rate=RATE, waveform=clean)
+            stream.input_finished()
+            if self.extractor.is_ready(stream):
+                vector = self.extractor.compute(stream)
+                if np.all(np.isfinite(vector)) and np.linalg.norm(vector) > 1e-9:
+                    observations[track] = (vector, len(clean) // 16)
+        return turns, timeline, observations
+
+    def block(self, audio, session, offset_ms, registry):
+        turns, timeline, observations = self.observe(audio)
+        labels = registry.assign(observations)
+        intervals = [dict(session=session, start_ms=t.start_ms + offset_ms,
+                          end_ms=t.end_ms + offset_ms, window_ms=offset_ms,
+                          track=t.track, speaker=labels.get(t.track, UNKNOWN)) for t in turns]
+        if len(audio) < 160 * 16:
+            return [], intervals
+        segments, info = self.asr.transcribe(
+            audio, task="transcribe", language=self.language, multilingual=not self.language,
+            beam_size=self.beam, word_timestamps=True, condition_on_previous_text=False,
+            vad_filter=True, vad_parameters={"min_silence_duration_ms": 600})
+        rows = list(window_rows(session, offset_ms, len(audio) // 16, segments,
+                                timeline, labels, f"faster-whisper-{self.model}", info.language))
+        return rows, intervals
+
+    def transcribe(self, path, session, *, offset_ms=0, registry=None, seconds=24):
+        registry = registry or Registry()
+        for relative_ms, audio in windows(path, seconds):
+            rows, _ = self.block(audio, session, relative_ms + offset_ms, registry)
+            yield from rows
