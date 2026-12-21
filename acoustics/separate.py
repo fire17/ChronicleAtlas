@@ -40,9 +40,34 @@ def consistency(left,right):
     table=normalized(left)@normalized(right).T
     if table.shape!=(2,2):
         raise ValueError("Expected two aligned pairs")
-    if np.trace(table[:,::-1])>np.trace(table):
+    if np.trace(abs(table[:,::-1]))>np.trace(abs(table)):
         return [1,0],table[:,::-1].diagonal().copy()
     return [0,1],table.diagonal().copy()
+
+
+def calibrate(mix,separated):
+    """Remove sign and scale ambiguity by projection on the observed mixture.
+
+    Fit two disjoint sets of 100 ms blocks and refuse inconsistent coefficients.
+    This never accesses the clean target signals.
+    """
+    x=np.asarray(mix,dtype=np.float32)
+    pair=np.asarray(separated,dtype=np.float32)
+    if x.ndim!=1 or pair.shape!=(2,len(x)) or len(x)<8000:
+        raise ValueError("Expected a mono recording with two matching channels")
+    count=len(x)//3200
+    weights=[]
+    for i in (0,1):
+        sig=pair[:,:count*3200].reshape(2,count,2,1600)[:,:,i,:].reshape(2,-1)
+        target=x[:count*3200].reshape(count,2,1600)[:,i,:].reshape(-1)
+        gram=sig@sig.T
+        if np.linalg.det(gram)<=1e-7*np.trace(gram)**2:
+            return np.zeros_like(pair)
+        weights.append(np.linalg.solve(gram,sig@target))
+    a,b=weights
+    if (a*b<=0).any() or (np.abs(a-b)>.45*np.maximum(abs(a),abs(b))).any():
+        return np.zeros_like(pair)
+    return pair*((a+b)*.5)[:,None]
 
 
 @dataclass
@@ -63,6 +88,7 @@ class Separator:
     def __init__(self,blob,threads=1,*,model="moss"):
         import onnxruntime as rt
         _,_,size,sha=MODELS[model]
+        self.calibrated=model=="noisy"
         self.input="mix" if model=="moss" else "mixture"
         if not isinstance(blob,bytes) or len(blob)!=size or hashlib.sha256(blob).hexdigest()!=sha:
             raise ValueError("Unexpected model")
@@ -88,7 +114,8 @@ class Separator:
         raw=self.net.run(None,{self.input:x})[0]
         if raw.shape!=(1,2,x.shape[-1]) or not np.isfinite(raw).all():
             raise ValueError("Invalid separation output")
-        return raw[0,:,left:left+len(mix)].copy()/gain
+        pair=raw[0,:,left:left+len(mix)].copy()/gain
+        return calibrate(mix,pair) if self.calibrated else pair
 
     def compare(self,mix):
         """Test stability to a sub-frame shift with different surrounding silence."""

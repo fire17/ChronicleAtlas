@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from .separate import Separator,Split,assign,consistency
+from .separate import Separator,Split,assign,consistency,calibrate
 
 
 class TestSplit(unittest.TestCase):
@@ -15,6 +15,19 @@ class TestSplit(unittest.TestCase):
         self.assertFalse(Split(x,x,s,0.,.001,.1).usable())
         with self.assertRaises(ValueError):
             Separator(b"")
+
+    def test_negative_gain(self):
+        rng=np.random.default_rng(57)
+        x=rng.standard_normal((2,16000)).astype("float32")
+        pair=x*np.array([[-.5],[.05]],dtype="float32")
+        np.testing.assert_allclose(calibrate(x.sum(0),pair),x,atol=.0001)
+        order,score=consistency(x,pair[::-1])
+        self.assertEqual(order,[1,0])
+        self.assertLess(score[0],-.99)
+        self.assertGreater(score[1],.99)
+        self.assertFalse(np.any(calibrate(x.sum(0),x[[0,0]])))
+        pair[0].reshape(-1,1600)[::2]*=-1
+        self.assertFalse(np.any(calibrate(x.sum(0),pair)))
 
     def test_consensus(self):
         profiles=[np.eye(3)]*2

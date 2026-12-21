@@ -63,6 +63,12 @@ def run(voices,worker,encoders):
         if kind=="equal":
             baseline=worker.compare(x)
             examples.update(single_speaker=1,solo_accepted=int(baseline.usable()))
+            if baseline.usable():
+                solo=[np.stack([np.stack([vec(e,s) for s in channels]) for channels in (baseline.a,baseline.b)])
+                      for e in encoders]
+                guesses=assign(profiles,solo)
+                examples.update(solo_fake_pair=int(min(guesses)>=0),
+                                solo_wrong=sum(g>=0 and g!=pair[0] for g in guesses))
     report("paired",dict(examples))
     report("benefit",dict(mean_gain_db=float(np.mean(gains)),median_gain_db=float(np.median(gains)),
                           p10_gain_db=float(np.percentile(gains,10))))
