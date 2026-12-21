@@ -106,12 +106,27 @@ def reduce_rows(events, device):
         overview["lockedSpeech"] = {key: final.get(key) for key in (
             "reviewRequested", "reviewFallback", "windowSeconds", "completedLive", "completedSegments", "doneThroughMs",
             "quietCuts", "earlySeals", "minimumFullFrames", "maximumFullFrames",
+            "backlogHoldMs", "backlogSegments", "backlogMediaMs", "backlogProcessedMs", "backlogProcessedLocked",
+            "backlogCaughtUpMs", "backlogCaughtUpLocked", "replayRows", "replayTimedWords", "replayQueueRows",
+            "replayMs", "replayExact",
             "captionRequested", "captionClosed", "captionVisibleMs", "captionPssKiB", "captionCompletedAtMs",
             "lockedCompletions", "lockedEvidenceRows", "maxPending", "maxPendingMediaMs",
             "completionP50Ms", "completionP95Ms", "observedPollGapMaxMs", "drainMs",
             "peakNativeHeapBytes", "signalPairs", "signalPairsMatched", "firstPairStartMs",
             "envelopeMinPermille", "envelopeMedianPermille", "lastPairDriftMs",
             "maxPairDriftMs", "scores", "postAnalysisMs")}
+        # Sparse observations can miss a complete drain between polls. A decrease in the
+        # media offset lag during pending work shows that analysis gained on capture.
+        recovery = [(a["wallMs"], b["wallMs"],
+                     b["doneThroughMs"]-a["doneThroughMs"]-(b["elapsedMs"]-a["elapsedMs"]))
+                    for a,b in zip(active,active[1:]) if a.get("pending",0) > 0 and
+                    "doneThroughMs" in a and "doneThroughMs" in b and b["wallMs"]>a["wallMs"]]
+        gains = [entry for entry in recovery if entry[2] > 0]
+        overview["lockedSpeech"].update(
+            observedGainIntervals=len(gains),
+            largestObservedGainMs=max((entry[2] for entry in gains), default=0),
+            observedEmptyAfterPending=any(a.get("pending",0)>0 and b.get("pending")==0
+                                          for a,b in zip(active,active[1:])))
     if len(active) >= 2:
         first, last = active[0], active[-1]
         overview["activeProcessCpuFraction"] = ratio(last["cpuMs"] - first["cpuMs"],
@@ -144,6 +159,10 @@ if __name__ == "__main__":
     elif "lockedSpeech" in summary:
         print("Each pair repeats the same synthetic English speech every 30 seconds through the emulator.")
         print("Process CPU covers the main app. The acoustic and caption processes have separate sampled PSS.")
+        if summary["lockedSpeech"]["backlogHoldMs"]:
+            print("The runner held the shared pack lock while the real worker waited. Processing and catch-up")
+            print("times begin on release. Catch-up requires a new segment beyond the initial backlog.")
+            print("Retry compares every stored evidence payload, including all word timings, on the synthetic session.")
         if summary["lockedSpeech"]["captionRequested"]:
             print("The optional Hebrew preview checks only lifecycle on the first synthetic English pair.")
             print("The app returns to multilingual before the first seal. Preview text is never logged or scored.")

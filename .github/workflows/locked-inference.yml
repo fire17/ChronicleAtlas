@@ -1,5 +1,5 @@
 name: Android locked speech inference
-run-name: Capture ${{ inputs.seconds }} seconds of locked synthetic speech at ${{ inputs.rate }} Hz and ${{ inputs.window }} second windows (review ${{ inputs.review }}, quiet ${{ inputs.quiet }}, captions ${{ inputs.captions }})
+run-name: Capture ${{ inputs.seconds }} seconds of locked synthetic speech at ${{ inputs.rate }} Hz and ${{ inputs.window }} second windows (review ${{ inputs.review }}, quiet ${{ inputs.quiet }}, captions ${{ inputs.captions }}, backlog ${{ inputs.backlog }})
 on:
   workflow_dispatch:
     inputs:
@@ -33,9 +33,13 @@ on:
         description: Exercise visible Hebrew preview then return to multilingual before the first seal
         type: boolean
         default: false
+      backlog:
+        description: Hold the shared model lock during startup to verify catch-up and retry
+        type: boolean
+        default: false
 permissions: {contents: read}
 concurrency:
-  group: locked-speech-api33-${{ inputs.captions }}-${{ inputs.quiet }}-${{ inputs.review }}-${{ inputs.window }}-${{ inputs.rate }}-${{ github.ref }}
+  group: locked-speech-api33-${{ inputs.backlog }}-${{ inputs.captions }}-${{ inputs.quiet }}-${{ inputs.review }}-${{ inputs.window }}-${{ inputs.rate }}-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   device:
@@ -44,6 +48,7 @@ jobs:
     env:
       MIC_SOURCE_KIND: synthetic-english
       MIC_REVIEW: ${{ inputs.review }}
+      MIC_BACKLOG: ${{ inputs.backlog }}
       MIC_QUIET: ${{ inputs.quiet }}
       MIC_CAPTIONS: ${{ inputs.captions }}
       WINDOW: ${{ inputs.window }}

@@ -16,7 +16,8 @@ import kotlin.math.sqrt
  * the isolated PulseAudio controller when to start generating speech. No microphone replacement.
  */
 internal class LockedInference(private val ctx: Context, private val seconds: Long, val period: Int,
-                               val review: Boolean, val quiet: Boolean, val captions: Boolean) {
+                               val review: Boolean, val quiet: Boolean, val captions: Boolean, hold: Boolean) {
+    private val backlog = if (hold) BacklogProbe(ctx,period) else null
     private val request = File(ctx.cacheDir,"atlas-voice-request")
     private val database get() = Integration.db(ctx).readableDatabase
     private val pending = mutableMapOf<Long,Long>()
@@ -102,7 +103,10 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
         Capture.changed()
     }
 
-    fun signal() { check(request.createNewFile()) }
+    fun signal() {
+        backlog?.hold()
+        check(request.createNewFile())
+    }
 
     fun stop() {
         stopped = now()
@@ -110,6 +114,7 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
     }
 
     fun close() {
+        backlog?.close()
         if (request.exists()) request.delete()
         if (Integration.enabled(ctx)) call("removeEngine")
     }
@@ -151,6 +156,7 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
         }
         peakPending = maxOf(peakPending,pending.size)
         peakPendingMs = maxOf(peakPendingMs,audio)
+        backlog?.observe(id,locked,through,pending.size,audio)
     }
 
     fun drained(id: String, parts: List<Segment>, totalMs: Long): Boolean {
@@ -163,6 +169,7 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
 
     fun status(target: JSONObject) {
         fun p(q: Double) = if (latencies.isEmpty()) -1L else latencies.sorted()[ceil(q*latencies.size).toInt()-1]
+        backlog?.status(target)
         target.put("reviewRequested",review).put("reviewFallback",reviewFallback).put("quietCuts",quiet)
             .put("captionRequested",captions).put("captionVisibleMs",captionVisibleMs)
             .put("captionPssKiB",captionPssKiB).put("captionClosed",captionClosed)
@@ -271,5 +278,6 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
             }
         }
         target.put("scores",scores.summary()).put("postAnalysisMs",now()-start)
+        backlog?.verifyReplay(id,parts,target)
     }
 }

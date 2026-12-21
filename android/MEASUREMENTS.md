@@ -24,6 +24,10 @@ The [locked workflow](../.github/workflows/locked-inference.yml) accepts `180`, 
 
 The optional `captions` check enables the Hebrew preview while the first generated English pair plays. This checks lifecycle only. The WebView must show the same active preview through a renewal of its three-second lease. A [same-UID diagnostic sample](https://developer.android.com/reference/android/app/ActivityManager#getProcessMemoryInfo(int%5B%5D)) records caption-process proportional memory while visible. The view closes and returns to multilingual analysis before the first file seals. Every stored row must then come from the multilingual model. The preview must remain closed while locked. The ordinary 20-second memory samples can miss brief processes. The artifacts contain aggregate counters and resource readings, with no audio or recognized text.
 
+A [three-minute smoke run](https://github.com/fire17/ChronicleAtlas/actions/runs/50756300865) recorded for 180,114 ms and stored 180,224 ms of AAC, with zero packet gaps. The preview stayed visible for 3,728 ms and its process had a sampled PSS of 133,687 KiB. All six full segments closed early under the 30-second quiet policy. All six generated pairs were present and 20 evidence rows received acoustic review. There were 11 edits in 96 reference tokens and a single assigned speaker label. Four of seven completions occurred while locked. The queue reached 82,688 ms of pending media, p95 completion was 65,304 ms and the final drain took 15,471 ms.
+
+With `backlog=true`, the instrumentation holds the production model directory lock for 48 s on a 10-second profile or 93 s on a 30-second profile, then releases it while locked. This simulates exclusive model maintenance without simulating network transfer, CPU demand or disk traffic. The real worker must be running, every pending segment must remain committed, and at least two must be waiting. Time to drain the initial backlog is measured separately from time to reach a new live seal with no pending work. Before finishing, the test marks one synthetic speech segment for retry, calls the ordinary Process action and checks the complete ordered evidence payloads including word timestamps against the original results in memory. It compares every queue row with its saved file. No operator or existing media is involved.
+
 ## Long synthetic input through the encoder
 
 The [four-hour paced run](https://github.com/fire17/ChronicleAtlas/actions/runs/50723795121) replaced microphone reads with generated PCM, leaving the foreground service and AAC encoder in place. It included a pause and resume, activity recreation, seeking, playback and torn-tail recovery. At revision `831b9be`, all 337,500 expected packets were present across 480 segments and 88,762,502 bytes. The largest sampled gap between encoded and synced positions was 1,792 ms. Maximum input read interval was 61 ms. Active process CPU averaged 3.15% of one core. The 717 sampled app PSS measurements had a median of 101,077 KiB and a peak of 107,074 KiB. The final quarter median was 16,507 KiB above the first quarter median.
@@ -124,6 +128,23 @@ The [decoder-only study](https://github.com/fire17/ChronicleAtlas/actions/runs/5
 | Fixed 30 s | 2 / 8 | 69.138% | 0.385% | 0.372% |
 
 All 48 early-policy cuts in this study were inactive on the right. Each matched the continuous reference exactly in the first 100 ms. The two independent experiments both observed a 2,048-sample delay (85.33 ms) between submitted PCM and continuous AAC decode, with normalized correlation of 0.997 or higher in all eight copies. Each produced 8,064 output packets from 8,064 submitted PCM frames. The fixture ends in deliberate silence, so separate non-silent end markers are needed to determine whether speech can be lost at stop.
+
+### Fifteen minutes through the production quiet setting
+
+Two 900 s recordings used the same synthetic English pair every 30 s with an 8 s lead. Only the boundary preference changed. Both had 5,548,249 audio bytes, 900,096 ms of media, 2,048 samples of measured AAC lag and zero encoded gaps. This placement stresses the fixed ten-second boundary.
+
+| Result | [Fixed](https://github.com/fire17/ChronicleAtlas/actions/runs/50753820572) | [Quiet](https://github.com/fire17/ChronicleAtlas/actions/runs/50753815833) |
+|---|---:|---:|
+| Files, including partial tail | 91 | 120 |
+| Early seals | 0 | 118 |
+| Completed live | 90 | 119 |
+| Pair cuts with both 100 ms flanks active after alignment | 30 | 1 |
+| Token edits out of 480 | 62 | 2 |
+| Pairs with errors out of 30 | 26 | 1 |
+| End of pair to completion p95 | 11.92 s | 9.08 s |
+| App process CPU, percent of one core | 30.8 | 33.1 |
+
+All token edits occurred on pairs with activity on both sides of a cut. No silent window produced words in either run. Both produced only one assigned label for two voices. The policy changed segment alignment, file count and workload. A repeated synthetic phrase in this position cannot establish an improvement for ordinary conversation or speaker identity.
 
 ## Ending a run with sound still present
 

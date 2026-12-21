@@ -376,7 +376,8 @@ class MicrophoneTest {
         if (source == "synthetic-english") {
             val period = checkNotNull(args.getString("micWindow")).toInt()
             speech = LockedInference(ctx,seconds,period,args.getString("micReview") == "true",
-                args.getString("micQuiet") == "true",args.getString("micCaptions") == "true")
+                args.getString("micQuiet") == "true",args.getString("micCaptions") == "true",
+                args.getString("micBacklog") == "true")
         } else check(seconds in setOf(120L,3600L,14_400L))
         check(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
         check(!guard.isDeviceSecure && InputFactory.synthetic == null && Archive.list(ctx).length() == 0)
