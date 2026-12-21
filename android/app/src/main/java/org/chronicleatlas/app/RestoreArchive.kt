@@ -5,7 +5,6 @@ import org.json.JSONObject
 import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
 import java.util.UUID
 
 /**
@@ -14,8 +13,9 @@ import java.util.UUID
  */
 internal object RestoreArchive {
     fun store(
-        context: Context, input: InputStream, preview: RestorePreview, token: String,
-        days: Int, check: () -> Unit, progress: (Int, Long) -> Unit,
+        context: Context, preview: RestorePreview, token: String,
+        days: Int, check: () -> Unit, extract: ((RestorePiece, ByteArray) -> Unit) -> Unit,
+        progress: (Int, Long) -> Unit,
         publish: (String, () -> Unit) -> Unit
     ) {
         check()
@@ -31,7 +31,7 @@ internal object RestoreArchive {
             var written = 0L
             File(stage,"audio.sha256").outputStream().use { file ->
                 val index = DataOutputStream(file.buffered())
-                TimelineReader.extract(input,preview,check) { piece, bytes ->
+                extract { piece, bytes ->
                     check()
                     ensureRestore(InputFactory.freeSpace(stage) >= Capture.RESERVE_BYTES + bytes.size + 8192L,"storage")
                     val name = piece.start.toString().padStart(16,'0') + "_" + piece.wall + ".aac"
@@ -56,7 +56,11 @@ internal object RestoreArchive {
                 it.write(preview.sourceSessionId.toByteArray(Charsets.US_ASCII))
                 it.fd.sync()
             }
+            if (preview.sourceType == "folder")
+                ensureRestore(File(stage,".from-folder").createNewFile(),"storage")
             val row = JSONObject().put("id",id).put("origin","timeline")
+                .put("sourceType",preview.sourceType).put("unreferencedAudio",preview.unreferencedAudio)
+                .put("duplicateReceipts",preview.duplicateReceipts)
                 .put("sourceSessionId",preview.sourceSessionId).put("importedAt",System.currentTimeMillis())
                 .put("retentionDays",days).put("startedAt",preview.startedAt).put("endedAt",preview.endedAt)
                 .put("durationMs",preview.durationMs).put("segments",segments).put("bytes",written)

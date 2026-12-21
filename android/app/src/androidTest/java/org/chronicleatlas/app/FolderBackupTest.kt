@@ -51,14 +51,14 @@ class FolderBackupTest {
         report(stage)
     }
 
-    private fun accept(label: String) {
+    private fun accept(label: String, target: String = marker) {
         val automation = instrumentation.uiAutomation
         until(label) {
             val window = automation.rootInActiveWindow ?: return@until false
             if (window.packageName?.toString() !in setOf("com.android.documentsui","com.google.android.documentsui"))
                 return@until false
             // Do not click through a picker that ignored the specific test-only folder.
-            if (window.findAccessibilityNodeInfosByText(marker).isEmpty()) return@until false
+            if (window.findAccessibilityNodeInfosByText(target).isEmpty()) return@until false
             window.findAccessibilityNodeInfosByText(label).any { node ->
                 node.text?.toString()?.equals(label,true) == true && node.isVisibleToUser &&
                     node.isEnabled && node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -225,6 +225,71 @@ class FolderBackupTest {
         for (id in created) if (Archive.dir(context,id).exists()) Archive.delete(context,id)
     }
 
+    private fun restoreDeletedFromFolder(host: MainActivity, group: Pair<String,String>) {
+        val (document,source) = group
+        check(document == "$root/ChronicleAtlas-v1/$source" && UUID.fromString(source).toString() == source)
+        check(!Archive.duplicate(context,source) && resolver.persistedUriPermissions.isEmpty())
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action == Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                        DocumentsContract.buildDocumentUri(authority,document))
+                return null
+            }
+        }
+        fun call(action: String, vararg options: Pair<String,Any>): JSONObject {
+            val request = JSONObject().put("action",action)
+            for ((key,value) in options) request.put(key,value)
+            return TimelineRestore.call(host,request,false)
+        }
+        fun wait(state: String) {
+            until("restore-$state") {
+                val current = TimelineRestore.status(context)
+                check(current.getString("state") != "failed") {
+                    "Restore failed with " + current.optString("errorCode")
+                }
+                current.getString("state") == state
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            check(call("restoreFolder").optString("errorCode") == "consent")
+            check(call("restoreFolder","consent" to true).getBoolean("ok"))
+            accept("Use this folder",source.take(8))
+            accept("Allow",source.take(8))
+            wait("preview")
+            val plan = TimelineRestore.status(context)
+            assertEquals("folder",plan.getString("sourceType"))
+            assertEquals(2,plan.getInt("totalSegments"))
+            assertEquals(0,plan.getInt("unreferencedAudio"))
+            assertEquals(0,plan.getInt("duplicateReceipts"))
+            check(!Archive.duplicate(context,source))
+            val token = plan.getString("previewId")
+            assertEquals("consent",call("confirmRestore","previewId" to token,"consent" to true,
+                "retentionDays" to 1).getString("errorCode"))
+            check(call("confirmRestore","previewId" to token,"consent" to true,
+                "retentionDays" to 1,"acceptPartial" to true).getBoolean("ok"))
+            wait("completed")
+            val session = TimelineRestore.status(context).getString("id")
+            assertNotEquals(source,session)
+            created.add(session)
+            val metadata = checkNotNull(Archive.read(Archive.dir(context,session)))
+            assertEquals("folder",metadata.getString("sourceType"))
+            assertEquals(source,metadata.getString("sourceSessionId"))
+            assertEquals("verified",AudioIntegrity.audit(context,session).getString("state"))
+            val restored = Archive.segments(context,session)
+            assertEquals(listOf(1_750_000_000_000L,1_750_000_100_000L),restored.map { it.startedAt })
+            for (segment in restored) assertArrayEquals(packet,segment.audio())
+            assertTrue(resolver.persistedUriPermissions.isEmpty())
+            assertEquals(0,Integration.db(context).pending())
+            assertFalse(BackupGrant("test","tree",null,true).includes(metadata))
+            call("dismissRestore")
+            report("restored")
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
     @Test fun coldStartBackfillsOnlyTheUnqueuedSeal() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("folderTest") == "yes" && args.getString("phase") == "recover")
@@ -261,7 +326,11 @@ class FolderBackupTest {
                 recovered.getJSONObject(it).optBoolean("recovered")
             } == 1)
             report("backfilled")
+            val deleted = sessions.single { it.second !in created }
             detach()
+            lateinit var host: MainActivity
+            screen.onActivity { host = it }
+            restoreDeletedFromFolder(host,deleted)
             report("passed")
         } finally {
             cleanup()

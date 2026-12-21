@@ -58,8 +58,9 @@ internal object Archive {
         val destination = dir(context,id)
         ensureRestore(!destination.exists(), "duplicate")
         ensureRestore(staging(context,token).renameTo(destination), "storage")
-        root(context).syncDirectory()
     }
+
+    fun syncAfterImport(context: Context) = root(context).syncDirectory()
 
     fun segments(context: Context, id: String): List<Segment> = Segment.read(dir(context, id))
     fun days(context: Context) = context.getSharedPreferences("archive", 0).getInt("days", 0)
@@ -197,6 +198,7 @@ internal object Archive {
                     val source = runCatching { imported.readText() }.getOrNull()
                     if (source != null && validId.matches(source)) record.put("sourceSessionId",source)
                     record.put("origin","timeline").put("importedAt",imported.lastModified())
+                        .put("sourceType",if (File(folder,".from-folder").exists()) "folder" else "zip")
                         .put("recovered",false).put("needsInspection",true)
                     write(folder,record)
                 }

@@ -19,7 +19,8 @@ internal fun ensureRestore(value: Boolean, code: String = "format") {
 internal data class RestorePreview(
     val sourceSessionId: String, val bytes: Long, val segments: Int,
     val startedAt: Long, val endedAt: Long, val durationMs: Long,
-    val manifestDigest: String, val audioCrc: Long
+    val manifestDigest: String, val audioCrc: Long, val sourceType: String = "zip",
+    val unreferencedAudio: Int = 0, val duplicateReceipts: Int = 0
 ) {
     // Estimate file allocation, directory entries, checksums and metadata, plus the capture reserve.
     val requiredBytes get() = bytes + segments * 8192L + 65_536 + Capture.RESERVE_BYTES
@@ -85,14 +86,14 @@ internal object TimelineReader {
         }
     }
 
-    private fun number(reader: JsonReader): Long {
+    fun number(reader: JsonReader): Long {
         ensureRestore(reader.peek() == JsonToken.NUMBER)
         val value = reader.nextString()
         ensureRestore(value.length in 1..18 && value.all { it in '0'..'9' })
         return value.toLong()
     }
 
-    private fun string(reader: JsonReader): String {
+    fun string(reader: JsonReader): String {
         ensureRestore(reader.peek() == JsonToken.STRING)
         return reader.nextString()
     }

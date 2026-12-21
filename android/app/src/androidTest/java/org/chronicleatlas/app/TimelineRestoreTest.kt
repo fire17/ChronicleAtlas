@@ -112,8 +112,9 @@ class TimelineRestoreTest {
         var stop = false
         fun attempt(payload: ByteArray, cancelAfterFirst: Boolean): Throwable? {
             val result = runCatching {
-                RestoreArchive.store(ctx,payload.inputStream(),plan,token,7,
-                    { if (stop) throw RestoreIssue("cancelled") },
+                val check = { if (stop) throw RestoreIssue("cancelled") }
+                RestoreArchive.store(ctx,plan,token,7,check,
+                    { emit -> TimelineReader.extract(payload.inputStream(),plan,check,emit) },
                     { count, _ -> if (cancelAfterFirst && count == 1) stop = true }
                 ) { _,_ -> error("Unexpected commit") }
             }

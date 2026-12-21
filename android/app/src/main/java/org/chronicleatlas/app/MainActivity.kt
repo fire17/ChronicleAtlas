@@ -245,7 +245,7 @@ class MainActivity : Activity() {
                 }
                 "pausePlayback" -> playback.pause()
                 "settings" -> Archive.configure(applicationContext, request)
-                "restoreStatus", "restoreTimeline", "confirmRestore", "cancelRestore", "dismissRestore" -> {
+                "restoreStatus", "restoreTimeline", "restoreFolder", "confirmRestore", "cancelRestore", "dismissRestore" -> {
                     if (action != "restoreStatus" && !visible) return fail(getString(R.string.background_error))
                     return TimelineRestore.call(this@MainActivity,request,permissionPending)
                 }

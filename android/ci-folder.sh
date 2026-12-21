@@ -17,4 +17,5 @@ grep -F 'AtlasFolder staged' "$RUNNER_TEMP/folder-stage.log"
 adb shell am force-stop org.chronicleatlas.app
 run_folder_phase coldStartBackfillsOnlyTheUnqueuedSeal recover
 grep -F 'AtlasFolder backfilled' "$RUNNER_TEMP/folder-recover.log"
+grep -F 'AtlasFolder restored' "$RUNNER_TEMP/folder-recover.log"
 grep -F 'AtlasFolder passed' "$RUNNER_TEMP/folder-recover.log"
