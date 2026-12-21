@@ -1,0 +1,25 @@
+name: Long archive simulation
+run-name: Index ${{ inputs.days }} days of synthetic evidence
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        type: choice
+        required: true
+        default: '30'
+        options: ['1','30','365']
+permissions: {contents: read}
+jobs:
+  capacity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: '3.12'}
+      - shell: bash
+        env:
+          DAYS: ${{ inputs.days }}
+        run: |
+          python -m ci.memory_scale --days "$DAYS" | tee -a "$GITHUB_STEP_SUMMARY"
