@@ -259,8 +259,19 @@ class PhaseSweepTest {
         try {
             screen.onActivity { host = it }
             val base = capture()
-            val decoderOnly = args.getString("phaseStudy") == "decoder"
-            if (!decoderOnly) {
+            val study = args.getString("phaseStudy") ?: "inference"
+            check(study in setOf("decoder","inference","review"))
+            val prepared = linkedMapOf<String,String>()
+            if (study == "review") {
+                check(ReviewPack.supported(ctx))
+                // Prepare all synthetic sessions while analysis is disabled so no ordinary job
+                // can consume these windows or compete with the service timing experiment.
+                for (seconds in windows) {
+                    if (mode != "early") prepared["fixed-$seconds"] = replay(base,seconds,false)
+                    if (mode != "fixed") prepared["early-$seconds"] = replay(base,seconds,true)
+                }
+            }
+            if (study != "decoder") {
                 call("installEngine")
                 until("installation",480) {
                     val state = call("engine").getString("state")
@@ -268,11 +279,24 @@ class PhaseSweepTest {
                     state == "ready"
                 }
             }
-            for (seconds in windows) {
-                if (mode != "early") measure(base,seconds,false,decoderOnly)
-                if (mode != "fixed") measure(base,seconds,true,decoderOnly)
+            if (study == "review") {
+                val request = JSONObject().put("action","installReview").put("consent",true)
+                check(checkNotNull(Integration.call(host,request)).getBoolean("ok"))
+                until("acoustic model",480) {
+                    val state = call("engine").getString("reviewState")
+                    check(state != "error")
+                    state == "ready"
+                }
+                for ((profile,id) in prepared) {
+                    val audit = AudioIntegrity.audit(ctx,id)
+                    check(audit.getString("state") == "verified" && audit.getInt("gaps") == 0)
+                    ReviewGateStudy(ctx,::report).measure(profile,id,Archive.segments(ctx,id))
+                }
+            } else for (seconds in windows) {
+                if (mode != "early") measure(base,seconds,false,study == "decoder")
+                if (mode != "fixed") measure(base,seconds,true,study == "decoder")
             }
-            report("passed",JSONObject().put("mode",mode).put("windows",JSONArray(windows)))
+            report("passed",JSONObject().put("study",study).put("mode",mode).put("windows",JSONArray(windows)))
         } finally {
             if (Integration.enabled(ctx)) call("removeEngine")
             sessions.forEach { if (Archive.dir(ctx,it).isDirectory) Archive.delete(ctx,it) }

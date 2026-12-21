@@ -1,14 +1,14 @@
 name: Android phase sweep
-run-name: AAC ${{ inputs.study }} sweep (${{ inputs.mode }} policy, ${{ inputs.window }} profile)
+run-name: AAC ${{ inputs.study }} sweep (policy=${{ inputs.mode }}, profile=${{ inputs.window }})
 on:
   workflow_dispatch:
     inputs:
       study:
-        description: End-to-end speech analysis or isolated AAC decoder startup
+        description: Compare inference, decoder startup or optional review service precheck
         type: choice
         required: true
         default: inference
-        options: [inference,decoder]
+        options: [inference,decoder,review]
       mode:
         description: Choose the maximum-only policy, experimental early cuts or both
         type: choice
@@ -48,6 +48,9 @@ jobs:
       - name: Generate two known English clips in the debug variant only
         run: |
           bash android/ci-voice-fixture.sh
+      - name: Stage acoustic runtime for the service benchmark
+        if: inputs.study == 'review'
+        run: bash ci/review-runtime.sh x86_64
       - name: Assemble the debug and test APKs
         run: gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest --parallel --build-cache --console=plain --no-daemon -Dorg.gradle.jvmargs=-Xmx2g
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d

@@ -4,7 +4,7 @@ test "${GITHUB_ACTIONS:-}" = true
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 [[ "$(adb get-serialno)" == emulator-* ]]
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
-case "$STUDY" in inference|decoder) ;; *) exit 1 ;; esac
+case "$STUDY" in inference|decoder|review) ;; *) exit 1 ;; esac
 case "$MODE" in fixed|early|both) ;; *) exit 1 ;; esac
 case "$WINDOW" in 10|30|both) ;; *) exit 1 ;; esac
 timeout -k 3 60 adb install -t android/app/build/outputs/apk/debug/app-debug.apk
@@ -47,6 +47,22 @@ print(f"One {source['mediaMs']/1000:.3f} s synthetic stream encoded on the devic
       f"{min(source['similarityPermille'])/1000:.3f}. Each policy receives the same AAC packets. "
       "A forced seal in silence after every cell resets the phase for the next cell.")
 print()
+if os.environ["STUDY"] == "review":
+    results = [r for r in rows if r["stage"] == "review"]
+    assert {r["profile"] for r in results} == expected
+    print("| Policy | Eligible / all | Zero / low / short | Spans eligible / excluded | Same / compared | Baseline | Precheck | Ratio |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|")
+    for row in results:
+        same = row["comparisons"]-row["baselineDrift"]-row["candidateDrift"]
+        print(f"| {row['profile']} | {row['eligible']} / {row['segments']} | {row['allZero']} / {row['belowThreshold']} / {row['sub200ms']} "
+              f"| {row['eligibleSpans']} / {row['excludedSpans']} | {same} / {row['comparisons']} "
+              f"| {row['meanBaselineMs']/1000:.2f} s | {row['meanPrecheckMs']/1000:.2f} s | {row['elapsedRatio']:.2f}× |")
+    print()
+    print("The same warmed service runs four passes per profile in baseline, precheck, precheck, baseline order. "
+          "Both policies include the main-process PCM decode. The precheck skips a call when the ordinary engine "
+          "would already exclude that window. All remaining time spans, slot masks and overlap flags must match "
+          "the first pass. This measures service and decoding time only. The test does not run speech recognition.")
+    raise SystemExit(0)
 if os.environ["STUDY"] == "decoder":
     results = [r for r in rows if r["stage"] == "decoder"]
     assert {(r["profile"],r["priorPackets"]) for r in results} == {(p,k) for p in expected for k in (0,1,2)}
