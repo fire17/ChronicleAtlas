@@ -19,8 +19,12 @@ The optional [reader experiment](readers.py) uses selected, short passages of [L
 
 ### Optional native comparison
 
-[NVIDIA's Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) model card lists [OpenMDW 1.1](https://spdx.org/licenses/OpenMDW-1.1.html). The optional comparison downloads its unmodified Q8 GGUF and uses the official [NeMo-Speech.cpp v0.3.1](https://github.com/NVIDIA/NeMo-Speech.cpp/releases/tag/v0.3.1) binary on a temporary GitHub runner. Neither file is distributed here.
+[NVIDIA's Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) model card lists [OpenMDW 1.1](https://openmdw.ai/license/1-1/). The optional comparison downloads its unmodified Q8 GGUF and uses the official [NeMo-Speech.cpp v0.3.1](https://github.com/NVIDIA/NeMo-Speech.cpp/releases/tag/v0.3.1) binary on a temporary GitHub runner. Neither file is distributed here.
 
 ### Multilingual ASR validation
 
-[Google FLEURS](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd) by Alexis Conneau and colleagues, [FLEURS, 2022](https://arxiv.org/abs/2205.12446), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The benchmark uses recorded Hebrew, Egyptian Arabic and US English read speech. The authors describe purpose-collected, validated native-speaker readings for speech technology. Individual consent forms are not part of the public documentation reviewed. Our test uses the published ASR purpose only and performs no speaker recognition, profiling or enrollment. The mixed probes concatenate clips with pauses. All audio and references stay in temporary runner storage and the report contains aggregate errors only.
+[Google FLEURS](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd) by Alexis Conneau and colleagues, [FLEURS, 2022](https://arxiv.org/abs/2205.12446), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The benchmark uses recorded Hebrew, Arabic (ar_eg) and US English read speech. The authors describe purpose-collected, validated native-speaker readings for speech technology. Individual consent forms are not part of the public documentation reviewed. Our test uses the published ASR purpose only and performs no speaker recognition, profiling or enrollment. The mixed probes concatenate clips with pauses. All audio and references stay in temporary runner storage and the report contains aggregate errors only.
+
+### Optional transcription candidates
+
+The [Mobius Labs conversion of multilingual Whisper large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo) is listed as MIT. The [ivrit.ai Hebrew fine-tune in CTranslate2 format](https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ct2) is listed as [Apache 2.0](licenses/Apache-2.0.txt). Each comes from its original, pinned Hugging Face repo. Selecting the Hebrew specialist requires an explicit Hebrew language override.

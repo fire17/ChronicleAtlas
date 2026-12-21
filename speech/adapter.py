@@ -82,6 +82,8 @@ class Worker:
         import sherpa_onnx as sherpa
         from faster_whisper import WhisperModel
 
+        if model == "ivrit-turbo" and language != "he":
+            raise ValueError("The Hebrew specialist requires --language he")
         segment, embed, whisper = prepare(cache, model, allow_download)
         self.asr = WhisperModel(whisper, device=device, local_files_only=True,
                                 compute_type="int8" if device == "cpu" else "float16",

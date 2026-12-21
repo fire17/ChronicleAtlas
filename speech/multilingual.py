@@ -77,20 +77,21 @@ def examples(tmp, language, offset, count):
     return [clips[name] for name in selected]
 
 
-def score(model, samples, mode):
+def score(model, samples, mode, forced=None):
     total = Counter()
     start = time.perf_counter()
     for reference, audio, expected in samples:
         total["samples"] += len(audio)
         transcript = []
         for a, b in ranges(audio, mode):
-            segments, meta = model.transcribe(audio[a:b], task="transcribe", multilingual=True,
+            segments, meta = model.transcribe(audio[a:b], task="transcribe", language=forced,
+                                              multilingual=not forced,
                                               beam_size=1, vad_filter=True, temperature=0,
                                               word_timestamps=True, condition_on_previous_text=False,
                                               vad_parameters={"min_silence_duration_ms": 600})
             output = [s.text for s in segments]
             transcript.extend(output)
-            label = flags(" ".join(output), meta)["language_hint"] if output else "unknown"
+            label = flags(" ".join(output), meta, forced=forced)["language_hint"] if output else "unknown"
             total["parts"] += 1
             if expected:
                 total["language"] += int(meta.language == expected)
@@ -107,7 +108,7 @@ def score(model, samples, mode):
                   inference_rtf=(time.perf_counter() - start) * 16000 / total["samples"],
                   words=total["words"], wer=total["word_errors"] / total["words"],
                   characters=total["chars"], cer=total["char_errors"] / total["chars"])
-    if samples[0][2]:
+    if samples[0][2] and not forced:
         result["language_accuracy"] = total["language"] / len(samples)
         result["assigned_language_count"] = total["known"]
         result["wrong_assigned_language_count"] = total["wrong_known"]
@@ -133,11 +134,17 @@ def main():
         model = WhisperModel(prepare_asr(root, args.model, True), device="cpu",
                              compute_type="int8", cpu_threads=2, local_files_only=True)
         clips = {}
-        for locale in FILES:
+        hebrew_only = args.model == "ivrit-turbo"
+        for locale in (("he_il",) if hebrew_only else FILES):
             code = locale.split("_")[0]
             clips[code] = examples(root, locale, args.offset, 6)
             cases = [(text, pcm, code) for text, pcm in clips[code]]
-            report(f"{code}_single", score(model, cases, "whole"))
+            if not hebrew_only:
+                report(f"{code}_single", score(model, cases, "whole"))
+            if code == "he" and (args.offset > 0 or hebrew_only):
+                report("he_forced", score(model, cases, "whole", forced="he"))
+        if hebrew_only:
+            return
         mixed = []
         for i, order in enumerate(permutations(clips)):
             parts = [clips[code][i] for code in order]

@@ -9,7 +9,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from .versions import WHISPER
+from .versions import REPOSITORIES, WHISPER
 
 RELEASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 SEGMENT = "sherpa-onnx-pyannote-segmentation-3-0"
@@ -81,8 +81,9 @@ def prepare(cache, model="small", allow_download=False):
 def prepare_asr(cache, model, allow_download=False):
     cache = Path(cache).expanduser()
     revision, files = WHISPER[model]
+    repo = REPOSITORIES.get(model, f"Systran/faster-whisper-{model}")
     directory = cache / f"whisper-{model}-{revision[:10]}"
     for name, (size, oid) in files.items():
-        url = f"https://huggingface.co/Systran/faster-whisper-{model}/resolve/{revision}/{name}"
+        url = f"https://huggingface.co/{repo}/resolve/{revision}/{name}"
         fetch(directory / name, url, size, oid, allow_download)
     return str(directory)
