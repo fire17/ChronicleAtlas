@@ -1,14 +1,14 @@
 name: Room ID second pass
 on:
   push:
-    paths: ['speech/room_*.py', 'speech/handoff.py', 'speech/stream_abi.py', '.github/workflows/speech-room-native.yml', '!speech/room_probe.py', '!speech/room_context.py']
+    paths: ['speech/room_*.py', 'speech/app_trial.py', 'speech/handoff.py', 'speech/stream_abi.py', '.github/workflows/speech-room-native.yml', '!speech/room_probe.py', '!speech/room_context.py']
   workflow_dispatch:
     inputs:
       study:
         description: Study to run
         type: choice
-        default: handoff
-        options: [handoff, packets, budget, overlap, streaming, baseline]
+        default: integrated
+        options: [integrated, handoff, packets, budget, overlap, streaming, baseline]
 permissions: {contents: read}
 jobs:
   identity:
@@ -41,8 +41,10 @@ jobs:
           else
             abi="$(find "$dir" -type f -name 'libnemo_speech_asr_c.so*' -print -quit)"
             test -f "$abi"
-            module="speech.room_handoff"
-            if [[ "$STUDY" == "packets" ]]; then
+            module="speech.app_trial"
+            if [[ "$STUDY" == "handoff" ]]; then
+              module="speech.room_handoff"
+            elif [[ "$STUDY" == "packets" ]]; then
               module="speech.room_packets"
             elif [[ "$STUDY" == "budget" ]]; then
               module="speech.room_budget"
@@ -50,6 +52,9 @@ jobs:
               module="speech.room_overlap"
             elif [[ "$STUDY" == "streaming" ]]; then
               module="speech.room_stream"
+            fi
+            if [[ "$module" == "speech.app_trial" ]]; then
+              command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
             fi
             LD_LIBRARY_PATH="$(dirname "$abi")" python -m "$module" --library "$abi" --allow-download | tee -a "$GITHUB_STEP_SUMMARY"
           fi
