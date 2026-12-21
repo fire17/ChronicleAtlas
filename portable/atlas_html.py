@@ -17,7 +17,7 @@ WEB = HERE.parent / "web"
 MAX_BYTES = 45 * 1024 * 1024
 MAX_ROWS = 100_000
 MAX_CHUNK = 1024 * 512
-STRINGS = {"id", "sessionId", "text", "originalText", "speaker", "language", "kind", "summary",
+STRINGS = {"id", "sessionId", "text", "originalText", "originalSpeaker", "attribution", "speaker", "language", "kind", "summary",
            "project", "model", "decision", "classification"}
 TIMES = {"startedAt", "endAt", "offsetMs", "partOffsetMs", "revision", "reviewedAt"}
 FLOATS = {"confidence", "relevance"}

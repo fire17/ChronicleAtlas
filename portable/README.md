@@ -1,0 +1,50 @@
+# Standalone Atlas reader
+
+Build one private, read-only HTML file from an evidence export using Python 3.10 or newer and the source checkout. All paths in this example are fictitious.
+
+```sh
+python3 portable/atlas_html.py /private/evidence.jsonl /private/atlas.html \
+  --pivot 2026-06-18T09:00:00Z
+```
+
+Open the resulting file directly in a modern browser. The source transcript is **plaintext inside the file**. Store it with the same care as the recording. Avoid public folders, repositories and shared logs. Exporting another version or deleting entries in the recorder leaves old snapshots in place.
+
+## Reading
+
+- Hebrew and English controls are available. A language change leaves transcript text untouched.
+- Rotate the dial, use arrow keys or choose a date and scale. The display uses the browser's local time zone. The optional pivot accepts epoch milliseconds or ISO 8601. Missing zones mean UTC. The default is the latest excerpt.
+- Choose the excerpt counter for all dates, the day counter for the calendar index, the project counter for project groups or the action counter for action proposals. A proposed action has no side effect. Search can scan all dates.
+- Topic circles count distinct matching excerpts. A dashed link counts evidence shared by its two topics. Select it to see that intersection. The map highlights six topics and up to three co-occurrences. The list view exposes the remaining topics and supports further drill-down.
+- The snapshot computes topic counts and filters across the entire active selection. It displays the latest page of up to 100 excerpts, with six previews and a full-page control. Use Older and Newer to move through pages.
+- The fragment `#e-42` opens the minute containing the 42nd nonblank input record and highlights its source. These anchors apply to this snapshot only. Stable evidence and session IDs remain visible in source details.
+
+## Input
+
+The exporter accepts UTF-8 JSONL up to 45 MiB and 100,000 records. Each nonblank line is one object. This example is synthetic.
+
+```json
+{"id":"line-01","sessionId":"sample","startedAt":1781773200000,"endAt":1781773201500,"text":"Maybe we should sketch the trail.","topics":[["Field","Trail"],["Design"]],"kind":"idea","verified":false,"speaker":"S001","part":1,"partOffsetMs":3500,"offsetMs":3500}
+```
+
+- Required keys are string `id`, string `sessionId`, integer `startedAt` in epoch milliseconds, string `text` and `topics`, an array of up to 64 nested paths. Each path contains up to 24 labels of at most 512 characters each.
+- Optional fields include `endAt`, `language`, `speaker`, `verified`, `overlap`, `confidence`, `attribution`, `kind`, `summary`, `project`, `relevance`, `decision`, `model`, `classification`, `revision`, `reviewedAt`, `originalText`, `originalSpeaker`, `part`, `partOffsetMs` and `offsetMs`. Other fields are dropped. Keep the full agent-readable dataset separately.
+- `offsetMs` is relative to the session. `partOffsetMs` is relative to a particular media file. Both are integer milliseconds. `startedAt` and `endAt` are wall-clock times. Preserve pauses in wall-clock times.
+- A voice number is scoped to a session. Transcript verification conveys no verification of a person's identity. Summary and source text have separate labels. A snapshot carries the latest supplied row and optional original text. Full revision history stays in the primary store.
+
+The exporter uses a private temporary file and publishes a complete result. Existing HTML outputs are protected unless `--force` is passed explicitly. The reader has no telemetry, external scripts, model downloads or persistent settings. It uses a content security policy with pinned script and stylesheet hashes, and embeds JSON in escaped inert chunks.
+
+## Optional local playback
+
+Pass `--media-manifest /private/parts.json` when exporting to include file metadata. The exporter never opens audio files. Without a manifest the viewer provides no audio picker.
+
+```json
+[{"sessionId":"sample","part":1,"basename":"example.wav","bytes":32044,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]
+```
+
+Replace the placeholder digest with the SHA-256 hex digest of the original file. Include the basename only. Each session and part pair must be unique. The manifest itself is limited to 4 MiB.
+
+Select Local audio on an excerpt, then explicitly pick the original file. The browser checks the basename, byte count and SHA-256 digest before creating a temporary playback URL. The digest checks consistency with the supplied manifest. Use a trusted manifest and HTML export. Playback closes with the dialog. Verification loads a selected part into memory, so files larger than 256 MiB and browsers without Web Crypto show the part offset for an external player. Browser support for ADTS AAC and exact seeking varies.
+
+## Validation
+
+The Interface checks workflow runs `node ci/ui/test.cjs`, including `ci/ui/portable.cjs`. It uses a disposable synthetic 50,000-row fixture, malicious markup, project and time filters, deep links, a mismatched media file and a short generated WAV. It verifies private output permissions, no-clobber behavior and a failed replacement. No personal data is used in CI.

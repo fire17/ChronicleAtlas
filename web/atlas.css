@@ -336,3 +336,11 @@ audio{max-width:100%}
   .stat bdi{font-size:15px}
   .archive-index{grid-template-columns:1fr}
 }
+.capture-options>strong{display:block;font-size:15px;margin-top:16px}
+.capture-options>.actions{margin-top:8px}
+.capture-options .soft{flex:1;min-width:75px;padding:0 9px}
+.bars{touch-action:pan-y;user-select:none}
+.bars .seeking,.bars button:focus-visible{background:#8a6e46;outline:1px solid var(--gold)}
+.scrub{position:absolute;bottom:calc(100% + 5px);transform:translateX(-50%);background:#f4e7cd;color:#1b2e2f;border-radius:10px;padding:6px 10px;box-shadow:0 4px 15px #03090a55;font-size:13px;max-width:200px;text-align:center;white-space:nowrap;pointer-events:none}
+.reading-head .actions{gap:5px}
+.synthesis .notice{display:block;margin-top:6px}

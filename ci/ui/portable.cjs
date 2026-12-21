@@ -38,7 +38,7 @@ module.exports=async browser=>{
       const row={id:'example-'+i,sessionId:'session-'+day,startedAt:start,endAt:start+1500,
         text:i===0?text:('Voice line '+i+' '+'synthetic sample '.repeat(23)),summary:'An interpretation',
         offsetMs:(i%1000)*3000,part:1,partOffsetMs:160,speaker:'S001',revision:0,verified:false,
-        topics:[['Work','Design'],['Field','Waves']],project:'Project '+i%10,kind:i%4===0?'action':'note',
+        topics:[['Work','Design'],['Field','Waves'],['Group '+i%117,'Facet '+i%11]],project:'Project '+i%10,kind:i%4===0?'action':'note',
         relevance:.55,excludedMetadata:'never-embed-this-field'
       };
       fs.writeSync(fd,JSON.stringify(row)+'\n');
@@ -66,6 +66,10 @@ module.exports=async browser=>{
     await click('language');
     await click('allTime');
     assert.equal(await page.locator('.total').textContent(),'50000');
+    await click('tree');
+    await page.locator('[data-act="treeNext"]').click();
+    assert.match(await page.locator('.tree').textContent(),/51–100 \/ 119/);
+    await click('tree');
     await click('actions');assert.equal(await page.locator('.reading-head bdi').textContent(),'12500');
     await click('prefs');assert.equal(await page.locator('.index-row').count(),10);
     await click('projectView');assert.equal(await page.locator('.total').textContent(),'5000');

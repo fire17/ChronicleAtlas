@@ -81,6 +81,24 @@ async function demo(browser){
   assert.equal(await page.locator('.total').textContent(),'3','co-occurrence count equals shared evidence');
   await assertText(page,'.crumbs',/Studio/);
   await click(page,'rootTopic');
+  await click(page,'sort');
+  assert.notEqual(await page.locator('blockquote').first().textContent(),source);
+  await click(page,'sort');
+  assert.equal(await page.locator('blockquote').first().textContent(),source);
+  const rail=page.locator('#bars');
+  await rail.locator('[tabindex="0"]').focus();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('.scale.active').getAttribute('data-value'),'1');
+  await click(page,'today');
+  const track=await rail.boundingBox();
+  await page.mouse.move(track.x+track.width*.2,track.y+16);
+  await page.mouse.down();
+  await page.mouse.move(track.x+track.width*.38,track.y+16,{steps:5});
+  assert.ok(await page.locator('.scrub').isVisible());
+  await page.mouse.up();
+  assert.equal(await page.locator('.scale.active').getAttribute('data-value'),'1');
+  await click(page,'today');
   const anchor=await act(page,'calendar').textContent();
   await click(page,'prev');
   assert.notEqual(await act(page,'calendar').textContent(),anchor);
@@ -188,7 +206,7 @@ function fakeNative(){
     model:'test-model',topics:[['Local','Review']],overlap:i===207
   })).reverse();
   let recordings=[{id,startedAt:start,durationMs:210000,endedAt:start+211000,segments:9,bytes:400000,status:'completed'}];
-  let state={status:'idle',retentionDays:0,savedMs:0,freeBytes:1e9,level:.4};
+  let state={status:'idle',retentionDays:0,segmentSeconds:30,bitrateKbps:48,savedMs:0,freeBytes:1e9,level:.4};
   let engine={state:'absent',pending:0};
   const versions=new Map();
   const notify=()=>setTimeout(()=>window.atlasEvent({type:'changed'}),25);
@@ -214,7 +232,9 @@ function fakeNative(){
       }
       case 'installEngine':engine.state='ready';break;
       case 'removeEngine':engine.state='absent';break;
-      case 'settings':state.retentionDays=r.retentionDays;break;
+      case 'settings':
+        for(const k of ['retentionDays','segmentSeconds','bitrateKbps'])if(Object.hasOwn(r,k))state[k]=r[k];
+        break;
       case 'start':
         if(!r.consent)throw Error('No consent');
         setTimeout(()=>{state={...state,status:'recording',id:'new',elapsedMs:13000,savedMs:10000,muted:true};notify()},50);
@@ -275,6 +295,12 @@ async function nativeBridge(browser){
   await page.locator('[data-act="retention"][data-value="7"]').click();
   await dialogClick(page,'retain7');
   assert.equal(await page.locator('[data-act="retention"].active').getAttribute('data-value'),'7');
+  await page.locator('[data-act="segmentSeconds"][data-value="10"]').click();
+  await page.locator('[data-act="bitrateKbps"][data-value="32"]').click();
+  assert.equal(await page.locator('[data-act="retention"].active').getAttribute('data-value'),'7');
+  assert.equal(await page.locator('[data-act="segmentSeconds"].active').getAttribute('data-value'),'10');
+  assert.equal(await page.locator('[data-act="bitrateKbps"].active').getAttribute('data-value'),'32');
+  await assertText(page,'.capture-options',/15 MB/);
   await click(page,'install');await dialogClick(page,'installEngine');
   await assertText(page,'#engine',/Ready/);
   await nav(page,'library');
