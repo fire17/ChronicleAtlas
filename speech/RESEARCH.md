@@ -752,3 +752,23 @@ A second check gave each of forty public LibriSpeech validation readers a one-se
 | 139 additional AMI | 7 → 6 | 45 → 45 | 0 → 0 |
 
 The extra room material came from the fourth and fifth sessions of AMI test shard 0, seconds 240–420. No new speakers arrived in those one-second queries. The additional public LibriSpeech test-other check reserved twelve guests outside trial 49's sixteen readers. Both methods detected all twelve against three prior profiles and ten against nineteen prior profiles. The prior forty guests exposed a real regression. One guest among three prior profiles had to wait until second eight instead of second one. One among nineteen profiles was missed entirely. On the held-out AMI test and validation excerpts, query p95 increased from 24.2 and 24.9 ms to 35.2 and 36.0 ms. The hard arrival guard failed, so the decision rule remains unchanged.
+
+### 52 · Can later speech reveal duplicate anonymous profiles?
+
+[Post-session review study](https://github.com/fire17/ChronicleAtlas/actions/runs/50752146359) kept the index fixed before scoring later speech. The AMI material repeated the eighteen recording excerpts from trial 50. The first 90 s supplied references. The next 30 s supplied one-second registrations. The final 60 s supplied twenty consecutive three-second windows, including pauses and overlapping speakers. No later annotations informed the proposal. The separate LibriSpeech validation sets supplied groups of five readers. Two rounds of one-second turns preceded two rounds of longer turns using separate utterances. A challenge condition inserted 600 ms of a second voice at half RMS in each later window.
+
+A three-second witness needed a dominant solo pyannote slot, a best WeSpeaker cosine of at least 0.55, a second score of at least 0.32 and a gap of at least 0.08 above any third profile. Repeated evidence required two witnesses for the same pair, with at least a one-second gap between the windows. Known co-activity always blocks the pair. The ordinary veto rejects five consecutive pyannote frames at overlap probability 0.50 or above. The cautious version uses 0.20. An exposed suggestion cites at least one window containing at least 80 ms of actual simultaneous speech.
+
+| Set | Rule | Correct / possible pairs | Wrong suggestions | Exposed suggestions |
+|---|---|---:|---:|---:|
+| 18 AMI excerpts | One witness | 8 / 48 | 2 | 4 |
+| 18 AMI excerpts | Repeated | 4 / 48 | 1 | 3 |
+| 18 AMI excerpts | Repeated and cautious | 4 / 48 | 1 | 2 |
+| 8 interleaved reading sessions | One witness | 0 / 2 | 2 | 0 |
+| 8 interleaved reading sessions | Repeated, either veto | 0 / 2 | 1 | 0 |
+| Same sessions with interruptions | One witness | 0 / 2 | 1 | 1 |
+| Same sessions with interruptions | Repeated, either veto | 0 / 2 | 0 | 0 |
+
+A true pair required both profiles' original assignments to come entirely from the same speaker. AMI review occupied 0.024 CPU seconds per second of reviewed audio. The weaker overlap veto reduced exposure but preserved false suggestions. Keep this out of automatic use.
+
+The [research projection](alias_review.py) illustrates how manual review could be reversible. The immutable proposal points to a specific recording, index generation, two original local IDs and two supporting intervals. Only an explicit acceptance creates a display alias. Revocation and historical replay leave the original claims intact. A single witness, conflicting pair, stale generation, transitive chain or repeated acceptance cannot produce a valid new decision. This code is isolated from the app.
