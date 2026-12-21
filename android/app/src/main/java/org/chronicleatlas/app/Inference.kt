@@ -89,9 +89,11 @@ internal class Inference(dir: File): AutoCloseable {
             pyannote=OfflineSpeakerSegmentationPyannoteModelConfig(model=dir.pathOf("segments.onnx"))),
         embedding=speakerConfig, clustering=FastClusteringConfig(threshold=.5f)))
     private val embed = SpeakerEmbeddingExtractor(config=speakerConfig)
+    private val timing=DecoderTiming.prepare(dir)
     private val asr = OfflineRecognizer(config=OfflineRecognizerConfig(
         modelConfig=OfflineModelConfig(whisper=OfflineWhisperModelConfig(
-            encoder=dir.pathOf("encoder.onnx"),decoder=dir.pathOf("decoder.onnx"),language="",task="transcribe"),
+            encoder=dir.pathOf("encoder.onnx"),decoder=dir.pathOf("decoder.onnx"),language="",task="transcribe",
+            enableTokenTimestamps=timing),
             tokens=dir.pathOf("tokens.txt"),modelType="whisper",numThreads=2)))
     private fun vector(audio: FloatArray): FloatArray? {
         val stream = embed.createStream()
@@ -137,27 +139,61 @@ internal class Inference(dir: File): AutoCloseable {
             index.assign(vector(voiced), identities.values.toSet())?.let { identities[key] = it }
         }
         val out = mutableListOf<JSONObject>()
-        for (s in spans) {
-            val overlap = s.risk || s.labels.size>1
-            val tag = if (overlap) null else s.labels.singleOrNull()?.let { identities[it] }
-            var start = s.first
-            while (start<s.last) {
-                val end = min(start+16000*25,s.last)
-                val result = if (end-start >= 4800) decode(samples.copyOfRange(start,end)) else null
-                val beginMs = start/16L
-                val endMs = min(end/16L,chunk.duration)
-                if (endMs>beginMs) {
-                    val speaker = tag?.let { "S"+(it+1).toString().padStart(3,'0') } ?: "unknown"
-                    val row = evidence(chunk.session,chunk.offset+beginMs,chunk.offset+endMs,chunk.wall+beginMs,
-                        speaker,result?.text.orEmpty(),model)
-                        .put("reviewFallback",fallback)
-                        .put("acousticReview",review!=null)
-                        .put("language",result?.lang.orEmpty()).put("overlap",overlap)
-                        .put("attribution",when { overlap -> "overlap"; tag==null -> "insufficient"; else -> "hypothesis" })
-                        .put("candidates",JSONArray(s.labels.mapNotNull { identities[it] }.map { "S"+(it+1).toString().padStart(3,'0') }))
-                    out.add(row)
+        fun label(v:Int?)=v?.let { "S"+(it+1).toString().padStart(3,'0') } ?: "unknown"
+        fun describe(row:JSONObject,voice:Attribution):JSONObject = row
+            .put("speaker",label(voice.tag))
+            .put("attribution",voice.reason)
+            .put("candidates",JSONArray(voice.options.map { label(it) }))
+        for (window in utterances(spans,samples.size)) {
+            val duration=window.end-window.start
+            val result=if (duration>=4800) decode(samples.copyOfRange(window.start,window.end)) else null
+            val timed=if (result==null || !timing) null else
+                alignWords(result.text,result.tokens,result.timestamps,result.durations,window)?.takeIf {
+                    it.last().end/16L<=chunk.duration
                 }
-                start = end
+            fun add(a:Int,b:Int,text:String,voice:Attribution,words:JSONArray?) {
+                val begin=a/16L
+                val end=min(b/16L,chunk.duration)
+                if (begin>=end) return
+                val row=evidence(chunk.session,chunk.offset+begin,chunk.offset+end,chunk.wall+begin,
+                    label(voice.tag),text,model)
+                describe(row,voice)
+                    .put("reviewFallback",fallback)
+                    .put("acousticReview",review!=null)
+                    .put("language",result?.lang.orEmpty())
+                    .put("overlap",voice.overlap>0)
+                    .put("timing",if (words!=null) "whisper-dtw-base-v1" else "window")
+                if (words!=null) row.put("words",words)
+                out.add(row)
+            }
+            if (timed==null) {
+                // Never backfill uniformly spaced times. Mixed or unaligned speech stays together.
+                val voice=who(window.start,window.end,spans,identities)
+                add(window.start,window.end,result?.text.orEmpty(),voice,null)
+                continue
+            }
+            val matched=timed.map { who(it.start,it.end,spans,identities) }
+            var at=0
+            while (at<timed.size) {
+                val start=at
+                val first=matched[at]
+                val text=StringBuilder()
+                val words=JSONArray()
+                var shared=0
+                do {
+                    val w=timed[at]
+                    val voice=matched[at]
+                    text.append(w.text)
+                    shared+=voice.overlap
+                    words.put(describe(JSONObject(),voice).put("text",w.text)
+                        .put("start_ms",chunk.offset+w.start/16)
+                        .put("end_ms",chunk.offset+w.end/16)
+                        .put("overlap_ms",(voice.overlap+15)/16))
+                    at++
+                } while (at<timed.size && matched[at].reason==first.reason &&
+                    matched[at].tag==first.tag && matched[at].options==first.options &&
+                    timed[at].start-timed[at-1].end<=8000)
+                add(timed[start].start,timed[at-1].end,text.toString(),first.copy(overlap=shared),words)
             }
         }
         return out

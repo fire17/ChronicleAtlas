@@ -23,7 +23,10 @@ internal class VoicePack(private val context: Context, private val review:Boolea
             val file = File(dir, spec.getString(0))
             val expected = spec.getLong(1)
             val digest = spec.getString(2)
-            if (file.isFile && file.length() == expected && sha(file) == digest) continue
+            if (file.isFile && (file.length()==expected || file.name=="decoder.onnx")) {
+                val bytes=sha(file)
+                if ((file.length()==expected && bytes==digest) || DecoderTiming.installed(file,bytes)) continue
+            }
             check(dir.usableSpace > expected + 128_000_000)
             val part = File(dir,"download.part")
             val request = URL(spec.getString(3)).openConnection() as HttpsURLConnection

@@ -179,6 +179,25 @@ class SpeechTest {
                 assertEquals(segment.startedAt + begin, item.getLong("startedAt"))
                 assertEquals(segment.startedAt + end, item.getLong("endAt"))
             }
+            val timed=nonempty.filter { it.has("words") }
+            val count=timed.sumOf { it.getJSONArray("words").length() }
+            report("alignment",JSONObject().put("windows",nonempty.size).put("wordRows",timed.size)
+                .put("wordCount",count).put("decoderBytes",java.io.File(VoicePack(ctx).dir,"decoder.onnx").length()))
+            assertTrue("Timing missing on two English phrases",count>=8)
+            for (row in timed) {
+                assertEquals("whisper-dtw-base-v1",row.getString("timing"))
+                val pieces=row.getJSONArray("words")
+                val words=(0 until pieces.length()).map { pieces.getJSONObject(it) }
+                assertEquals(row.getString("text"),words.joinToString("") { it.getString("text") })
+                var last=row.getLong("start_ms")
+                for (w in words) {
+                    val a=w.getLong("start_ms")
+                    val b=w.getLong("end_ms")
+                    assertTrue(a>=last && b>a && b<=row.getLong("end_ms"))
+                    if (w.getLong("overlap_ms")>0L) assertEquals("unknown",w.getString("speaker"))
+                    last=b
+                }
+            }
             for (item in items) {
                 assertFalse(item.optBoolean("reviewFallback"))
                 assertEquals(review,item.optBoolean("acousticReview"))
