@@ -87,6 +87,37 @@ class AdtsTest {
         assertEquals(170L, segments.sumOf { it.durationMs })
     }
 
+    @Test fun timelineLabelsSeekExactlyAndDiscardTheDecoderPrefix() {
+        val offsets = listOf(0L,1L,2L,3L,234L,352L,704L,70_400L,739_125_000L)
+        for (frame in offsets) {
+            val beginning = Adts.ms(frame)
+            assertEquals(frame,Adts.frameAt(beginning))
+            if (frame > 0) assertEquals(frame-1,Adts.frameAt(beginning-1))
+            for (millisecond in beginning until Adts.ms(frame+1)) {
+                val seek = Adts.seek(millisecond,frame+1)
+                assertTrue(seek.skipSamples in 0 until 3*Adts.SAMPLES)
+                assertEquals(millisecond,seek.positionMs)
+                val target = maxOf(frame*Adts.SAMPLES,millisecond*Adts.RATE/1000)
+                assertEquals(target,seek.firstFrame*Adts.SAMPLES+seek.skipSamples)
+            }
+        }
+        assertEquals(0L,Adts.seek(-1000,704).positionMs)
+        assertEquals(Adts.ms(704)-1,Adts.seek(Long.MAX_VALUE,704).positionMs)
+        assertThrows(IllegalArgumentException::class.java) { Adts.seek(0,0) }
+    }
+
+    @Test fun playbackChecksTheIndividualSegmentBeforeDecoding() {
+        val file = temp.newFile("test.aac")
+        val packet = frame()
+        file.writeBytes(packet)
+        val segment = Segment(file,0,1,1)
+        assertArrayEquals(packet,segment.audio())
+        file.appendBytes(packet)
+        assertThrows(IllegalStateException::class.java) { segment.audio() }
+        file.writeBytes(ByteArray(8192))
+        assertThrows(IllegalArgumentException::class.java) { segment.audio() }
+    }
+
     @Test fun longSessionsStayOnOneClock() {
         val hours = listOf(1, 10, 24, 24 * 365)
         for (h in hours) {

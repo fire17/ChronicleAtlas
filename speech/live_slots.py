@@ -43,9 +43,15 @@ def reusable(audio, boundary):
 
 
 class LiveSlots:
-    def __init__(self, net, worker, *, block_ms=2000, carry=False, calibrated=False):
+    def __init__(self, net, worker, *, block_ms=2000, carry=False, calibrated=False,
+                 history_ms=2000, clean_ms=2400):
         if block_ms not in (2000, 4000):
             raise ValueError("Use a 2 or 4 second block")
+        if (not isinstance(history_ms, int) or history_ms < 2000 or history_ms % 10
+                or history_ms+block_ms > 10000 or not isinstance(clean_ms, int)
+                or not 650 <= clean_ms <= history_ms+block_ms):
+            raise ValueError("Expected at least 650 ms clean evidence and at most 10 s input")
+        self.history_samples, self.clean_samples = history_ms*16, clean_ms*16
         self.net, self.worker = net, worker
         self.registry = (Registry(link=.32, margin=.20, novel=.30) if calibrated else Registry())
         self.block = block_ms*16
@@ -67,7 +73,7 @@ class LiveSlots:
             pcm = np.pad(pcm, (0, self.block-n))
         prior = 0 if self.history is None else len(self.history)//16
         signal = np.concatenate([self.history, pcm]) if prior else pcm
-        self.history = pcm[-32000:].copy()
+        self.history = signal[-self.history_samples:].copy()
         length = n//16
         timeline = [(a, min(b, prior+length), tracks) for a, b, tracks in slots(self.net, signal)
                     if a < prior+length]
@@ -87,7 +93,7 @@ class LiveSlots:
                 available = sum(b-a for a, b in ranges)
                 if available < 650:
                     continue
-                clean = np.concatenate([signal[a*16:b*16] for a, b in ranges])[-38400:]
+                clean = np.concatenate([signal[a*16:b*16] for a, b in ranges])[-self.clean_samples:]
                 vector = self.worker.vector(clean)
                 self.calls += 1
                 self.samples += len(clean)
@@ -99,7 +105,7 @@ class LiveSlots:
         # One-block correction evidence. A local slot must continue across
         # the join without interruption and supply a known new observation.
         self.previous_evidence = [
-            (self.elapsed + a - prior, self.elapsed, labels[tracks[0]])
+            (self.elapsed + max(a-prior, -self.block//16), self.elapsed, labels[tracks[0]])
             for a, b, tracks in timeline if len(tracks) == 1 and a < prior
             and b >= prior+650 and labels.get(tracks[0], UNKNOWN) != UNKNOWN]
         self.previous = UNKNOWN

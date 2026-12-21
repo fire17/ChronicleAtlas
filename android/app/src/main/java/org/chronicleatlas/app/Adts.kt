@@ -12,8 +12,26 @@ internal object Adts {
     const val SYNC_FRAMES = 47 // 2.005 s
 
     fun paddingSamples(samples: Long): Int = (SAMPLES - (samples % SAMPLES).toInt()) % SAMPLES
-    fun ms(frames: Long): Long = frames * SAMPLES * 1000 / RATE
-    fun frameAt(ms: Long): Long = ms * RATE / (1000L * SAMPLES)
+    private const val FRAME_TICKS = SAMPLES * 1000L
+    fun ms(frames: Long): Long =
+        frames / RATE * FRAME_TICKS + frames % RATE * FRAME_TICKS / RATE
+
+    /** The most recent frame whose published integer timestamp is no later than the target. */
+    fun frameAt(ms: Long): Long =
+        ms / FRAME_TICKS * RATE + ((ms % FRAME_TICKS + 1) * RATE - 1) / FRAME_TICKS
+
+    data class Seek(val positionMs: Long, val firstFrame: Long, val skipSamples: Int)
+
+    /** Decode prior access units for AAC overlap, but never play their PCM prefix. */
+    fun seek(wantedMs: Long, totalFrames: Long): Seek {
+        require(totalFrames > 0)
+        val position = wantedMs.coerceIn(0L,ms(totalFrames)-1)
+        val frame = frameAt(position)
+        val first = maxOf(0L,frame-2)
+        val phase = frame % RATE * FRAME_TICKS % RATE
+        val within = maxOf(0L,(position-ms(frame))*RATE-phase) / 1000
+        return Seek(position,first,((frame-first)*SAMPLES+within).toInt())
+    }
 
     fun header(out: ByteArray, payload: Int) {
         require(payload in 1..(8191 - HEADER))
@@ -62,6 +80,14 @@ internal object Adts {
 internal data class Segment(val file: File, val startFrame: Long, val frames: Long, val startedAt: Long) {
     val offsetMs get() = Adts.ms(startFrame)
     val durationMs get() = Adts.ms(startFrame + frames) - offsetMs
+
+    fun audio(): ByteArray {
+        require(frames in 1L..Adts.SEGMENT_FRAMES.toLong() && file.length() in frames*8..frames*8191)
+        val bytes = file.readBytes()
+        val scan = Adts.scan(bytes)
+        check(scan.frames == frames && scan.bytes == bytes.size)
+        return bytes
+    }
 
     companion object {
         private val name = Regex("""([0-9]{16})_([0-9]{1,15})\.aac""")

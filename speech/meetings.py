@@ -24,6 +24,13 @@ REVISION = "8cdaae2eaf968f3b000b6eb1204ab9b8db006ed0"
 SOURCE = f"https://huggingface.co/datasets/diarizers-community/ami/resolve/{REVISION}/sdm"
 PART = "test-00000-of-00003.parquet"
 SHA256 = "36f277c695a47e4f28b8f73060df611d89fa32deb0a095aca79330eb5d58249c"
+SHARDS = (
+    (PART, 328468433, SHA256),
+    ("test-00001-of-00003.parquet", 330816079,
+     "dcc2f2ebc98e62ecd299c557cc754c222a799daee98e0a71466225da244ef56f"),
+    ("test-00002-of-00003.parquet", 313385370,
+     "871b177a5db00ab5df64149274c8f01832c9a26f944f65de446f7606501738a4"),
+)
 
 
 def excerpt(contents, start_s, end_s):
@@ -49,10 +56,11 @@ def excerpt(contents, start_s, end_s):
     return np.concatenate(samples)
 
 
-def clips(tmp, allow_download, count=3, start_s=60, end_s=240):
+def clips(tmp, allow_download, count=3, start_s=60, end_s=240, *, shard=0):
     """One pinned shard. Never print or persist raw voice, text or speaker identifiers."""
     import pyarrow.parquet as pq
-    path = fetch(tmp/PART, f"{SOURCE}/{PART}", 328468433, SHA256, allow_download)
+    part, size, digest = SHARDS[shard]
+    path = fetch(tmp/part, f"{SOURCE}/{part}", size, digest, allow_download)
     reader = pq.ParquetFile(path)
     if reader.metadata.num_rows < count:
         raise ValueError("Insufficient AMI recordings")
@@ -92,8 +100,9 @@ def simultaneous(rows):
     return output
 
 
-def candidate(net, worker, pcm, *, fast=False, calibrated=False):
-    live = LiveSlots(net, worker, block_ms=2000 if fast else 4000, calibrated=calibrated)
+def candidate(net, worker, pcm, *, fast=False, calibrated=False, **options):
+    live = LiveSlots(net, worker, block_ms=2000 if fast else 4000,
+                     calibrated=calibrated, **options)
     previous, intervals = [], []
     for k in range(0, len(pcm), live.block):
         current = live.push(pcm[k:k+live.block])

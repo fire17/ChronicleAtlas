@@ -221,3 +221,42 @@ On the additional recordings the first-pass DER was 26.30% at 79.64% solo covera
 ### 18 · Android model stride
 
 The [one-parameter approximation](https://github.com/fire17/ChronicleAtlas/actions/runs/50728256915) used the phone's pinned model bytes with one CPU thread, 24 kHz mono 48 kbps AAC and 704-frame rollovers. It reproduces the Android interpolation and anonymous profile rules with FFmpeg and Python on Linux. The [Kotlin API](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/sherpa-onnx/kotlin-api/OfflineSpeakerDiarization.kt) exposes the segmentation window shift. Changing it from 0.10 to 0.50 cut diarization RTF from 0.1579 to 0.0553. On stress cases wrong assignments increased from 3.60% to 12.98%. A shift of 1.00 was faster still, but overall wrong assignments rose from 7.43% to 13.30%. No default change is justified by that trial.
+
+### 19 · Distant microphone meeting excerpts
+
+[Room recording trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50729006142) used the first three sessions in the pinned [AMI SDM test shard](https://huggingface.co/datasets/diarizers-community/ami/tree/8cdaae2eaf968f3b000b6eb1204ab9b8db006ed0/sdm), seconds 60–240 of each. The [AMI reference setup](https://github.com/pyannote/AMI-diarization-setup) derives speaker times from manual annotations. These numbers cover nine minutes with no UEM filter, no forgiveness collar and all annotated overlap. Sessions can share people or rooms. A fresh anonymous registry starts for each excerpt. CPU timing excludes file decoding and model initialization.
+
+| Method | Profiles / expected | DER | Solo coverage | Wrong among assigned | Overlap F1 | RTF |
+|---|---:|---:|---:|---:|---:|---:|
+| Native WeSpeaker, 30 s | 5 / 11 | 66.84% | 41.47% | 3.37% | 0.6098 | 0.1598 |
+| Direct WeSpeaker, 4 s | 14 / 11 | 69.34% | 46.94% | 12.91% | 0.6248 | 0.0194 |
+| Direct CAM++, calibrated 4 s | 7 / 11 | 64.55% | 54.81% | 15.32% | 0.6248 | 0.0116 |
+| Direct CAM++, 2 s with revision | 13 / 11 | 58.39% | 62.25% | 12.70% | 0.6384 | 0.0182 |
+
+The raw rolling overlap detector reached F1 0.6339 and RTF 0.0068 on these excerpts. Short windows were fast on the runner, but the revised CAM++ labels were wrong during 60.10% of assigned solo speech on the third excerpt. The tracker misidentified or withheld 184.2 s of speaker time in total. Timing errors alone cannot explain that. A clean scripted mix is an unreliable guide to the risk of wrongly attributing a quote in a meeting.
+
+### 20 · Repeated evidence for an ambiguous voice
+
+[Room linking diagnosis](https://github.com/fire17/ChronicleAtlas/actions/runs/50729803686) repeated those three excerpts with cached, identical local observations. Real speaker labels were used only for scoring and cosine distributions. On the third excerpt, the bottom decile of same-speaker cosine scores was 0.369. The top decile of different-speaker scores began at 0.392. Close scores can represent different people.
+
+The experimental reserve remembers at most 12 rejected observations for at most 60 seconds. Two matching observations must be at least two blocks apart to avoid counting the shared 2 s history twice. A sufficiently distinct pair can create a new profile. The reserve lifted coverage from 62.25% to 75.00%, reduced DER from 58.39% to 48.40% and reduced wrong assignments from 12.70% to 11.77%. On the third excerpt 33.10% of assignments were still wrong. Simply relaxing novelty from 0.34 to 0.44 reached 42.85% DER but generated 19 profiles for 11 expected. All these alternatives remain experimental. Adjusting to these three examples requires a new evaluation set before adoption.
+
+### 21 · AAC input integrity and 4 s streaming comparison
+
+The [first run](https://github.com/fire17/ChronicleAtlas/actions/runs/50728667967) is invalid. The harness reused a target path for subsequent FFmpeg encodes. A zero process exit code did not guarantee a new output. The corrected harness refuses an existing path, uses one path per mixture and checks decoded sample rate, duration, gain, priming delay, waveform similarity and uniqueness. Separate model instances receive the same immutable input. Both encoders must produce distinct vectors for the same probe and each run starts a fresh tracker.
+
+[Corrected run](https://github.com/fire17/ChronicleAtlas/actions/runs/50729715126) used 20 more public LibriSpeech readers in ten scripted mixtures. The same ten mixtures were replayed at each rollover. All ten AAC byte sequences were unique. Minimum aligned correlation to the current source was 0.9752. The two direct models produced different timelines for 14 of the 30 comparisons. Agreement in a subset is possible because both use the same local segmentation, and some recordings pose little identity ambiguity.
+
+| AAC frames | Method | DER | Solo coverage | Wrong among assigned | RTF |
+|---:|---|---:|---:|---:|---:|
+| 234 | Native | 22.58% | 83.27% | 3.89% | 0.0472 |
+| 234 | Direct WeSpeaker | 19.29% | 85.68% | 2.82% | 0.0474 |
+| 234 | Direct CAM++ | 19.66% | 84.50% | 2.14% | 0.0219 |
+| 352 | Native | 22.95% | 87.87% | 9.43% | 0.2421 |
+| 352 | Direct WeSpeaker | 17.55% | 88.08% | 3.46% | 0.0477 |
+| 352 | Direct CAM++ | 19.57% | 84.77% | 2.14% | 0.0220 |
+| 704 | Native | 21.66% | 83.40% | 3.30% | 0.3286 |
+| 704 | Direct WeSpeaker | 18.83% | 85.41% | 2.13% | 0.0474 |
+| 704 | Direct CAM++ | 19.68% | 84.43% | 2.16% | 0.0219 |
+
+The 4 s CAM++ path used 114.2 ms at p95 for a full block with the 234-frame rollover. It was approximately 2.2 times as fast as the native path at 234 frames and 15 times as fast at 704 on this Linux runner. For the stress subset at 704 frames, wrong assignments increased from 2.74% to 3.16% with CAM++. These estimates omit codec, I/O and initialization costs. They provide no estimate of device temperature or battery use.

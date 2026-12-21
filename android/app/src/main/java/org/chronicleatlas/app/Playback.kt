@@ -23,6 +23,8 @@ internal class Playback(private val context: Context) {
     @Volatile var id: String? = null
         private set
     @Volatile private var offset = 0L
+    // Only one completed session's file index is retained. Audio stays bounded to a segment.
+    @Volatile private var index: Pair<String,List<Segment>>? = null
 
     fun state(): Any = id?.let { JSONObject().put("id", it).put("offsetMs", offset).put("playing", playing) }
         ?: JSONObject.NULL
@@ -45,11 +47,16 @@ internal class Playback(private val context: Context) {
                 }.build()
             try {
                 check(audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-                val chunks = Archive.segments(context, session)
+                val chunks = index?.takeIf { it.first == session }?.second
+                    ?: Archive.segments(context,session).also {
+                        synchronized(this@Playback) {
+                            if (token == generation.get()) index = session to it
+                        }
+                    }
+                if (token != generation.get()) return@execute
                 val tail = chunks.last()
-                val start = Adts.frameAt(offset.coerceAtMost(tail.offsetMs + tail.durationMs))
-                    .coerceAtMost(tail.startFrame + tail.frames - 1)
-                decode(chunks, start, token, attributes)
+                val seek = Adts.seek(offsetMs,tail.startFrame+tail.frames)
+                decode(chunks,seek,token,attributes)
                 if (token == generation.get()) pause(clear = true)
             } catch (_: Exception) {
                 if (token == generation.get()) {
@@ -68,6 +75,7 @@ internal class Playback(private val context: Context) {
         generation.incrementAndGet()
         playing = false
         if (clear) {
+            index = null
             offset = 0
             id = null
         }
@@ -79,7 +87,7 @@ internal class Playback(private val context: Context) {
         executor.shutdown()
     }
 
-    private fun decode(chunks: List<Segment>, start: Long, token: Long, attributes: AudioAttributes) {
+    private fun decode(chunks: List<Segment>, seek: Adts.Seek, token: Long, attributes: AudioAttributes) {
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, Adts.RATE, 1)
         format.setByteBuffer("csd-0", ByteBuffer.wrap(byteArrayOf(0x13, 0x08))) // AAC-LC, 24k mono
         val track = AudioTrack.Builder().setAudioAttributes(attributes)
@@ -94,7 +102,7 @@ internal class Playback(private val context: Context) {
                 codec.configure(format, null, null, 0)
                 codec.start()
                 track.play()
-                pump(codec, track, chunks, start, token)
+                pump(codec, track, chunks, seek, token)
             } finally {
                 runCatching { codec.stop() }
                 codec.release()
@@ -105,11 +113,13 @@ internal class Playback(private val context: Context) {
         }
     }
 
-    private fun pump(codec: MediaCodec, track: AudioTrack, chunks: List<Segment>, start: Long, token: Long) {
-        var index = chunks.indexOfLast { it.startFrame <= start }
-        var data = chunks[index].file.readBytes()
+    private fun pump(codec: MediaCodec, track: AudioTrack, chunks: List<Segment>, seek: Adts.Seek, token: Long) {
+        val point = chunks.binarySearch { it.startFrame.compareTo(seek.firstFrame) }
+        var index = if (point >= 0) point else -point-2
+        var data = chunks[index].audio()
         var cursor = 0
-        repeat((start - chunks[index].startFrame).toInt()) {
+        var discard = seek.skipSamples
+        repeat((seek.firstFrame - chunks[index].startFrame).toInt()) {
             cursor += Adts.size(data, cursor).also { check(it > 0) }
         }
         val info = MediaCodec.BufferInfo()
@@ -127,7 +137,7 @@ internal class Playback(private val context: Context) {
             return wraps + now
         }
         fun position() {
-            if (token == generation.get()) offset = Adts.ms(start) + head() * 1000 / Adts.RATE
+            if (token == generation.get()) offset = seek.positionMs + head() * 1000 / Adts.RATE
         }
         while (generation.get() == token) {
             if (!eof) {
@@ -135,7 +145,7 @@ internal class Playback(private val context: Context) {
                 if (input >= 0) {
                     val pts = sent * Adts.SAMPLES * 1_000_000 / Adts.RATE
                     if (cursor == data.size && ++index < chunks.size) {
-                        data = chunks[index].file.readBytes()
+                        data = chunks[index].audio()
                         cursor = 0
                     }
                     if (cursor == data.size) {
@@ -158,13 +168,21 @@ internal class Playback(private val context: Context) {
                 try {
                     if (info.size > 0) {
                         val buffer = checkNotNull(codec.getOutputBuffer(output))
-                        buffer.position(info.offset)
+                        val skip = minOf(discard,info.size/2)
+                        discard -= skip
+                        buffer.position(info.offset+skip*2)
                         buffer.limit(info.offset + info.size)
                         while (buffer.hasRemaining() && token == generation.get()) {
-                            val count = track.write(buffer, buffer.remaining(), AudioTrack.WRITE_BLOCKING)
-                            check(count > 0)
-                            written += count / 2
-                            position()
+                            val count = track.write(buffer,buffer.remaining(),AudioTrack.WRITE_NON_BLOCKING)
+                            check(count >= 0 && count % 2 == 0)
+                            if (count == 0) {
+                                // An interrupted output route cannot monopolize the playback queue.
+                                check(SystemClock.elapsedRealtime() - progress < 5000)
+                                Thread.sleep(12)
+                            } else {
+                                written += count / 2
+                                position()
+                            }
                         }
                         progress = SystemClock.elapsedRealtime()
                     }

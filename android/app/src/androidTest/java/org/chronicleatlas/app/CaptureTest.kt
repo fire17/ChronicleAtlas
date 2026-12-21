@@ -178,6 +178,13 @@ class CaptureTest {
         }
         ok("pausePlayback")
         assertFalse(ok("state").getJSONObject("playback").getBoolean("playing"))
+        val boundary = segments[1].offsetMs
+        // Superseded scrubs must not start playing after the last selected position.
+        for (target in listOf(0L,boundary+1,boundary)) ok("play","id" to id,"offsetMs" to target)
+        await("play from the exact segment timestamp") {
+            (ok("state").optJSONObject("playback")?.optLong("offsetMs") ?: 0L) >= boundary+250
+        }
+        ok("pausePlayback")
         ok("delete", "id" to id)
         assertFalse(Archive.dir(ctx, id).exists())
         assertFalse(File(Archive.dir(ctx, id).parentFile, ".$id.deleting").exists())
