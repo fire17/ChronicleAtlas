@@ -582,3 +582,68 @@ audio{max-width:100%}
 #main [tabindex="-1"]:focus-visible{outline-offset:2px}
 #main .node[tabindex="-1"]:focus-visible{outline:none}
 @media(max-width:900px){html{--hint-offset:calc(86px + env(safe-area-inset-bottom));scroll-padding-bottom:calc(88px + env(safe-area-inset-bottom))}}
+
+/* One record button opens the live controls. Only the text pane scrolls on a phone. */
+#queue{display:block;margin-block:10px 2px}
+#transport{gap:8px}
+#transport button{flex:1;min-width:0;padding-inline:11px}
+.recap-tools{gap:8px;border-top:1px solid var(--line);margin-top:9px}
+.recap-tools button{min-height:42px;white-space:normal}
+#recap-toggle{color:var(--mint)}
+#recap-toggle[aria-expanded=true]{color:#ffa891}
+dialog.with-recap[open]{display:flex;flex-direction:column;max-height:min(94vh,860px);width:min(96vw,510px);padding:16px 18px}
+dialog.with-recap>*{flex:none}
+.with-recap .dialog-head{margin-bottom:6px}
+.with-recap .live{padding:0 0 10px}
+.with-recap #counter{font-size:29px}
+.with-recap .meter{height:6px;margin:9px auto 6px}
+.with-recap #saved{font-size:13px}
+.with-recap #silence{line-height:1.35;font-size:14px;margin:7px 0 0;color:#ffb392}
+.with-recap #silence:empty{display:none}
+.with-recap .recap-tools{margin-top:5px}
+dialog.with-recap>#recap{display:flex;flex:0 1 auto;flex-direction:column;gap:8px;min-height:148px;margin-top:5px}
+.recap-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding:4px;border-radius:13px;background:#0a171a}
+.recap-tab{font-size:14px;white-space:normal;gap:6px;color:#cbdad8;padding-inline:2px}
+.recap-tab bdi{font:13px var(--mono);color:var(--mint)}
+.recap-tab.active{background:#23403d;color:#cbf2e4}
+#recap-refresh{align-self:center}
+#recap-stream{min-height:64px;max-height:49vh;overflow:auto;overscroll-behavior:contain;scrollbar-color:#688984 transparent;padding:3px 3px 6px}
+#recap-stream>small{display:block;margin-bottom:8px}
+#recap-stream article{padding:12px 13px;background:#0e1c1e;border:1px solid var(--line);border-radius:13px;font-size:14px;overflow-wrap:anywhere}
+#recap-stream article+article{margin-top:9px}
+#recap-stream .original{margin-top:8px;padding-inline-start:10px}
+#recap-stream blockquote{font-size:16px}
+#recap-stream .actions{gap:8px 16px}
+#recap-stream details{font-size:13px;color:var(--muted);line-height:1.55}
+#recap-stream details .original{margin:4px 0 10px}
+#recap-stream summary{cursor:pointer;color:#b9d1d1;line-height:1.6;padding-top:10px;min-height:36px}
+#recap-stream .recap-branch>summary{padding-top:0}
+#recap-stream .recap-branch>summary strong{display:block;font-size:15px;color:var(--gold)}
+.recap-path,.recap-proposal{color:var(--gold);margin-bottom:4px;display:block}
+.recap-proposal{color:#ffc099;font-weight:650}
+.recap-meta{display:flex;align-items:center;justify-content:space-between;gap:3px 7px;flex-wrap:wrap;font-size:12px;color:#b3c6c7}
+.recap-meta bdi{font-variant-numeric:tabular-nums}
+.recap-words{list-style:none;padding:0;margin:8px 0}
+.recap-words li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:3px 8px;border-top:1px solid var(--line);padding:8px 0}
+.recap-words span{font-size:15px;white-space:pre-wrap;color:var(--text)}
+.recap-words bdi{font:12px var(--mono)}
+.recap-words small{color:#ffb392}
+@media(max-width:500px){
+  .session .actions{display:grid;grid-template-columns:1fr 1fr}
+  #transport button{font-size:14px;padding-inline:7px}
+  #transport .record-start{flex:1.4}
+  .recap-tab{font-size:13px}
+}
+@media(max-width:360px){
+  #transport button{gap:3px;padding-inline:4px;font-size:13px}
+  #transport .ico{width:15px}
+  dialog.with-recap[open]{padding:11px 13px}
+  .recap-tools button{font-size:13px}
+}
+@media(max-height:535px){
+  .with-recap #transport{position:sticky;top:0;background:#122326;z-index:1;box-shadow:0 -20px #122326}
+  .with-recap .live{display:grid;grid-template-columns:auto 1fr;gap:0 12px;align-items:center}
+  .with-recap #counter{font-size:20px}
+  .with-recap .meter{margin:0;width:100%}
+  .with-recap #saved,.with-recap #silence{grid-column:1/-1}
+}

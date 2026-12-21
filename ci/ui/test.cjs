@@ -987,7 +987,7 @@ async function nativeBridge(browser){
   const browser=await chromium.launch();
   try {
     await Promise.allSettled([responsive(browser),demo(browser),keyboardUI(browser),nativeBridge(browser),restoreBridge(browser),replayBridge(browser),reviewBridge(browser),
-      require('./growth.cjs')(browser,pageFor,dir)]).then(results=>{
+      require('./growth.cjs')(browser,pageFor,dir),require('./recap.cjs')(browser,pageFor,dir)]).then(results=>{
       for(const r of results)if(r.status==='rejected')problems.push(r.reason.stack);
     });
     await require('./portable.cjs')(browser);

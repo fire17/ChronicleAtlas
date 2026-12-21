@@ -1,0 +1,154 @@
+'use strict';
+// Isolate the active session from the map. Real SegmentWorker events can be
+// generic "changed" notifications. This fixture uses both event contracts.
+const assert=require('node:assert/strict');
+const path=require('node:path');
+function scenario(){
+  const base=Date.UTC(2026,0,1,21,59,54),original=window.AtlasNative.call;
+  const rows=[];
+  const row=i=>{
+    const at=base+(i===12?11:i)*1000,offsetMs=i*1000;
+    const tokens=i===11?['מסלול','  חדש','\nלכוכב']:i===12?['Solar',' orbit']:['Draft',' '+i];
+    const text=tokens.join('');
+    return {sessionId:'new',id:'new@'+i,startedAt:at,endAt:at+900,offsetMs,
+      text:i===6?'Edited phrase':i===4?'<img src="bad" onerror="window.injected=true">':text,
+      ...(i===6?{revision:1,originalText:text,classification:'human'}:{}),
+      ...(i===10?{classification:'rules-v2:prior-text'}:{}),
+      speaker:i===11?'unknown':'S001',overlap:i===11,
+      kind:i<11?'action':'note',decision:i===9?'accepted':i===8?'rejected':'pending',
+      topics:[i>8?['תצפית','אסטרונומיה']:i>=6?['Studio','Sketch']:['תצפית','אסטרונומיה']],
+      timing:i===5?'window':'whisper-dtw-base-v1',
+      words:i===5?[]:tokens.map((token,j)=>({text:token,start_ms:offsetMs+200*j,end_ms:offsetMs+200*(j+1),
+         speaker:i===11?'unknown':'S001',attribution:i===11?'overlap':'assigned',overlap_ms:i===11?91:0}))};
+  };
+  for(let i=0;i<12;i++)rows.unshift(row(i));
+  window.recapEvent=(n,type='changed',sessionId='new')=>{
+    if(n!==null)rows.unshift(row(n));
+    window.atlasEvent(type==='changed'?{type}:{type,sessionId});
+  };
+  window.AtlasNative.call=raw=>{
+    const r=JSON.parse(raw);
+    if(r.action==='query'&&r.sessionId==='new'){
+      window.calls.push(r);
+      const selected=rows.filter(v=>v.startedAt>=r.from&&v.startedAt<r.to&&
+        (!r.decision||v.decision===r.decision)&&(!r.kind||v.kind===r.kind));
+      const page=selected.slice(r.offset,r.offset+r.limit);
+      if(window.invalidRecap)page[0]={...page[0],sessionId:'foreign',text:'PRIVATE_OTHER'};
+      return JSON.stringify({ok:true,items:page,more:selected.length>r.limit+r.offset});
+    }
+    if(r.action==='history'&&r.sessionId==='new'){
+      window.calls.push(r);
+      return JSON.stringify({ok:true,items:[rows.find(v=>v.id===r.id)]});
+    }
+    const result=JSON.parse(original(raw));
+    if(r.action==='list'){
+      const s=JSON.parse(original(JSON.stringify({action:'state'})));
+      result.sessions.unshift({id:'new',startedAt:base,endedAt:base+20000,durationMs:18000,bytes:84000,segments:2,
+        status:s.id==='new'?s.status:'completed'});
+    }
+    if(r.action==='state')result.muted=false;
+    if(r.action==='engine'){result.state='ready';result.pending=2}
+    return JSON.stringify(result);
+  };
+}
+module.exports=async(browser,pageFor,dir)=>{
+  const page=await pageFor(browser,360,800,true);
+  const loc=s=>page.locator(s);
+  const key=a=>loc('dialog [data-act="'+a+'"]');
+  const click=a=>key(a).first().click();
+  const tab=v=>loc('[data-act="recapTab"][data-value="'+v+'"]').click();
+  const scope=()=>page.evaluate(()=>window.calls.filter(r=>r.action==='query'&&r.sessionId==='new'));
+  const event=(n,type='changed',session='new')=>page.evaluate(args=>window.recapEvent(...args),[n,type,session]);
+  const ordered=()=>loc('#recap-stream article>.original blockquote').allTextContents();
+  const screenshot=label=>page.screenshot({path:path.join(dir,'recap-'+label+'.png')});
+  const fits=async()=>assert.ok(await page.evaluate(()=>{
+    const modal=document.querySelector('dialog'),stream=document.querySelector('#recap-stream');
+    const rect=modal.getBoundingClientRect(),btn=document.querySelector('#transport');
+    return rect.left>=0&&rect.right<=innerWidth+1&&rect.top>=0&&rect.bottom<=innerHeight+1&&
+      stream.clientWidth>=200&&stream.scrollWidth<=stream.clientWidth+1&&
+      (!btn||btn.getBoundingClientRect().bottom<innerHeight);
+  }),'recap and recorder controls must fit');
+  await page.evaluate(scenario);
+  await loc('nav [data-act=record]').click();await click('start');await page.waitForSelector('#saved');
+  assert.equal(await loc('#recap-toggle').getAttribute('aria-expanded'),'false');
+  assert.equal(await loc('#recap').textContent(),'');
+  assert.deepEqual(await scope(),[],'hidden panel makes no session queries');
+  await click('recapToggle');
+  const latest='מסלול  חדש\nלכוכב';
+  assert.equal((await ordered())[0],latest);
+  assert.equal((await ordered()).length,8);
+  assert.equal(await loc('#recap img').count(),0);
+  assert.equal(await loc('#recap .source-label').first().textContent(),'תמלול משוער · לא מאומת');
+  const firstQueries=await scope();
+  assert.deepEqual(firstQueries.map(q=>[q.limit,q.kind,q.decision]),[[8,undefined,undefined],[4,'action','pending']]);
+  assert.ok(firstQueries.every(q=>!q.tally&&!q.offset&&q.from===0&&!q.project&&!q.q));
+  await fits();await screenshot('live-he');
+  await event(12);
+  await page.waitForFunction(()=>document.querySelector('#recap-stream article>.original blockquote')?.textContent==='Solar orbit');
+  assert.equal((await ordered())[1],latest,'equal wall times sort by audio offset');
+  const details=loc('#recap-stream article').nth(1).locator('details');
+  await details.locator('summary').click();
+  assert.equal(await details.locator('li').count(),3);
+  assert.match(await details.textContent(),/00:00:11.000.*00:00:11.200.*חפיפה/);
+  await event(13,'evidence');
+  await page.waitForSelector('#recap-refresh:not([hidden])');
+  assert.ok(await details.evaluate(el=>el.open));
+  assert.equal((await ordered())[0],'Solar orbit','active inspection freezes replacement');
+  await click('pause');await click('resume');
+  assert.ok(await details.evaluate(el=>el.open));
+  await fits();await screenshot('timing-he');
+  await click('recapRefresh');
+  assert.equal((await ordered())[0],'Draft 13');
+  await tab('topics');
+  assert.equal(await loc('.recap-branch').count(),2);
+  await loc('.recap-branch>summary').last().click();
+  assert.equal(await loc('.recap-branch[open] .original blockquote').first().textContent(),'Draft 7');
+  await tab('actions');
+  assert.deepEqual(await ordered(),['Draft 7','Edited phrase','Draft 5'],'exclude stale, rejected and accepted proposals');
+  assert.equal(await key('recapReview').count(),0,'keep the recorder controls during capture');
+  const actions=loc('#recap-stream article');
+  await actions.nth(1).locator('summary').click();
+  assert.equal(await actions.nth(1).locator('details blockquote').textContent(),'Draft 6');
+  await actions.nth(2).locator('summary').click();
+  assert.match(await actions.nth(2).textContent(),/אין תזמון תקין/);
+  await click('recapToggle');
+  assert.equal(await loc('#recap').textContent(),'');
+  const hidden=await scope();
+  await event(14);await page.waitForTimeout(310);
+  assert.deepEqual(await scope(),hidden);
+  await click('recapToggle');assert.equal((await ordered())[0],'Draft 14');
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(await loc('#recap').textContent(),'');
+  await click('recapToggle');await click('close');
+  await loc('nav [data-act=record]').click();
+  assert.equal(await loc('#recap-toggle').getAttribute('aria-expanded'),'false');
+  await click('stop');
+  await page.waitForSelector('.session');
+  await loc('[data-act="language"]').click();
+  const morning=()=>loc('.session [data-act="recap"][data-id="new"]').click();
+  await morning();
+  assert.equal((await ordered())[0],'Draft 14');
+  await tab('actions');
+  assert.equal(await key('recapReview').count(),3);
+  assert.match(await loc('#recap-stream').textContent(),/1 Jan/,'includes candidates from before midnight');
+  await fits();await screenshot('morning-en');
+  await click('recapReview');
+  assert.equal(await loc('#review-text').inputValue(),'Draft 7');
+  await loc('dialog .dialog-head [data-act=close]').click();
+  await page.evaluate(()=>window.invalidRecap=true);
+  await morning();
+  assert.equal(await loc('#recap article').count(),0,'reject a foreign session reply');
+  assert.ok(!(await loc('#recap').textContent()).includes('PRIVATE_OTHER'));
+  await page.evaluate(()=>window.invalidRecap=false);
+  await click('recapRefresh');
+  await page.setViewportSize({width:320,height:672});
+  await fits();await click('recapSource');
+  assert.equal(await loc('.source-target blockquote').first().textContent(),'Draft 14');
+  assert.ok(await page.evaluate(()=>!window.calls.some(r=>['installReview','installEngine','review','process','play','export'].includes(r.action))));
+  await page.close();
+  console.log('Bounded recording recap and live word timing passed with cross-midnight, privacy and stale update checks.');
+};

@@ -60,6 +60,7 @@ let lastError='',bridgeError='',timer,dialogMode='',selectedSession='',nextFrame
 let awaitingStart=false,offset=0,windowKey='',deferredData=false;
 const pageSize=100;
 let liveFollow=false,seenFrame=0;
+let recap=null,recapTimer=null;
 let newestFirst=false,scrub=null;
 let decision='',tally=null,matchedCount=0,assignments=null,assignmentOffset=0,assignmentMore=false;
 let replay=null,replayTimer=null,returnPoint=null,previewEnd=null,pinnedExcerpt=null;
@@ -1140,6 +1141,7 @@ function library(){
       (s.stopReason&&s.stopReason!=='completed'?'<small>'+esc(stopLabel(s.stopReason))+'</small>':'')+
       (s.routeChanges||s.signalWarnings?'<small>'+t('שינויי קלט','Input changes')+' · '+Number(s.routeChanges||0)+' · '+t('התראות','Warnings')+' · '+Number(s.signalWarnings||0)+'</small>':'')+
       (s.id===state.id?button('record',t('חזרה להקלטה','Open recorder'),'primary'):'<div class="actions">'+
+      button('recap',icon('layers')+t('סקירה','Recap'),'soft','data-id="'+esc(s.id)+'"')+
       button('play',icon('play')+t('האזנה','Listen'),'soft','data-id="'+esc(s.id)+'"')+
       button('sessionTranscript',icon('transcript')+t('תמליל','Transcript'),'soft','data-id="'+esc(s.id)+'"')+
       button('sessionTools',icon('prefs')+t('ניהול','Manage'),'soft','data-id="'+esc(s.id)+'"')+'</div>')+'</article>').join('')+
@@ -1263,6 +1265,7 @@ function stopLocalAudio(){
   }
 }
 function close(){
+  clearRecap();
   names?.dismiss();
   if(dialogMode==='player'&&native)call('pausePlayback',{},true);
   stopLocalAudio();
@@ -1271,6 +1274,7 @@ function close(){
   if(deferredData&&!drag)render();
 }
 function popup(mode,title,html){
+  clearRecap();
   if(!mode.startsWith('name-'))names?.dismiss();
   stopLocalAudio();
   if(dialogMode==='player'&&mode!=='player')call('pausePlayback',{},true);
@@ -1553,6 +1557,154 @@ function evidenceDialog(row){
     '<small>'+t('מזהה הקלטה','Recording ID')+'</small><code>'+esc(row.sessionId)+'</code>'+
     '<small>'+t('מזהה קטע','Excerpt ID')+'</small><code>'+esc(row.id)+'</code>');
 }
+// This panel reads only its own recording, even when the underlying map is
+// filtered to another project, date or source. No live text preference persists.
+function clearRecap(){
+  clearTimeout(recapTimer);recapTimer=null;recap=null;
+  if($('#recap'))$('#recap').replaceChildren();
+  if($('#recap-toggle')){
+    $('#recap-toggle').setAttribute('aria-expanded','false');
+    $('#recap-toggle').textContent=t('הצגת טקסט חי','Show live text');
+  }
+  modal.classList.remove('with-recap');
+}
+function recapTime(row){
+  return '<bdi>'+displayDate(row.startedAt,{day:'numeric',month:'short'})+' · '+clock(row.startedAt)+':'+two(new Date(row.startedAt).getSeconds())+'</bdi>';
+}
+function recapWordDetails(row){
+  const raw=row.originalText??row.text;
+  const initial=raw===row.text?'':'<div class="original"><span class="source-label">'+
+    t('תמלול ראשוני · לא מאומת','Initial transcript · unverified')+'</span><blockquote dir="auto">'+esc(raw)+'</blockquote></div>';
+  const words=row.words;
+  const aligned=row.timing!=='window'&&Array.isArray(words)&&words.length&&words.length<=1024&&
+    words.every((w,i)=>w&&typeof w.text==='string'&&wordSpan(row,w)&&(!i||words[i-1].end_ms<=w.start_ms))&&
+    words.map(w=>w.text).join('')===raw;
+  let body=t('אין תזמון תקין למילים בודדות.','No reliable word timing.');
+  if(aligned){
+    const limit=24;
+    const entries=words.slice(-limit).map(w=>'<li><span dir="auto">'+esc(w.text)+'</span>'+
+      '<bdi dir="ltr">'+withMs(w.start_ms)+' – '+withMs(w.end_ms)+'</bdi>'+
+      (unresolvedWord(w)?'<small>'+t('שיוך לבדיקה','Check attribution')+(w.overlap_ms>0?' · '+t('חפיפה','Overlap'):'')+'</small>':'')+'</li>').join('');
+    body=(words.length>limit?t('24 המילים האחרונות · ','Last 24 words · '):'')+
+      t('תזמון משוער של התמלול הראשוני מתחילת השמע.','Estimated timing of the initial transcript from the start of the audio.')+
+      '<ol class="recap-words">'+entries+'</ol>';
+  }
+  return '<details><summary>'+(initial?t('נוסח ראשוני ותזמון','Initial wording and timing'):t('תזמון מילים','Word timing'))+
+    (aligned?' · '+words.length:'')+'</summary>'+initial+body+'</details>';
+}
+function recapSource(row){
+  const voice=t('קול משוער','Estimated voice')+' · <bdi>'+esc(voiceName(row))+'</bdi>';
+  return '<div class="recap-meta">'+recapTime(row)+'<span>'+voice+'</span></div>'+
+    (row.overlap?'<span class="tag warn">'+t('חפיפה אפשרית','Possible overlap')+'</span>':'')+
+    fallbackLabel(row)+sourceLine(row)+recapWordDetails(row);
+}
+function recapTopics(rows){
+  const groups=[];
+  for(const row of rows){
+    if(staleRow(row)||vote(row)==='rejected')continue;
+    const paths=row.topics.filter(p=>p.length&&p.every(v=>v.trim()));
+    if(!paths.length)continue;
+    const key=JSON.stringify(paths);
+    if(groups.at(-1)?.key===key)continue;
+    groups.push({key,row,paths});
+  }
+  return groups;
+}
+function recapBody(){
+  const {recent,topics,actions,tab,live,more}=recap;
+  const list=tab==='words'?recent:tab==='topics'?topics.map(g=>g.row):actions;
+  const hints={
+    words:t('עד 8 קטעים אחרונים · החדש ביותר ראשון','Up to 8 latest excerpts · newest first'),
+    topics:t('רצף הנושאים המשוער ב־8 הקטעים האחרונים · מהאחרון לראשון','Estimated topic changes across the latest 8 excerpts · newest first'),
+    actions:t('עד 4 הצעות אחרונות שטרם נבדקו · ללא ביצוע פעולה','Up to 4 recent pending proposals · no action is executed')
+  };
+  const empty=tab==='words'?live&&engine.state!=='ready'?processing():t('אין תמלול זמין להקלטה זו עדיין.','No transcript available for this recording yet.'):
+    tab==='topics'?t('לא נמצאו נושאים בקטעים האחרונים.','No recent topic suggestions.'):
+    t('אין הצעות עדכניות בין התוצאות האחרונות.','No current proposals among these results.');
+  const cards=list.map((row,i)=>{
+    const paths=tab==='topics'?topics[i].paths:staleRow(row)||vote(row)==='rejected'?[]:row.topics.slice(0,1);
+    const labels=paths.map(p=>'<bdi>'+esc(p.join(' / '))+'</bdi>').join(' · ');
+    const control=live?'':button('recapSource',t('מעבר למקור','Open source'),'link','data-index="'+i+'"')+
+      (tab==='actions'?button('recapReview',t('בדיקת הצעה','Review proposal'),'link','data-index="'+i+'"'):'');
+    const title=tab==='actions'?'<strong class="recap-proposal">'+t('הצעה למשימה','Action proposal')+'</strong>':'';
+    const body=tab==='topics'?'<details class="recap-branch"><summary>'+recapTime(row)+'<strong>'+labels+'</strong></summary>'+
+      recapSource(row)+'</details>':title+(labels?'<div class="recap-path">'+labels+'</div>':'')+recapSource(row);
+    return '<article>'+body+(control?'<div class="actions">'+control+'</div>':'')+'</article>';
+  }).join('');
+  const all=tab==='actions'&&more&&!live?button('recapAll',t('כל המשימות הממתינות בתמליל','All pending actions in transcript'),'soft expand'):'';
+  return '<small>'+hints[tab]+'</small>'+(cards||'<p>'+empty+'</p>')+all;
+}
+function paintRecap(){
+  const {recent,topics,actions,tab,more,error}=recap;
+  const options=[['words',t('מילים','Words'),recent.length],['topics',t('נושאים','Topics'),topics.length],
+    ['actions',t('משימות','Actions'),actions.length+(more?'+':'')]];
+  const tabs=options.map(([key,name,count])=>button('recapTab',name+' <bdi dir="ltr">'+count+'</bdi>',
+    'recap-tab'+active(tab===key),flag(tab===key)+' data-value="'+key+'" aria-controls="recap-stream"')).join('');
+  $('#recap').innerHTML=(error?'<p role="status">'+t('לא ניתן לטעון את הסקירה.','Unable to load recap.')+'</p>':
+    '<div class="recap-tabs" role="group" aria-label="'+t('תצוגת ההקלטה','Recording view')+'">'+tabs+'</div>')+
+    '<div id="recap-refresh" role="status" '+(error||recap.dirty?'':'hidden')+'>'+
+    button('recapRefresh',icon('reset')+(error?t('ניסיון נוסף','Retry'):t('יש עדכונים · רענון','Updates available · Refresh')),'link')+'</div>'+
+    (error?'':'<div id="recap-stream" tabindex="0" role="region" aria-label="'+options.find(o=>o[0]===tab)[1]+'">'+recapBody()+'</div>');
+}
+function loadRecap(changed=false){
+  if(!recap||!$('#recap')||document.hidden)return;
+  clearTimeout(recapTimer);recapTimer=null;
+  const {id,live}=recap;
+  if(!id||(live&&(!recording()||id!==state.id))){clearRecap();return}
+  const fetchRows=(limit,fields={})=>{
+    const r=call('query',{from:0,to:4100000000000,sessionId:id,offset:0,limit,...fields},true);
+    if(!r.ok||!Array.isArray(r.items)||r.items.length>limit||r.items.some(i=>!validItem(i)||i.sessionId!==id))return null;
+    // Match Ledger's descending wall time, then descending offset for ties.
+    return {rows:r.items.sort((a,b)=>b.startedAt-a.startedAt||(b.offsetMs||0)-(a.offsetMs||0)),more:r.more===true};
+  };
+  const recent=fetchRows(8);
+  const pending=recent&&fetchRows(4,{kind:'action',decision:'pending'});
+  // Older Android workers announce sealed segments, pause changes and
+  // committed evidence through the same generic "changed" event.
+  const signature=pending?JSON.stringify([recent,pending].map(r=>[r.more,...r.rows.map(row=>[row.id,row.revision||0])])):null;
+  if(changed&&signature===recap.signature){
+    if(recap.dirty){recap.dirty=false;$('#recap-refresh').hidden=!recap.error}
+    return;
+  }
+  const stream=$('#recap-stream');
+  // Do not move the list under a reader inspecting a previous result.
+  if(changed&&pending&&(!recap.live||recap.tab!=='words'||stream?.scrollTop>1||stream?.querySelector('details[open]')||
+     stream?.contains(document.activeElement)||window.getSelection()?.isCollapsed===false)){
+    recap.dirty=true;$('#recap-refresh').hidden=false;return;
+  }
+  const focused=$('#recap').contains(document.activeElement);
+  recap.signature=signature;
+  recap.dirty=false;
+  recap.error=!pending;
+  recap.recent=pending?recent.rows:[];
+  recap.actions=pending?pending.rows.filter(row=>row.kind==='action'&&vote(row)==='pending'&&!staleRow(row)):[];
+  recap.more=!!pending?.more;
+  recap.topics=recapTopics(recap.recent);
+  paintRecap();
+  if(focused)$('#recap .active, #recap-refresh:not([hidden]) button')?.focus({preventScroll:true});
+}
+function openRecap(id,live){
+  if(!id||!$('#recap')||document.hidden)return;
+  recap={id,live,tab:'words'};
+  if(live){
+    $('#recap-toggle').setAttribute('aria-expanded','true');
+    $('#recap-toggle').textContent=t('הסתרת טקסט','Hide text');
+  }
+  modal.classList.add('with-recap');
+  loadRecap();
+}
+function recapChanged(id){
+  if(!recap||recapTimer||document.hidden||(id&&recap.id!==id))return;
+  recapTimer=setTimeout(()=>{
+    recapTimer=null;
+    loadRecap(true);
+  },220);
+}
+function transport(){
+  const paused=state.status==='paused';
+  return ['paused','recording'].includes(state.status)?button(paused?'resume':'pause',icon(paused?'play':'pause')+(paused?t('המשך','Resume'):t('השהיה','Pause')),'soft')+
+    button('stop',icon('stop')+t('עצירה ושמירה','Stop and save'),'record-start'):'';
+}
 function recordPopup(){
   if(!native){popup('record-demo',t('הקלטה במכשיר','Record on a phone'),'<p>'+t('זו הדגמה בדפדפן. אין שימוש במיקרופון. הקלטות פרטיות זמינות באפליקציה ל־Android.','This browser preview never uses your microphone. Use the Android app for private recording.')+'</p>'+button('demo',t('לשיחה לדוגמה','Explore demo'),'primary'));return}
   if(!recording()){
@@ -1564,13 +1716,22 @@ function recordPopup(){
       '<p>'+t('יש לוודא שכל המשתתפים יודעים על ההקלטה ומסכימים לה.','Make sure everyone knows and agrees to be recorded.')+'</p>'+
       button('start',icon('mic')+t('יש הסכמה, התחלת הקלטה','Everyone agrees, start recording'),'record-start'));return;
   }
-  const paused=state.status==='paused';
   const labels={recording:t('מקליט','Recording'),paused:t('בהשהיה','Paused'),starting:t('מתחיל','Starting'),stopping:t('מסיים ושומר','Finishing')};
+  if(dialogMode==='recorder'&&$('#transport')){
+    if(!recording()||recap&&state.id!==recap.id)clearRecap();
+    const focused=$('#transport').contains(document.activeElement);
+    $('#dialog-title').textContent=labels[state.status]||'';
+    $('#transport').innerHTML=transport();
+    $('#recap-toggle').disabled=!state.id;
+    if(focused)$('#transport button')?.focus({preventScroll:true});
+    refreshRealtime();return;
+  }
   popup('recorder',labels[state.status]||'', '<div class="live"><div id="counter" dir="ltr">'+duration(state.elapsedMs)+'</div>'+
     '<div class="meter"><i id="level"></i></div><p id="saved"></p><p role="alert" id="silence"></p></div>'+
-    '<div class="actions">'+(['paused','recording'].includes(state.status)?button(paused?'resume':'pause',icon(paused?'play':'pause')+(paused?t('המשך','Resume'):t('השהיה','Pause')),'soft')+
-    button('stop',icon('stop')+t('עצירה ושמירה','Stop and save'),'record-start'):'')+'</div>'+
-    '<div class="row"><small id="queue">'+processing()+'</small>'+button('openLive',t('מעבר למפה החיה','View live map'),'link')+'</div>');
+    '<div class="actions" id="transport">'+transport()+'</div>'+
+    '<small id="queue">'+processing()+'</small><div class="row recap-tools">'+
+    button('recapToggle',t('הצגת טקסט חי','Show live text'),'link','id="recap-toggle" aria-expanded="false" aria-controls="recap" '+(!state.id?'disabled':''))+
+    button('openLive',t('מעבר למפה החיה','View live map'),'link')+'</div><section id="recap"></section>');
   refreshRealtime();
 }
 function manage(){
@@ -1617,12 +1778,13 @@ function refreshRealtime(){
 }
 function refresh(list=false){
   if(!native)return;
-  const prior=state.status;
+  const prior=state.status,priorId=state.id;
   const s=call('state',{},true);if(s.ok)state=s;
-  const changed=prior!==state.status;
+  const changed=prior!==state.status||(recording()&&priorId!==state.id);
   if(list||changed){
     const l=call('list',{},true);if(l.ok)sessions=l.sessions;
     const r=call('engine',{},true);if(r.ok)engine=r;
+    if(l.ok&&recap&&!recap.live&&!sessions.some(s=>s.id===recap.id))close();
   }
   if(changed){
     if(recording())names?.changed();
@@ -1642,6 +1804,7 @@ window.atlasEvent=(event)=>{
   if(typeof event==='string')try{event=JSON.parse(event)}catch{return}
   if(!event)return;
   if(event.type==='evidence')names?.changed(event.sessionId);
+  if(event.type==='evidence'||event.type==='changed')recapChanged(event.sessionId);
   if(event.type==='backup'){refreshBackup();return}
   if(event.type==='restore'){restore?.update();return}
   if(event.type==='integrity'&&event.report&&audits.has(event.id)){
@@ -1874,6 +2037,38 @@ function click(target){
       $('#readings').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});return;
     case 'close':close();return;
     case 'record':refresh(true);recordPopup();return;
+    case 'recapToggle':
+      if(recap)clearRecap();else if(recording()&&dialogMode==='recorder')openRecap(state.id,true);
+      return;
+    case 'recap':{
+      const s=sessions.find(item=>item.id===id);
+      if(!s||id===state.id)return;
+      popup('recap',t('סקירת הקלטה','Recording recap'),'<small>'+displayDate(s.startedAt)+' · '+clock(s.startedAt)+
+        ' · <bdi>'+duration(s.durationMs)+'</bdi></small><section id="recap"></section>');
+      openRecap(id,false);return;
+    }
+    case 'recapTab':case 'recapRefresh':
+      if(!recap)return;
+      if(action==='recapRefresh')loadRecap();
+      else {recap.tab=value;paintRecap()}
+      $('#recap .active, #recap-refresh:not([hidden]) button')?.focus({preventScroll:true});
+      return;
+    case 'recapReview':case 'recapSource':{
+      if(!recap||recap.live)return;
+      const row=(recap.tab==='topics'?recap.topics[index]?.row:recap.tab==='words'?recap.recent[index]:recap.actions[index]);
+      if(!row||row.sessionId!==recap.id)return;
+      source='device';
+      if(action==='recapReview')reviewDialog(row);else jumpToSource(row);
+      return;
+    }
+    case 'recapAll':{
+      if(!recap||recap.live)return;
+      const s=sessions.find(item=>item.id===recap.id);
+      if(!s)return;
+      source='device';clearFilters();onlySession=s.id;pickedKind='action';decision='pending';
+      focus=s.endedAt||recap.recent[0]?.startedAt||s.startedAt+s.durationMs;
+      scale=2;cumulative=true;liveFollow=false;go('transcript');return;
+    }
     case 'openLive':case 'followLive':
       discardReplay();returnPoint=null;
       if(action==='followLive'&&liveFollow){liveFollow=false;break}
@@ -2148,7 +2343,12 @@ if(native){
     }
     if(!recording()&&!awaitingStart&&dialogMode!=='player')refresh();
   },5000);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden){refresh(true);render();restore?.update()}});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){
+      if(recap?.live)clearRecap();
+      else if(recap)close();
+    }else{refresh(true);render();restore?.update()}
+  });
 }
 if(archive)window.addEventListener('hashchange',openAnchor);
 if(!archive||!openAnchor())render();
