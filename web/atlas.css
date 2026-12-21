@@ -408,6 +408,7 @@ audio{max-width:100%}
 .preview .ico{width:17px;color:var(--muted)}
 .return-point{justify-content:space-between;font-size:13px;flex-wrap:wrap}
 .source-actions{margin-top:16px}
+.excerpt-time bdi{font-size:14px;font-variant-numeric:tabular-nums;color:var(--mint)}
 @keyframes appear{from{opacity:.35}to{opacity:1}}
 @media(prefers-reduced-motion:no-preference){.node.appearing{animation:appear .28s ease-in}}
 @media(max-width:600px){

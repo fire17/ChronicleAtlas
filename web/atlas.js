@@ -1119,7 +1119,7 @@ function wordDetails(row,index){
   const needs=words.filter(unresolvedWord).length;
   return '<details class="word-details"><summary>'+t('תזמון ושיוך מילים','Word timing and attribution')+' · '+words.length+'</summary>'+
     '<small>'+t('הצעות למילים בתמלול הראשוני. ציון ASR מתייחס לזיהוי מילה בלבד.','Word hypotheses from the initial transcript. ASR scores refer only to word recognition.')+'</small>'+
-    (needs?'<small class="notice">'+needs+' '+t('מילים דורשות בדיקה','words need review')+'</small>':'')+
+    (needs?'<small class="notice">'+(needs===1?t('מילה אחת דורשת בדיקה','1 word needs review'):needs+' '+t('מילים דורשות בדיקה','words need review'))+'</small>':'')+
     (mismatch?'<small class="notice">'+t('המילים אינן משחזרות במדויק את הטקסט הראשוני. הטקסט נשמר בנפרד.','Aligned words differ from the original. The source text is kept separately.')+'</small>':'')+
     '<div id="word-page">'+wordRows(row,index)+'</div></details>';
 }
@@ -1132,6 +1132,14 @@ function playWord(row,index){
   if(archive?.media(row)&&Number.isFinite(row.partOffsetMs))localAudio({...row,
     partOffsetMs:row.partOffsetMs+span.from-row.offsetMs,endAt:row.startedAt+span.to-span.from},true);
 }
+function excerptTime(start,end){
+  const interval=Number.isSafeInteger(end)&&end>start;
+  const precise=interval&&(start%1000!==0||end%1000!==0);
+  const time=ms=>clock(ms)+':'+two(new Date(ms).getSeconds())+(precise?'.'+String(new Date(ms).getMilliseconds()).padStart(3,'0'):'');
+  const first=displayDate(start),last=interval?displayDate(end):first;
+  const range=interval?' – '+(last!==first?last+' · ':'')+time(end):'';
+  return '<p class="excerpt-time">'+first+'<br><bdi dir="ltr">'+time(start)+range+'</bdi></p>';
+}
 function evidenceDialog(row){
   if(!row)return;
   const idx=items.indexOf(row);
@@ -1141,14 +1149,14 @@ function evidenceDialog(row){
     '<div class="actions source-actions">'+button('focusMinute',t('מעבר לדקה הזאת','Go to minute'),'soft','data-index="'+idx+'"')+
       (extra?button(extra,icon('play')+t('קטע שמע','Listen to clip'),'soft','data-index="'+idx+'" data-clip="true"'):'')+
       (archive?'<a href="#e-'+row.anchor+'" class="anchor" dir="ltr">#e-'+row.anchor+'</a>':'')+'</div>'+
-    '<p>'+displayDate(row.startedAt)+' · <bdi>'+clock(row.startedAt)+':'+two(new Date(row.startedAt).getSeconds())+' – '+clock(row.endAt||row.startedAt)+':'+two(new Date(row.endAt||row.startedAt).getSeconds())+'</bdi></p>'+
+    excerptTime(row.startedAt,row.endAt)+
     '<p><bdi>'+esc(voiceName(row))+'</bdi> '+wordLabel(row.attribution)+(row.overlap&&row.attribution!=='overlap'?' · '+t('חפיפה','Overlap'):'')+'</p>'+
     candidates(row.candidates)+wordDetails(row,idx)+
     (source!=='demo'?'<p>'+t('שיוך קול משוער בתוך ההקלטה הזאת בלבד. המספר אינו מזהה אדם בהקלטות אחרות.','Voice labels are estimates within this recording. The same number in another recording need not be the same person.')+'</p>':'')+
     (row.model?'<small>'+t('מודל או מקור','Model or source')+'</small><code>'+esc(row.model)+'</code>':'')+
-    (Number.isFinite(row.offsetMs)?'<small>'+t('היסט שמע','Media offset')+'</small><code>'+duration(row.offsetMs)+'</code>':'')+
+    (Number.isFinite(row.offsetMs)?'<small>'+t('היסט שמע','Media offset')+'</small><code>'+withMs(row.offsetMs)+'</code>':'')+
     (row.part!=null?'<small>'+t('חלק','Part')+'</small><code>'+esc(row.part)+'</code>':'')+
-    (Number.isFinite(row.partOffsetMs)?'<small>'+t('זמן בחלק','Time within part')+'</small><code>'+duration(row.partOffsetMs)+'.'+String(row.partOffsetMs%1000).padStart(3,'0')+'</code>':'')+
+    (Number.isFinite(row.partOffsetMs)?'<small>'+t('זמן בחלק','Time within part')+'</small><code>'+withMs(row.partOffsetMs)+'</code>':'')+
     '<small>'+t('מזהה הקלטה','Recording ID')+'</small><code>'+esc(row.sessionId)+'</code>'+
     '<small>'+t('מזהה קטע','Excerpt ID')+'</small><code>'+esc(row.id)+'</code>');
 }

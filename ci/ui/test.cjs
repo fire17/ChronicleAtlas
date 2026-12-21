@@ -394,6 +394,8 @@ async function nativeBridge(browser){
   assert.equal(await page.evaluate(()=>window.atlasBack()),true);
   await click(page,'inspect');
   await page.locator('.word-details summary').click();
+  await assertText(page,'.excerpt-time',/48\.000 – .*48\.700/);
+  await assertText(page,'.word-details',/1 word needs review/);
   await assertText(page,'.word-details',/ASR 94%/);
   await assertText(page,'.word-details',/82 ms overlap/);
   await assertText(page,'.word-details',/Models disagree/);
