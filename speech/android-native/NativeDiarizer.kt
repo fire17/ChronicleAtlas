@@ -53,7 +53,7 @@ class NativeDiarizer @JvmOverloads constructor(
         val actual = hash.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
         require(actual == MODEL_SHA256) { "Model verification failed" }
         loadLibrary
-        if (bridgeVersionNative() != 2) throw UnsatisfiedLinkError("Unsupported native bridge")
+        if (bridgeVersionNative() != 3) throw UnsatisfiedLinkError("Unsupported native bridge")
         remaining = epochMs * 16
         handle = openNative(file.path.toByteArray(Charsets.UTF_8), centerFrames, epochMs,
             rightFrames, cacheFrames)
@@ -75,6 +75,22 @@ class NativeDiarizer @JvmOverloads constructor(
         check(handle != 0L && !closedEpoch) { "Epoch already ended" }
         closedEpoch = true
         return advance(null)
+    }
+
+    /** Used only after one window was completely flushed in the same session. */
+    @Synchronized
+    internal fun nextEpoch(epochMs: Int) {
+        check(handle != 0L && closedEpoch)
+        require(epochMs in 1..600_000)
+        try {
+            restartNative(handle, epochMs)
+            frame = 0L
+            closedEpoch = false
+            remaining = epochMs * 16
+        } catch (failure: Throwable) {
+            close()
+            throw failure
+        }
     }
 
     private fun advance(samples: FloatArray?): Frames {
@@ -101,5 +117,6 @@ class NativeDiarizer @JvmOverloads constructor(
     private external fun bridgeVersionNative(): Int
     private external fun openNative(path: ByteArray, center: Int, epochMs: Int, right: Int, cache: Int): Long
     private external fun feedNative(handle: Long, samples: FloatArray?): FloatArray
+    private external fun restartNative(handle: Long, epochMs: Int)
     private external fun destroyNative(handle: Long)
 }

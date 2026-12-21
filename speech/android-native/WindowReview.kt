@@ -1,5 +1,7 @@
 package org.chronicleatlas.speech
 
+import java.io.Closeable
+import java.io.File
 import java.io.IOException
 import java.util.TreeMap
 import java.util.UUID
@@ -131,33 +133,88 @@ fun reviewWindow(
     mediaStartMs: Long,
     centerFrames: Int = 100,
 ): WindowReview {
-    val duration = pcm16k.size / 16
-    if (pcm16k.size !in 1_600..9_600_000 || mediaStartMs < 0 ||
-        mediaStartMs > Long.MAX_VALUE - duration || centerFrames !in 1..264 ||
-        !pcm16k.all { it.isFinite() && it in -1f..1f }) {
-        return WindowReview.Unavailable(WindowReview.Reason.INVALID_INPUT)
+    val token = UUID.randomUUID().toString()
+    return SessionWindowReviewer(modelPath, token, centerFrames).use {
+        it.reviewWindow(token, pcm16k, mediaStartMs)
     }
-    return try {
-        val activity = ActivityBuilder(mediaStartMs, duration)
-        NativeDiarizer(modelPath, centerFrames, (pcm16k.size + 15) / 16).use { model ->
+}
+
+/**
+ * A short-lived, serialized worker for independent windows from ONE recording.
+ * Close at session end or immediately on withdrawal. No audio or labels are saved.
+ */
+class SessionWindowReviewer(
+    private val modelPath: String,
+    private val sessionToken: String,
+    private val centerFrames: Int = 100,
+) : Closeable {
+    private var engine: NativeDiarizer? = null
+    private var closed = false
+    private var lastModified = 0L
+
+    private fun start(epochMs: Int): NativeDiarizer {
+        val file = File(modelPath)
+        val active = engine
+        if (active == null) {
+            lastModified = file.lastModified()
+            return NativeDiarizer(modelPath, centerFrames, epochMs).also { engine = it }
+        }
+        // The caller controls the private model path. Do not keep a deleted or
+        // replaced model active across windows. A fresh handle verifies the hash.
+        if (!file.isFile || file.length() != 107_012_128L || file.lastModified() != lastModified)
+            throw IOException("Model unavailable")
+        active.nextEpoch(epochMs)
+        return active
+    }
+
+    @Synchronized
+    fun reviewWindow(sessionToken: String, pcm16k: FloatArray, mediaStartMs: Long): WindowReview {
+        if (closed || sessionToken.isBlank() || this.sessionToken != sessionToken) {
+            close()
+            return WindowReview.Unavailable(WindowReview.Reason.INVALID_INPUT)
+        }
+        val duration = pcm16k.size / 16
+        if (pcm16k.size !in 1_600..9_600_000 || mediaStartMs < 0 ||
+            mediaStartMs > Long.MAX_VALUE - duration || centerFrames !in 1..264 ||
+            !pcm16k.all { it.isFinite() && it in -1f..1f }) {
+            return WindowReview.Unavailable(WindowReview.Reason.INVALID_INPUT)
+        }
+        var success = false
+        return try {
+            if (Thread.currentThread().isInterrupted) throw CancellationException()
+            val activity = ActivityBuilder(mediaStartMs, duration)
+            val model = start((pcm16k.size + 15) / 16)
             for (i in pcm16k.indices step 16_000) {
                 if (Thread.currentThread().isInterrupted) throw CancellationException()
                 activity.append(model.push(pcm16k.copyOfRange(i, minOf(i + 16_000, pcm16k.size))))
             }
             activity.append(model.finish())
-            activity.finish()
+            if (Thread.currentThread().isInterrupted) throw CancellationException()
+            activity.finish().also { success = true }
+        } catch (_: IOException) {
+            WindowReview.Unavailable(WindowReview.Reason.MODEL_UNAVAILABLE)
+        } catch (_: SecurityException) {
+            WindowReview.Unavailable(WindowReview.Reason.MODEL_UNAVAILABLE)
+        } catch (_: IllegalArgumentException) {
+            WindowReview.Unavailable(WindowReview.Reason.MODEL_UNAVAILABLE)
+        } catch (_: LinkageError) {
+            WindowReview.Unavailable(WindowReview.Reason.LIBRARY_UNAVAILABLE)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IllegalStateException) {
+            WindowReview.Unavailable(WindowReview.Reason.PROCESSING_FAILED)
+        } finally {
+            if (!success) {
+                engine?.close()
+                engine = null
+            }
         }
-    } catch (_: IOException) {
-        WindowReview.Unavailable(WindowReview.Reason.MODEL_UNAVAILABLE)
-    } catch (_: SecurityException) {
-        WindowReview.Unavailable(WindowReview.Reason.MODEL_UNAVAILABLE)
-    } catch (_: IllegalArgumentException) {
-        WindowReview.Unavailable(WindowReview.Reason.MODEL_UNAVAILABLE)
-    } catch (_: LinkageError) {
-        WindowReview.Unavailable(WindowReview.Reason.LIBRARY_UNAVAILABLE)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: IllegalStateException) {
-        WindowReview.Unavailable(WindowReview.Reason.PROCESSING_FAILED)
+    }
+
+    @Synchronized
+    override fun close() {
+        closed = true
+        engine?.close()
+        engine = null
     }
 }

@@ -3,6 +3,11 @@ on:
   push:
     paths: ['speech/android-native/**', '!speech/android-native/*.md', '.github/workflows/speech-android-native.yml']
   workflow_dispatch:
+    inputs:
+      burst:
+        description: Include the five additional timing configurations
+        type: boolean
+        default: false
 permissions: {contents: read}
 jobs:
   native:
@@ -27,6 +32,8 @@ jobs:
         run: bash speech/android-native/provision.sh
       - name: Check the JNI stream on the API 33 emulator
         if: matrix.abi == 'x86_64'
+        env:
+          BURST: ${{ inputs.burst }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 33

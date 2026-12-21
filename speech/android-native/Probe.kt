@@ -26,6 +26,28 @@ private fun boundsChecks(path: String) {
         WindowReview.Reason.MODEL_UNAVAILABLE)
 }
 
+private fun sessionChecks(path: String, pcm: FloatArray, offset: Long): WindowReview.Ready {
+    val started = nanos()
+    val worker = SessionWindowReviewer(path, "synthetic")
+    worker.use {
+        val clean = worker.reviewWindow("synthetic", pcm, offset) as WindowReview.Ready
+        val fresh = ms(nanos() - started)
+        val quiet = worker.reviewWindow("synthetic", FloatArray(32_000), 0) as WindowReview.Ready
+        check(quiet.spans.isEmpty() && quiet.endMs == 2_000L)
+        val before = nanos()
+        val repeat = worker.reviewWindow("synthetic", pcm, offset) as WindowReview.Ready
+        val reused = ms(nanos() - before)
+        check(setOf(clean.epochId, quiet.epochId, repeat.epochId).size == 3)
+        check(clean.frameCount == repeat.frameCount && clean.spans == repeat.spans)
+        check(worker.reviewWindow("other-session", pcm, offset) is WindowReview.Unavailable)
+        check(worker.reviewWindow("synthetic", pcm, offset) is WindowReview.Unavailable)
+        println(String.format(Locale.ROOT,
+            "REUSE_OK open_and_review_ms=%.2f reset_and_review_ms=%.2f silence_spans=%d",
+            fresh, reused, quiet.spans.size))
+        return clean
+    }
+}
+
 /** AVD-only diagnostic. Run on an ephemeral test signal outside any app's data directory. */
 fun main(args: Array<String>) {
     check(args.size == 3)
@@ -45,6 +67,7 @@ fun main(args: Array<String>) {
     var peak = 0f
     var low = Float.POSITIVE_INFINITY
     var finish = 0.0
+    var reset = 0.0
     var calls = 0
     val startMs = 9_007_199_255L
     val activity = ActivityBuilder(startMs, 12_000)
@@ -94,12 +117,17 @@ fun main(args: Array<String>) {
         accept(result)
         check(runCatching { it.finish() }.exceptionOrNull() is IllegalStateException)
         check(runCatching { it.push(floatArrayOf(0f)) }.exceptionOrNull() is IllegalStateException)
+        val resetStart = nanos()
+        it.nextEpoch(1_000)
+        reset = ms(nanos() - resetStart)
+        val empty = it.finish()
+        check(empty.firstFrame == 0L && empty.frameCount == 0)
     }
     model.close()
     check(abs(count - 1_200) <= 8 && peak > .2f && low < .1f) { "Unexpected activity timeline" }
     check(runCatching { model.finish() }.exceptionOrNull() is IllegalStateException)
     val first = activity.finish()
-    val second = reviewWindow(args[0], pcm, startMs) as WindowReview.Ready
+    val second = sessionChecks(args[0], pcm, startMs)
     check(first.epochId != second.epochId)
     check(first.spans.isNotEmpty() && second.spans.isNotEmpty())
     check(second.endMs == startMs + 12_000 && second.startMs == startMs)
@@ -116,6 +144,6 @@ fun main(args: Array<String>) {
     }
     println(String.format(Locale.ROOT,
         "NATIVE_OK frames=%d calls=%d init_ms=%.2f push_total_ms=%.2f push_max_ms=%.2f " +
-        "finish_ms=%.2f first_input_ms=%d first_wall_ms=%.2f inference_rtf=%.4f peak=%.4f",
-        count, calls, init, total, maxPush, finish, firstInput, firstWall, (total + finish) / 12_000, peak))
+        "finish_ms=%.2f reset_ms=%.3f first_input_ms=%d first_wall_ms=%.2f inference_rtf=%.4f peak=%.4f",
+        count, calls, init, total, maxPush, finish, reset, firstInput, firstWall, (total + finish) / 12_000, peak))
 }

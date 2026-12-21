@@ -45,6 +45,22 @@ struct Engine {
         if (model.cfg().num_speakers != kSpeakers ||
             std::abs(stream.seconds_per_frame() - 0.010) > 1.e-7)
             throw std::runtime_error("Unsupported diarizer");
+        // The desktop runtime keeps up to 48 graph shapes. Retain only the steady
+        // shape, warm-up steps and a few tails on Android.
+        model.model().session()->set_run_cache_capacity(6);
+    }
+
+    void restart(int epoch_ms) {
+        if (!finished || epoch_ms < 1 || epoch_ms > 600000)
+            throw std::logic_error("Cannot start the next epoch");
+        // Keep model weights and compiled graphs. Drop AOSC state, features, raw
+        // probabilities, audio history, timeline offsets and the prior output cursor.
+        stream.reset();
+        if (stream.n_frames() != 0 || !stream.frame_probs().empty())
+            throw std::runtime_error("Incomplete stream reset");
+        remaining = 16LL * epoch_ms;
+        written = 0;
+        finished = false;
     }
 
     jfloatArray process(JNIEnv* env, jfloatArray input) {
@@ -91,7 +107,7 @@ void fail(JNIEnv* env, const char* message) {
 
 extern "C" JNIEXPORT jint JNICALL
 Java_org_chronicleatlas_speech_NativeDiarizer_bridgeVersionNative(JNIEnv*, jobject) {
-    return 2;
+    return 3;
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -123,6 +139,17 @@ Java_org_chronicleatlas_speech_NativeDiarizer_feedNative(
     } catch (...) {
         fail(env, "Native processing failed. Discard this epoch");
         return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_chronicleatlas_speech_NativeDiarizer_restartNative(
+        JNIEnv* env, jobject, jlong handle, jint epoch_ms) {
+    try {
+        if (!handle) throw std::logic_error("No open model");
+        reinterpret_cast<Engine*>(handle)->restart(epoch_ms);
+    } catch (...) {
+        fail(env, "Cannot reset the local diarization epoch");
     }
 }
 
