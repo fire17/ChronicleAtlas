@@ -2,7 +2,7 @@ name: Android preview
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'web/**', 'ci/android-runtime.sh', '.github/workflows/apk.yml']
+    paths: ['android/app/src/main/**', 'android/**/*.kts', 'android/gradle.properties', 'android/**.pro', 'web/**', 'ci/android-runtime.sh', '.github/workflows/apk.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:

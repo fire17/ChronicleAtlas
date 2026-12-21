@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .core import Registry, Turn, UNKNOWN, solo_ranges, spans, window_rows
 from .models import prepare
+from .versions import WHISPER
 from .language import annotate, ranges
 
 RATE = 16000
@@ -78,19 +79,23 @@ class Worker:
 
     def __init__(self, cache, *, model="small", language=None, device="cpu",
                  allow_download=False, cluster_threshold=.5, threads=2, beam=3,
-                 language_mode="whole", expected=(), min_language_score=.65):
-        import sherpa_onnx as sherpa
-        from faster_whisper import WhisperModel
-
-        if model == "ivrit-turbo" and language != "he":
+                 language_mode="whole", expected=(), min_language_score=.65, mode="combined"):
+        if model == "ivrit-turbo" and mode != "diarization-only" and language != "he":
             raise ValueError("The Hebrew specialist requires --language he")
-        segment, embed, whisper = prepare(cache, model, allow_download)
-        self.asr = WhisperModel(whisper, device=device, local_files_only=True,
-                                compute_type="int8" if device == "cpu" else "float16",
-                                cpu_threads=threads)
+        segment, embed, whisper = prepare(cache, model, allow_download, mode=mode)
+        self.mode = mode
+        self.asr = None
+        if whisper:
+            from faster_whisper import WhisperModel
+            self.asr = WhisperModel(whisper, device=device, local_files_only=True,
+                                    compute_type="int8" if device == "cpu" else "float16",
+                                    cpu_threads=threads)
         self.language, self.model, self.beam = language, model, beam
         self.language_mode, self.expected = language_mode, expected
         self.min_language_score = min_language_score
+        if mode == "asr-only":
+            return
+        import sherpa_onnx as sherpa
         extractor = sherpa.SpeakerEmbeddingExtractorConfig(model=embed, num_threads=threads)
         config = sherpa.OfflineSpeakerDiarizationConfig(
             segmentation=sherpa.OfflineSpeakerSegmentationModelConfig(
@@ -140,16 +145,21 @@ class Worker:
 
     def block(self, audio, session, offset_ms, registry, *, probe=None,
               separator=None, alternatives=None):
-        turns, timeline, observations = self.observe(audio)
+        if self.mode != "combined" and (probe is not None or separator is not None):
+            raise ValueError("Secondary models require combined mode")
+        if len(audio) < 160 * 16 or not audio.any():
+            return [], []
+        turns, timeline, observations = (self.observe(audio) if self.mode != "asr-only"
+                                         else ([], [], {}))
         revision = probe(self, audio, registry, turns) if probe else None
         if revision is None:
-            labels = registry.assign(observations)
+            labels = registry.assign(observations) if observations else {}
         else:
             turns, timeline, labels = revision
         intervals = [dict(session=session, start_ms=t.start_ms + offset_ms,
                           end_ms=t.end_ms + offset_ms, window_ms=offset_ms,
                           track=t.track, speaker=labels.get(t.track, UNKNOWN)) for t in turns]
-        if len(audio) < 160 * 16:
+        if self.mode == "diarization-only":
             return [], intervals
         if separator is not None:
             from .overlap import candidates
@@ -170,11 +180,13 @@ class Worker:
                                    local, labels, f"faster-whisper-{self.model}", info.language):
                 annotate(row, info, forced=self.language, expected=self.expected,
                          min_probability=self.min_language_score)
+                row["asr_revision"] = WHISPER[self.model][0]
+                row["mode"] = self.mode
                 rows.append(row)
         return rows, intervals
 
     def transcribe(self, path, session, *, offset_ms=0, registry=None, seconds=24):
         registry = registry or Registry()
         for relative_ms, audio in windows(path, seconds):
-            rows, _ = self.block(audio, session, relative_ms + offset_ms, registry)
-            yield from rows
+            rows, turns = self.block(audio, session, relative_ms + offset_ms, registry)
+            yield from turns if self.mode == "diarization-only" else rows

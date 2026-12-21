@@ -74,6 +74,22 @@ def main():
                 assert item["wall_start_ms"] - item["start_ms"] == expected
         assert state.stat().st_mode & 0o077 == 0
         assert not run(cmd, check=True, stdout=-1).stdout
+        # Separate fresh caches prove the disabled branch never fetches a model.
+        for mode in ("asr-only", "diarization-only"):
+            cache = root / mode
+            command = [sys.executable, "-m", "speech", "transcribe", str(path),
+                       "--mode", mode, "--model", "tiny", "--cache", str(cache),
+                       "--language", "en", "--beam", "1", "--allow-download"]
+            records = [json.loads(line) for line in run(command, check=True, text=True,
+                                                       stdout=-1).stdout.splitlines()]
+            assert records
+            if mode == "asr-only":
+                assert all(r["speaker"] == "unknown" and r["words"] for r in records)
+                assert not list(cache.glob("*.onnx"))
+            else:
+                assert all("text" not in r and "words" not in r for r in records)
+                assert not list(cache.glob("whisper-*"))
+            print(f"{mode}_rows: {len(records)}")
         print(f"archive_rows: {len(rows)}")
         print(f"archive_turns: {len(parts)}")
         print("replayed_duplicate_rows: 0")

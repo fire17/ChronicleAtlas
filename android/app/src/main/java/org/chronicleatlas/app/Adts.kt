@@ -12,6 +12,7 @@ internal object Adts {
     const val SEGMENT_FRAMES = 704 // 30.037 s, never reset an encoder at a file boundary
     const val SYNC_FRAMES = 47 // 2.005 s
 
+    fun paddingSamples(samples: Long): Int = (SAMPLES - (samples % SAMPLES).toInt()) % SAMPLES
     fun ms(frames: Long): Long = frames * SAMPLES * 1000 / RATE
     fun frameAt(ms: Long): Long = ms * RATE / (1000L * SAMPLES)
 

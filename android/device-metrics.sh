@@ -58,7 +58,7 @@ def collect(stage):
         "qemuRssKiB": sum(qemu), "qemuCount": len(qemu), "javaRssKiB": sum(java),
     }
     data = shell("cat /proc/meminfo; df -k /data; pidof org.chronicleatlas.app || true")
-    disk = re.search(r"^\S+\s+\d+\s+\d+\s+(\d+)\s+\d+%\s+/data\s*$", data, re.M)
+    disk = re.search(r"^\S+\s+\d+\s+\d+\s+(\d+)\s+\d+%\s+/data(?:/[^\s]+)?\s*$", data, re.M)
     row.update(adbOnline=bool(data), guestTotalKiB=number(data, "MemTotal"),
                guestAvailableKiB=number(data, "MemAvailable"),
                guestDataFreeKiB=int(disk[1]) if disk else None)

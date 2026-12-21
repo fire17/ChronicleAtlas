@@ -26,6 +26,20 @@ class AdtsTest {
         assertThrows(IllegalArgumentException::class.java) { frame(8185) }
     }
 
+    @Test fun preservePartialPcmAtEveryPossibleEndOffset() {
+        for (clock in listOf(0L, 1024L * 1_000_000_000L)) {
+            for (remainder in 0 until Adts.SAMPLES) {
+                val input = clock + remainder
+                val zeros = Adts.paddingSamples(input)
+                assertTrue(zeros in 0 until Adts.SAMPLES)
+                assertEquals(0L, (input + zeros) % Adts.SAMPLES)
+                assertEquals(remainder == 0, zeros == 0)
+            }
+        }
+        // A 90-second segment ends 384 samples past its last complete frame.
+        assertEquals(640, Adts.paddingSamples(90L * Adts.RATE))
+    }
+
     @Test fun everyPossibleByteCutPreservesExactlyTheCompleteFrames() {
         val sizes = listOf(11, 8, 300, 257, 898)
         val bytes = sizes.fold(byteArrayOf()) { stream, size -> stream + frame(size - Adts.HEADER) }

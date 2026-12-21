@@ -14,10 +14,12 @@ finish() {
 }
 trap finish EXIT
 args=()
+limit=180
 if [[ "$1" == voice ]]; then
+  limit=930
   args=(-e class org.chronicleatlas.app.SpeechTest -e modelTest yes)
 fi
-adb shell am instrument -w "${args[@]}" org.chronicleatlas.app.test/androidx.test.runner.AndroidJUnitRunner | tee device-test.log
+timeout --foreground -k 10 "$limit" adb shell am instrument -w "${args[@]}" org.chronicleatlas.app.test/androidx.test.runner.AndroidJUnitRunner | tee device-test.log
 grep -E 'OK \([1-9][0-9]* tests?\)' device-test.log
 if [[ "$1" == voice ]]; then
   grep -F '"stage":"transcribed"' device-test.log

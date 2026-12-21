@@ -44,3 +44,27 @@ class LanguagePolicyTests(unittest.TestCase):
         output = flags("أهلا hello", None, forced="ar")
         self.assertEqual(output["language_hint"], "unknown")
         self.assertIn("multiple_scripts", output["language_review"])
+
+
+class ModeTests(unittest.TestCase):
+    def test_caller_can_decline_speaker_models(self):
+        from unittest.mock import patch
+        from speech.models import prepare
+        with patch("speech.models.prepare_speakers", side_effect=AssertionError("Speaker model")):
+            with patch("speech.models.prepare_asr", return_value="asr"):
+                self.assertEqual(prepare("cache", mode="asr-only"), (None, None, "asr"))
+
+    def test_caller_can_decline_asr_models(self):
+        from unittest.mock import patch
+        from speech.models import prepare
+        with patch("speech.models.prepare_asr", side_effect=AssertionError("ASR model")):
+            with patch("speech.models.prepare_speakers", return_value=("segment", "embedding")):
+                self.assertEqual(prepare("cache", mode="diarization-only"),
+                                 ("segment", "embedding", None))
+
+    def test_no_speaker_state_loaded_when_disabled(self):
+        from speech.__main__ import parser, run
+        args = parser().parse_args(["transcribe", "sample.wav", "--mode", "asr-only",
+                                    "--state", "private.state"])
+        with self.assertRaisesRegex(ValueError, "ASR-only"):
+            run(args)

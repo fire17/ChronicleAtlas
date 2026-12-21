@@ -18,7 +18,6 @@ internal interface AudioInput {
 @SuppressLint("MissingPermission") // Service verifies RECORD_AUDIO immediately before opening.
 internal class Microphone : AudioInput {
     private val recorder: AudioRecord
-    private val scratch by lazy { ByteBuffer.allocateDirect(Adts.SAMPLES * 2) }
     init {
         val minBuffer = AudioRecord.getMinBufferSize(Adts.RATE,
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -41,14 +40,7 @@ internal class Microphone : AudioInput {
 
     override fun read(buffer: ByteBuffer, length: Int): Int {
         // A stalled input route must never prevent the user from stopping.
-        val target = if (buffer.isDirect) buffer else scratch.apply { clear() }
-        val n = recorder.read(target, length, AudioRecord.READ_NON_BLOCKING)
-        if (target !== buffer && n > 0) {
-            target.limit(n)
-            buffer.put(target)
-            buffer.position(0)
-        }
-        return n
+        return recorder.read(buffer, length, AudioRecord.READ_NON_BLOCKING)
     }
     override fun stop() = recorder.stop()
     override fun release() = recorder.release()

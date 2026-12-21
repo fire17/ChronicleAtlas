@@ -2,7 +2,7 @@ name: Android device simulation
 on:
   push:
     branches: [main]
-    paths: ['android/**','.github/workflows/emulator.yml']
+    paths: ['ci/device.sh','android/**','.github/workflows/emulator.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:

@@ -55,7 +55,19 @@ def fetch(path, url, size, oid, allow_download):
     return path
 
 
-def prepare(cache, model="small", allow_download=False):
+MODES = ("combined", "asr-only", "diarization-only")
+
+
+def prepare(cache, model="small", allow_download=False, *, mode="combined"):
+    if mode not in MODES:
+        raise ValueError("Invalid speech mode")
+    segment, embedding = (prepare_speakers(cache, allow_download)
+                          if mode != "asr-only" else (None, None))
+    asr = prepare_asr(cache, model, allow_download) if mode != "diarization-only" else None
+    return segment, embedding, asr
+
+
+def prepare_speakers(cache, allow_download=False):
     cache = Path(cache).expanduser()
     archive = fetch(cache / f"{SEGMENT}.tar.bz2",
                     f"{RELEASE}/speaker-segmentation-models/{SEGMENT}.tar.bz2",
@@ -74,8 +86,7 @@ def prepare(cache, model="small", allow_download=False):
                 with tempfile.NamedTemporaryFile(dir=cache, delete=False) as out:
                     out.write(data)
                 os.replace(out.name, target)
-    directory = prepare_asr(cache, model, allow_download)
-    return str(cache / f"{SEGMENT}-model.onnx"), str(embedding), directory
+    return str(cache / f"{SEGMENT}-model.onnx"), str(embedding)
 
 
 def prepare_asr(cache, model, allow_download=False):

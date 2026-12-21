@@ -2,7 +2,7 @@ name: Phone voice pipeline
 on:
   push:
     branches: [main]
-    paths: ['android/app/src/androidTest/**/SpeechTest.kt','.github/workflows/phone.yml']
+    paths: ['ci/device.sh','android/app/src/androidTest/**/SpeechTest.kt','.github/workflows/phone.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:

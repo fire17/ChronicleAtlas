@@ -96,6 +96,9 @@ class TestAlignment(unittest.TestCase):
         self.assertEqual(rows[0]["words"][0]["start_ms"], 36020)
         self.assertEqual(rows[-1]["end_ms"], 36900)
         self.assertEqual(len(set(r["id"] for r in rows)), 3)
+        self.assertEqual([r["part"] for r in rows], [0, 1, 2])
+        self.assertEqual(len({r["utterance_id"] for r in rows}), 1)
+        self.assertEqual({r["parts"] for r in rows}, {3})
         self.assertTrue(all(not r["verified"] and r["kind"] == "asr" for r in rows))
 
     def test_unaligned_segment_cannot_be_silently_discarded(self):

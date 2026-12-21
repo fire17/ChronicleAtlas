@@ -14,7 +14,7 @@ from .adapter import Worker, decode, FORMATS
 from .timeline import source
 from zipfile import BadZipFile
 from .core import Registry
-from .models import EMBED_HASH, prepare
+from .models import EMBED_HASH, MODES, prepare
 from .versions import WHISPER
 
 DEFAULT_CACHE = Path(os.environ.get("XDG_CACHE_HOME", "~/.cache")) / "chronicle-atlas"
@@ -28,6 +28,8 @@ def parser():
                        help="Also download a two-voice separator for optional review")
     run = sub.add_parser("transcribe", help="Transcribe a local recording")
     for cmd in (fetch, run):
+        cmd.add_argument("--mode", choices=MODES, default="combined",
+                         help="Load only requested speech components")
         cmd.add_argument("--model", choices=list(WHISPER), default="small")
         cmd.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
     run.add_argument("input", type=Path)
@@ -53,21 +55,23 @@ def parser():
     return p
 
 
-def load(path, session):
+def load(path, session, mode="combined"):
     if path is None or not path.exists():
         return Registry(), None
     state = json.loads(path.read_text(encoding="utf8"))
     if (state["session"], state["embed"]) != (session, EMBED_HASH):
         raise ValueError("State belongs to a different session or embedding model")
+    if state.get("mode", "combined") != mode:
+        raise ValueError("Use a different checkpoint for a different speech mode")
     return Registry(state["profiles"]), state["next_ms"]
 
 
-def checkpoint(path, session, registry, next_ms):
+def checkpoint(path, session, registry, next_ms, mode="combined"):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
         temp = Path(stream.name)
         try:
             json.dump(dict(session=session, embed=EMBED_HASH, profiles=registry.profiles,
-                           next_ms=next_ms), stream, allow_nan=False)
+                           next_ms=next_ms, mode=mode), stream, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
         except BaseException:
@@ -86,11 +90,17 @@ def private_sink(path):
 
 def run(args):
     if args.command == "fetch":
-        prepare(args.cache, args.model, True)
+        if args.with_separation and args.mode != "combined":
+            raise ValueError("Separation requires combined mode")
+        prepare(args.cache, args.model, True, mode=args.mode)
         if args.with_separation:
             from .overlap import Separator
             Separator(args.cache, allow_download=True)
         return
+    if args.mode != "combined" and (args.turns or args.overlap_candidates):
+        raise ValueError("Sidecars require combined mode. Diarization-only emits turns on stdout")
+    if args.state and args.mode == "asr-only":
+        raise ValueError("ASR-only mode does not load or save speaker state")
     files = [item.resolve() for item in (args.input, args.timeline, args.state, args.turns,
                                             args.overlap_candidates) if item]
     if len(files) != len(set(files)):
@@ -118,11 +128,11 @@ def transcribe(args, stream, timeline):
     expected = [part.strip().lower() for part in (args.expected_languages or "").split(",") if part]
     if args.language and expected and args.language not in expected:
         raise ValueError("Forced language must be one of the expected languages")
-    registry, next_ms = load(args.state, session)
+    registry, next_ms = load(args.state, session, args.mode)
     model = Worker(args.cache, model=args.model, language=args.language, device=args.device,
                    allow_download=args.allow_download, cluster_threshold=args.cluster_threshold,
                    threads=args.threads, beam=args.beam, language_mode=args.language_mode,
-                   expected=expected, min_language_score=args.min_language_score)
+                   expected=expected, min_language_score=args.min_language_score, mode=args.mode)
     separator = None
     if args.overlap_candidates:
         from .overlap import Separator
@@ -149,11 +159,11 @@ def transcribe(args, stream, timeline):
                 for turn in intervals:
                     print(json.dumps(turn), file=turns)
                 turns.flush()
-            for row in rows:
+            for row in (intervals if args.mode == "diarization-only" else rows):
                 print(json.dumps(row, ensure_ascii=False, allow_nan=False))
             sys.stdout.flush()
             if args.state:
-                checkpoint(args.state, session, registry, end)
+                checkpoint(args.state, session, registry, end, args.mode)
 
 
 if __name__ == "__main__":

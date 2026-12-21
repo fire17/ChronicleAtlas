@@ -199,6 +199,7 @@ class RecorderService : Service() {
                 val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, Adts.RATE, 1)
                 format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
                 format.setInteger(MediaFormat.KEY_BIT_RATE, Adts.BITRATE)
+                format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, Adts.SAMPLES * 2)
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 codec.start()
                 if (Capture.stopping) return
@@ -225,6 +226,8 @@ class RecorderService : Service() {
         var lastSignal = 0L
         var nextPolicyCheck = 0L
         var policySilenced = false
+        val pcmBytes = Adts.SAMPLES * 2
+        val scratch = java.nio.ByteBuffer.allocateDirect(pcmBytes)
         var eos = false
         var lastProgress = SystemClock.elapsedRealtime()
         while (true) {
@@ -234,13 +237,21 @@ class RecorderService : Service() {
                     val buffer = checkNotNull(codec.getInputBuffer(input))
                     buffer.clear()
                     val pts = samples * 1_000_000 / Adts.RATE
+                    check(buffer.capacity() >= pcmBytes)
                     var count = 0
-                    while (!Capture.stopping && !Capture.pauseRequested && count == 0) {
-                        // A full AAC access unit represents 42.67 ms. Poll only when empty.
-                        count = recorder.read(buffer, minOf(buffer.capacity(), Adts.SAMPLES * 2))
-                        if (count == 0) {
+                    while (!Capture.stopping && !Capture.pauseRequested && count < pcmBytes) {
+                        scratch.clear()
+                        val n = recorder.read(scratch, pcmBytes - count)
+                        check(n >= 0 && n % 2 == 0 && n <= pcmBytes - count)
+                        if (n == 0) {
                             check(SystemClock.elapsedRealtime() - lastProgress < 8_000)
+                            // A full AAC access unit represents 42.67 ms. Poll only when empty.
                             Thread.sleep(38)
+                        } else {
+                            scratch.position(0)
+                            scratch.limit(n)
+                            buffer.put(scratch)
+                            count += n
                         }
                     }
                     if (count == 0) {
@@ -248,7 +259,10 @@ class RecorderService : Service() {
                         codec.queueInputBuffer(input, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         eos = true
                     } else {
-                        check(count > 0 && count % 2 == 0)
+                        // Some encoders discard an incomplete final access unit on EOS.
+                        // Deliver a single full frame, including when input reads were short.
+                        val padding = Adts.paddingSamples(count / 2L)
+                        repeat(padding) { buffer.putShort(0) }
                         var peak = 0
                         buffer.order(java.nio.ByteOrder.LITTLE_ENDIAN)
                         for (i in 0 until count step 2) peak = maxOf(peak, abs(buffer.getShort(i).toInt()))
@@ -264,8 +278,8 @@ class RecorderService : Service() {
                             if (muted) Capture.error(getString(R.string.muted))
                             updateNotification()
                         }
-                        codec.queueInputBuffer(input, 0, count, pts, 0)
-                        samples += count / 2
+                        codec.queueInputBuffer(input, 0, pcmBytes, pts, 0)
+                        samples += Adts.SAMPLES
                     }
                 }
             }

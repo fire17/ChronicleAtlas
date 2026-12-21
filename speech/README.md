@@ -21,6 +21,10 @@ python -m speech transcribe /private/Chronicle-EXAMPLE.aac --model small \
 * The default 24-second block looks for a quieter cut in its final two seconds. `--window` accepts 10 to 30 seconds. Playback offsets advance by decoded samples. Pauses absent from concatenated audio cannot be inferred. A window cut can split a word.
 * Every window emits UTF-8 JSONL on stdout. `--turns` optionally saves overlapping speech regions to a new file including regions without recognized words. No voice templates are saved by default. To reduce idle memory, stop the worker after processing the last completed file.
 
+### Choose what to process
+
+Both `fetch` and `transcribe` accept `--mode`. Use the same mode for model preparation and inference. The default `combined` mode runs both branches. `asr-only` skips the speaker models and refuses voice state. It emits text labeled with an unknown speaker. `diarization-only` skips the speech recognizer and emits anonymous active speaker intervals to stdout, without words or transcripts. Separate review files require combined mode. Files from previous runs are not deleted automatically.
+
 ### Continuing a session
 
 For completed segments, reuse one `Worker` and one `Registry` per session. Pass the start of each segment on the recording's **media** clock. A registry holds at most 48 active profiles by default and has no global roster. Incoming local clusters may be renumbered on every window.
@@ -45,6 +49,7 @@ Replaying a source with the same state skips fully processed windows. Use `--off
 | Field | Meaning |
 |---|---|
 | `id`, `session` | Source ID based on session, window and segment ordinal. Separate model reruns require revision tracking. |
+| `utterance_id`, `part`, `parts` | Reassemble one original decoder segment in ascending zero-based part order, without spaces added between parts. |
 | `start_ms`, `end_ms` | Half-open media offsets. ASR timing is approximate. |
 | `speaker` | Anonymous, session-scoped cluster such as `S001`, or `unknown`. No name is inferred. |
 | `text`, `kind`, `verified` | The decoder's exact string, tagged `asr` and `false`. Only a reviewer listening to audio can certify a quotation. |

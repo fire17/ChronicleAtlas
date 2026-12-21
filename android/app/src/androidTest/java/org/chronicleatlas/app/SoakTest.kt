@@ -190,7 +190,7 @@ class SoakTest {
                 .put("verifiedBytes", bytes).put("codecPaddingMs", padding)
             report("verified", id, metrics)
             assertEquals(0, discontinuities)
-            assertTrue("Missing input or excessive codec padding", padding in -42L..400L)
+            assertTrue("Missing input or excessive codec padding", padding in 0L..400L)
             assertEquals(targetSamples, samples)
             assertTrue(media >= goal)
             val row = Archive.list(ctx).getJSONObject(0)

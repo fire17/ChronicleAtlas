@@ -167,9 +167,14 @@ def window_rows(session, offset_ms, duration_ms, segments, timeline, labels, mod
         for part, (speaker, raw_text, items) in enumerate(groups):
             a = min((w["start_ms"] for w in items), default=offset_ms + round(seg.start * 1000))
             b = max((w["end_ms"] for w in items), default=offset_ms + round(seg.end * 1000))
+            if raw_text:
+                a = min(a, offset_ms + round(seg.start * 1000))
+                b = max(b, offset_ms + round(seg.end * 1000))
             a = min(max(offset_ms, a), offset_ms + duration_ms - 1)
             b = min(max(a + 1, b), offset_ms + duration_ms)
-            yield dict(id=f"{session}:{offset_ms}:{n}:{part}", session=session,
+            source = f"{session}:{offset_ms}:{n}"
+            yield dict(id=f"{source}:{part}", session=session,
+                       utterance_id=source, part=part, parts=len(groups),
                        start_ms=a, end_ms=b, speaker=speaker,
                        text=raw_text or "".join(w["text"] for w in items),
                        words=items, kind="asr", verified=False,
