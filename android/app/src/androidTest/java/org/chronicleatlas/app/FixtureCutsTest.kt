@@ -28,6 +28,23 @@ class FixtureCutsTest {
         }
     }
 
+    @Test fun observedIrregularWindowsTreatExactEndpointsAsIntact() {
+        val pcm = ByteArray(163832*2)
+        // In different slots the next cut lies at onset, end, just after end,
+        // inside the inserted gap and beyond the captured boundary list.
+        val marks = longArrayOf(192000L,720000L+192000+163832,1440000L+192000+163833,2160000L+192000+86000)
+        val raw = FixtureCuts(pcm,99062,720000,192000,239616,marks)
+        val shifted = FixtureCuts(pcm,99062,720000,194048,239616,marks)
+        repeat(5) { i ->
+            raw.add(i,i)
+            shifted.add(i,i)
+        }
+        check(raw.crossings == 1 && raw.summary(10).getInt("insertedGapCuts") == 1)
+        check(raw.summary(10).getInt("wholeTokenEdits") == 7)
+        check(shifted.crossings == 3 && shifted.summary(10).getInt("secondClipCuts") == 2)
+        check(shifted.summary(10).getInt("splitTokenEdits") == 6)
+    }
+
     @Test fun energyNearBoundaryAndSilentGapDoNotDependOnRecognizer() {
         val cut = 48000
         fun example(left: Boolean, right: Boolean, split: Long): org.json.JSONObject {

@@ -202,7 +202,8 @@ internal class PacedScores(
         return values.sorted()[ceil(values.size*p).toInt()-1]
     }
 
-    fun summary(cuts: FixtureCuts? = null, allowEmpty: Boolean = false): JSONObject {
+    fun summary(cuts: FixtureCuts? = null, allowEmpty: Boolean = false,
+                alignedCuts: FixtureCuts? = null): JSONObject {
         check(allowEmpty || nonempty > 0)
         var errors = hypotheses.last().size
         val edits = Edits().apply { inserted = errors; afterLast = errors }
@@ -246,6 +247,7 @@ internal class PacedScores(
             }
             errors += distance
             cuts?.add(slot,distance)
+            alignedCuts?.add(slot,distance)
         }
         // Two empty slots also handle one-label and fully abstained runs.
         val counts = labels.values.toList()+listOf(IntArray(2),IntArray(2))
@@ -272,5 +274,6 @@ internal class PacedScores(
             .put("timedMatchedTokens",timedMatches).put("tokenStartsBeforeClip200Ms",early)
             .put("tokenStartsAfterClip200Ms",late)
             .apply { if (cuts != null) put("cuts",cuts.summary(errors)) }
+            .apply { if (alignedCuts != null) put("alignedCuts",alignedCuts.summary(errors)) }
     }
 }

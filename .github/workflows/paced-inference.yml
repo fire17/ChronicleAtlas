@@ -1,5 +1,5 @@
 name: Android paced inference
-run-name: Evaluate ${{ inputs.seconds }} seconds of synthetic speech at ${{ inputs.window }} second windows (${{ inputs.cadence }})
+run-name: Evaluate ${{ inputs.seconds }} seconds of synthetic speech at ${{ inputs.window }} second windows (${{ inputs.cadence }}, quiet=${{ inputs.quiet }})
 on:
   workflow_dispatch:
     inputs:
@@ -21,9 +21,14 @@ on:
         required: true
         default: per-window
         options: [per-window,fixed30,fixed30-1500,fixed30-8000]
+      quiet:
+        description: Prefer quiet recording boundaries in the production recorder
+        type: boolean
+        default: false
+        required: true
 permissions: {contents: read}
 concurrency:
-  group: paced-asr-${{ inputs.cadence }}-${{ inputs.seconds }}-${{ inputs.window }}-${{ github.ref }}
+  group: paced-asr-${{ inputs.quiet }}-${{ inputs.cadence }}-${{ inputs.seconds }}-${{ inputs.window }}-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   device:
@@ -32,6 +37,7 @@ jobs:
     env:
       DURATION: ${{ inputs.seconds }}
       CADENCE: ${{ inputs.cadence }}
+      QUIET: ${{ inputs.quiet }}
       WINDOW: ${{ inputs.window }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

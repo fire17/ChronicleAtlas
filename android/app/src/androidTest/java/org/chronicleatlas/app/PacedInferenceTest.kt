@@ -19,6 +19,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.sqrt
 import kotlin.math.ceil
 
 /** A real on-device worker stays enabled through the whole synthetic capture and final drain. */
@@ -32,6 +34,7 @@ class PacedInferenceTest {
     private val seconds get() = checkNotNull(args.getString("paceSeconds")).toLong()
     private val cadence get() = args.getString("paceCadence") ?: "per-window"
     private val period get() = checkNotNull(args.getString("paceWindow")).toInt()
+    private val quiet get() = (args.getString("paceQuiet") ?: "false").toBooleanStrict()
     private val frames get() = RecordingProfile(period,48).segmentFrames.toLong()
     private val sessionSamples get() = Adts.RATE*seconds
     private val db get() = Integration.db(ctx).readableDatabase
@@ -75,7 +78,7 @@ class PacedInferenceTest {
         memory()
         val elapsed = now()
         lastReport = elapsed
-        val row = extra.put("cadence",cadence).put("stage",stage).put("targetSeconds",seconds).put("windowSeconds",period)
+        val row = extra.put("cadence",cadence).put("quietCuts",quiet).put("stage",stage).put("targetSeconds",seconds).put("windowSeconds",period)
             .put("wallMs",elapsed-began).put("processCpuMs",Process.getElapsedCpuTime()-processStart)
             .put("nativeHeapBytes",Debug.getNativeHeapAllocatedSize()).put("peakNativeHeapBytes",peakNative)
             .put("peakJavaHeapBytes",peakJava).put("freeBytes",ctx.filesDir.usableSpace)
@@ -110,7 +113,37 @@ class PacedInferenceTest {
             else -> Adts.RATE/4
         }
         val length = clip.size/2
-        fun cuts() = FixtureCuts(clip,split,stride,lead,frames*Adts.SAMPLES)
+        fun cuts(boundaries: LongArray, delay: Int = 0) =
+            FixtureCuts(clip,split,stride,lead+delay,frames*Adts.SAMPLES,boundaries)
+
+        /** Decode only the start. Estimate lag in samples using the actual on-device codec. */
+        fun alignment(parts: List<Segment>): Pair<Int,Int> {
+            val first = split.toInt()-Adts.RATE
+            check(first > Adts.RATE)
+            val source = ShortArray(first).also {
+                ByteBuffer.wrap(clip).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it)
+            }
+            val count = (lead+first+Adts.SAMPLES-1)/Adts.SAMPLES+4
+            val decoded = decodeProbe(packets(parts).take(count),count)
+            check(decoded.size >= lead+first+4*Adts.SAMPLES)
+            fun similarity(shift: Int): Double {
+                var dot = 0L
+                var x2 = 0L
+                var y2 = 0L
+                for (i in source.indices step 32) {
+                    val x = source[i].toLong()
+                    val y = decoded[lead+i+shift].toLong()
+                    dot += x*y
+                    x2 += x*x
+                    y2 += y*y
+                }
+                return if (x2 > 0 && y2 > 0) dot/sqrt(x2.toDouble()*y2) else 0.0
+            }
+            val shift = (-2*Adts.SAMPLES..4*Adts.SAMPLES).maxBy { similarity(it) }
+            val fit = (similarity(shift)*1000).toInt()
+            check(fit >= 600) { "Could not locate generated speech in AAC" }
+            return shift to fit
+        }
         val windows = ((total-lead-length)/stride+1).toInt()
         val split = ctx.assets.open("pace.split").bufferedReader().use { it.readText().trim().toLong() }
         private var origin = 0L
@@ -188,8 +221,11 @@ class PacedInferenceTest {
 
     /** Score across rows and rollovers, checking exact word provenance where available. */
     private fun compare(id: String, pcm: PacedPcm, parts: List<Segment>): JSONObject {
+        val origins = if (quiet && cadence == "per-window") LongArray(pcm.windows) {
+            (it*pcm.stride+pcm.lead)*1000/Adts.RATE
+        } else null
         val score = PacedScores(pcm.windows,pcm.stride,pcm.lead,pcm.split,cadence.startsWith("fixed30"),
-            fixtureSamples=pcm.length,windows=parts.map { it.offsetMs until it.offsetMs+it.durationMs })
+            recordedOriginsMs=origins,fixtureSamples=pcm.length,windows=parts.map { it.offsetMs until it.offsetMs+it.durationMs })
         db.rawQuery("SELECT payload FROM evidence WHERE s=? ORDER BY pos",arrayOf(id)).use { cursor ->
             while (cursor.moveToNext()) {
                 val item = JSONObject(cursor.getString(0))
@@ -197,7 +233,8 @@ class PacedInferenceTest {
                 val end = item.getLong("end_ms")
                 check(!item.getBoolean("verified") && item.getString("sessionId") == id)
                 check(begin >= 0 && end > begin && end <= finalMedia)
-                val index = (Adts.frameAt(begin)/frames).toInt()
+                val found = parts.binarySearchBy(begin) { it.offsetMs }
+                val index = if (found >= 0) found else -found-2
                 val part = parts[index]
                 check(begin >= part.offsetMs && end <= part.offsetMs+part.durationMs)
                 check(item.getLong("startedAt") == part.startedAt+begin-part.offsetMs)
@@ -205,23 +242,35 @@ class PacedInferenceTest {
                 score.add(item,index)
             }
         }
-        // Include rollover time. The fixture is available only when every containing segment is done.
-        val endLags = mutableListOf<Long>()
-        var crossing = 0
-        for (i in 0 until pcm.windows) {
-            val start = i*pcm.stride+pcm.lead
-            val end = start+pcm.length
-            val size = frames*Adts.SAMPLES
-            val last = ((end-1)/size).toInt()
-            if (start/size != last.toLong()) crossing++
-            endLags.add(completionAt[last]-end*1000/Adts.RATE)
+        // Report the historical input-clock comparison and a separate estimate aligned to AAC.
+        val (delay,fit) = pcm.alignment(parts)
+        val boundaries = parts.drop(1).map { it.startFrame*Adts.SAMPLES }.toLongArray()
+        val cuts = pcm.cuts(boundaries)
+        val aligned = pcm.cuts(boundaries,delay)
+        val result = score.summary(cuts,alignedCuts=aligned)
+        fun containing(sample: Long): Int {
+            val at = boundaries.binarySearch(sample)
+            return if (at >= 0) at+1 else -at-1
         }
-        val cuts = pcm.cuts()
-        val result = score.summary(cuts)
-        check(cuts.crossings == crossing)
+        fun endpoint(shift: Int, marker: FixtureCuts, prefix: String) {
+            val lags = mutableListOf<Long>()
+            var crossing = 0
+            for (i in 0 until pcm.windows) {
+                val start = i*pcm.stride+pcm.lead
+                val end = start+pcm.length
+                val last = containing(end-1+shift)
+                if (containing(start+shift) != last) crossing++
+                // Time from input to durable completion includes both encoding and rollover.
+                lags.add(completionAt[last]-end*1000/Adts.RATE)
+            }
+            check(marker.crossings == crossing)
+            result.put(prefix+"EndLagP50Ms",pct(lags,0.5)).put(prefix+"EndLagP95Ms",pct(lags,0.95))
+        }
+        endpoint(0,cuts,"fixture")
+        endpoint(delay,aligned,"alignedFixture")
         return result.put("fixtureLeadMs",pcm.lead*1000L/Adts.RATE)
-            .put("fixtureStrideSamples",pcm.stride).put("crossingFixtures",crossing)
-            .put("fixtureEndLagP50Ms",pct(endLags,0.5)).put("fixtureEndLagP95Ms",pct(endLags,0.95))
+            .put("fixtureStrideSamples",pcm.stride).put("crossingFixtures",cuts.crossings)
+            .put("aacDelaySamples",delay).put("firstClipSimilarityPermille",fit)
     }
 
     @Test fun workerRemainsEnabled() {
@@ -231,7 +280,9 @@ class PacedInferenceTest {
         check(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
         check(InputFactory.synthetic == null && Archive.list(ctx).length() == 0 && !Integration.enabled(ctx))
         check(AudioBackup.scope(ctx) == null)
-        Archive.configure(ctx,JSONObject().put("segmentSeconds",period).put("bitrateKbps",48))
+        Archive.configure(ctx,JSONObject().put("segmentSeconds",period).put("bitrateKbps",48)
+            .put("quietCuts",quiet))
+        check(Archive.profile(ctx) == RecordingProfile(period,48,quiet))
         val source = PacedPcm()
         InputFactory.synthetic = { source }
         val screen = openTestScreen()
@@ -274,13 +325,18 @@ class PacedInferenceTest {
             val cpu = Process.getElapsedCpuTime()-captureCpu
             val audit = AudioIntegrity.audit(ctx,id)
             val parts = Archive.segments(ctx,id)
+            check(checkNotNull(Archive.read(Archive.dir(ctx,id))).getBoolean("quietCuts") == quiet)
+            val full = parts.dropLast(1)
+            check(full.isNotEmpty() && full.all { it.frames in frames-58..frames })
+            val early = full.count { it.frames < frames }
+            check((early > 0) == quiet) { "Actual recording boundaries differed from requested policy" }
             finalMedia = audit.getLong("durationMs")
             check(audit.getString("state") == "verified" && audit.getInt("gaps") == 0)
             check(audit.getJSONObject("inputSignal").getLong("inputSamples") == sessionSamples)
             check(finalMedia-seconds*1000 in 0L..200L)
             check(completedLive > 0) { "No segment finished during recording" }
             val stop = now()
-            report("sealed",JSONObject().put("segments",parts.size).put("wallCaptureMs",wall)
+            report("sealed",JSONObject().put("segments",parts.size).put("earlySeals",early).put("wallCaptureMs",wall)
                 .put("cpuCaptureMs",cpu).put("maxInputGapMs",source.maxDeliveryGap))
             until("drain",900) {
                 poll(id)
@@ -289,6 +345,8 @@ class PacedInferenceTest {
             }
             val drained = now()-stop
             val metrics = compare(id,source,parts).put("segments",parts.size)
+                .put("earlySeals",early).put("minimumFullFrames",full.minOf { it.frames })
+                .put("maximumFullFrames",full.maxOf { it.frames })
                 .put("wallCaptureMs",wall).put("cpuCaptureMs",cpu).put("drainMs",drained)
                 .put("maxInputGapMs",source.maxDeliveryGap).put("verifiedBytes",audit.getLong("bytes"))
                 .put("frameGaps",audit.getInt("gaps"))

@@ -11,7 +11,7 @@ import java.nio.ByteOrder
  */
 internal class FixtureCuts(
     pcm: ByteArray, private val split: Long, private val stride: Long,
-    private val lead: Int, private val window: Long
+    private val lead: Int, private val window: Long, private val boundaries: LongArray? = null
 ) {
     private val reference = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
     private val length = pcm.size/2
@@ -36,6 +36,15 @@ internal class FixtureCuts(
     init {
         require(pcm.size%2 == 0 && length < window && stride >= lead+length)
         require(split > Adts.RATE && split < length)
+        // Every fixture is shorter than the shortest full output window. At most one
+        // boundary can fall inside it, including the shift for AAC lookahead.
+        if (boundaries != null) {
+            var previous = 0L
+            for (value in boundaries) {
+                require(value-previous >= length)
+                previous = value
+            }
+        }
     }
 
     private fun active(first: Int): Boolean {
@@ -50,7 +59,11 @@ internal class FixtureCuts(
 
     fun add(slot: Int, edits: Int) {
         val start = slot*stride+lead
-        val cut = window-start%window
+        val cut = if (boundaries == null) window-start%window else {
+            val found = boundaries.binarySearch(start)
+            val index = if (found >= 0) found+1 else -found-1
+            if (index < boundaries.size) boundaries[index]-start else length.toLong()
+        }
         if (cut >= length) {
             whole++
             wholeErrors += edits

@@ -110,6 +110,15 @@ The [endpoint marker run](https://github.com/fire17/ChronicleAtlas/actions/runs/
 
 Removing the first two packets of a padded copy aligned the marker in time but reduced first-20-ms correlation from 0.9985 to −0.0063. Keeping both opening packets and submitting two final zero packets preserved both ends on this encoder. New marker tests require at least 0.95 correlation at the first and last 20 and 100 ms and no unrepresented samples in every case, including the case where the fixture adds no zeros. The current implementation also handles larger reported delay hints up to eight packets. Physical device validation remains necessary.
 
+The updated foreground recorder passed 16 endpoints per emulator on four Android versions. All 64 represented the complete marker after alignment. Every measured delay was 2,048 samples and the lowest last-20-ms correlation was 0.9973. Each of 16 exported timelines restored identical AAC bytes, wall anchors, frame ranges and durations. The four runs in the first session on each emulator accepted 8,255 ms of input, plus 1,537 partial-frame and 8,192 explicit flush samples. Differences in encoder drain behavior make the playable duration platform-dependent.
+
+| Android API | First session playable duration | Standalone output packets from 48 frames, EOS empty / EOS with data |
+|---|---:|---:|
+| [29](https://github.com/fire17/ChronicleAtlas/actions/runs/50752206871) | 8,832 ms | 49 / 48 |
+| [33](https://github.com/fire17/ChronicleAtlas/actions/runs/50752206855) | 8,661 ms | 48 / 48 |
+| [35](https://github.com/fire17/ChronicleAtlas/actions/runs/50752207031) | 8,661 ms | 48 / 48 |
+| [36](https://github.com/fire17/ChronicleAtlas/actions/runs/50752206954) | 9,002 ms | 50 / 50 |
+
 ## Review service precheck
 
 A [paired service benchmark](https://github.com/fire17/ChronicleAtlas/actions/runs/50749711453) used 40 synthetic windows from the fixed 10-second profile. The same warmed service received the original and prechecked requests in A/B/B/A order. Both paths decoded every file in the main process. The candidate skipped requesting review only when the primary engine's existing threshold excluded the input. Here all 28 excluded windows contained only decoded zero samples. The original service produced no spans in them. On the 12 eligible windows, the first pass generated 19 spans. All 36 comparisons with subsequent passes agreed exactly in time, masks and overlap flags.
@@ -122,6 +131,8 @@ A [paired service benchmark](https://github.com/fire17/ChronicleAtlas/actions/ru
 | Original | 40 | 2.51 s | 10.69 s | 18.65 s | 31.85 s |
 
 The mean elapsed ratio was 3.10× (48.82 versus 15.73 s). A 12.06 s warmup preceded the measurement. Both original passes took longer than either prechecked pass. The large difference between original passes shows that host speed varied considerably. This benchmark excludes speech recognition, app queueing and capture, and the high proportion of digital silence limits how far this result can generalize.
+
+An [end-to-end three-minute check](https://github.com/fire17/ChronicleAtlas/actions/runs/50751784706) used the precheck with a virtual microphone, real worker, screen locks, acoustic review and six pairs of generated clips. Of 19 segments, 17 completed while locked. Median observed completion latency was 3.01 s and p95 was 20.28 s. The six repeated pairs had no token edits or fallback rows, with 15 of 96 tokens unassigned and 37 assigned inconsistently. The final quiet warning occurred during intentional silence. This test confirms the integration and still shows unreliable speaker distinctions.
 
 ## Inference queue
 
