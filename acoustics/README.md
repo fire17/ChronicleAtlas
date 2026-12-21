@@ -12,6 +12,9 @@ For each mixture the second pass applies different left and right padding, align
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [Conv-TasNet noisy](https://github.com/fire17/ChronicleAtlas/actions/runs/50739080301) | 409 / 480 | 0 | 11 / 80 | 0 / 80 | 0 / 237 eligible |
 | [Conv-TasNet clean with gain fit](https://github.com/fire17/ChronicleAtlas/actions/runs/50739080601) | 430 / 480 | 0 | 10 / 80 | 0 / 80 | 0 / 237 eligible |
+| [MossFormer2 with gain fit, small subset](https://github.com/fire17/ChronicleAtlas/actions/runs/50741835556) | 47 / 48 | 0 | 1 / 8 | 0 / 8 | 0 / 24 eligible |
+
+The [full MossFormer2 run](https://github.com/fire17/ChronicleAtlas/actions/runs/50737238662) was cancelled. It exceeded our time budget. The [uncalibrated launch](https://github.com/fire17/ChronicleAtlas/actions/runs/50740317919) rejected every mixture. We repeated the gain fit on six mixtures per set, a subset of the compact model fixtures. Median separation gains per set ranged from 16.30 to 23.67 dB. The two views took 10.39–16.58 seconds per second of audio and peak process memory was 2.62–3.01 GiB. This candidate belongs in selective offline comparisons. The sample is too small to rank models by assignment quality.
 
 [The initial clean export trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50738261513) rejected every pair. Scale-invariant separation may return very large values and arbitrary polarity. The revised evaluator uses absolute correlation when choosing a permutation and retains the signed correlation when testing consistency. For the clean export, the estimator fits two gains against the actual mixture, independently on alternating 100 ms blocks. Singular, sign-inconsistent and unstable estimates are rejected. Output scaling never sees a clean reference. The test distribution is reused, so the gain comparison is exploratory.
 
