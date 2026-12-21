@@ -1,13 +1,14 @@
 name: Kotlin voice support veto
 on:
   push:
-    paths: ['speech/signal-guard/*.kt', 'speech/signal-guard/src/*.kt', 'speech/signal_study.py', 'speech/signal_validation.py', 'speech/dictation_manifest.py', '.github/workflows/speech-signal.yml']
+    paths: ['speech/signal-guard/*.kt', 'speech/signal-guard/src/*.kt', 'speech/signal_study.py', 'speech/signal_validation.py', 'speech/signal_rooms.py', 'speech/dictation_manifest.py', '.github/workflows/speech-signal.yml']
   workflow_dispatch:
     inputs:
-      initial:
-        description: Repeat the initial controlled study
-        type: boolean
-        default: false
+      study:
+        description: Public voice support comparison
+        type: choice
+        default: rooms
+        options: [rooms, validation, initial]
 permissions: {contents: read}
 jobs:
   probe:
@@ -20,7 +21,7 @@ jobs:
         with: {python-version: '3.11'}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with: {distribution: temurin, java-version: '17'}
-      - run: python -m pip install -r speech/requirements.txt
+      - run: python -m pip install -r speech/requirements.txt "https://files.pythonhosted.org/packages/46/1f/7f02009bc7fc8955c391defee5348f510e589a020e4b40ca05edcb847854/pyarrow-20.0.0-cp311-cp311-manylinux_2_28_x86_64.whl#sha256=a6ad3e7758ecf559900261a4df985662df54fb7fdb55e8e3b3aa99b23d526b62"
       - name: Build isolated Kotlin guard
         shell: bash
         run: |
@@ -32,8 +33,9 @@ jobs:
           unzip -q compiler.zip
           kotlinc/bin/kotlinc -jvm-target 1.8 "$GITHUB_WORKSPACE"/speech/signal-guard/src/*.kt "$GITHUB_WORKSPACE"/speech/signal-guard/*.kt -include-runtime -d guard.jar
       - run: |
-          module=speech.signal_validation
-          if [[ "$INITIAL" == true ]]; then module=speech.signal_study; fi
+          module=speech.signal_rooms
+          if [[ "$STUDY" == "validation" ]]; then module=speech.signal_validation; fi
+          if [[ "$STUDY" == "initial" ]]; then module=speech.signal_study; fi
           python -m "$module" --allow-download --jar "$RUNNER_TEMP/guard.jar" | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
-        env: {OPENBLAS_NUM_THREADS: '1', INITIAL: "${{ inputs.initial }}"}
+        env: {OPENBLAS_NUM_THREADS: '1', STUDY: "${{ inputs.study }}"}

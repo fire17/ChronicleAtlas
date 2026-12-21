@@ -33,7 +33,7 @@ def conditions(readers):
     yield "independent_noise", [pcm*.01+noise.normal(0, .02, len(pcm)).astype("float32") for pcm in raw]
 
 
-def kotlin(jar, clips, *, variation=False):
+def kotlin(jar, clips, *, variant="signal"):
     import numpy as np
     payload = bytearray()
     for pcm in clips:
@@ -41,8 +41,10 @@ def kotlin(jar, clips, *, variation=False):
         payload.extend(pcm.astype(">f4").tobytes())
     payload.extend(struct.pack(">I", 0))
     command = ["java", "-jar", str(jar)]
-    if variation:
-        command.append("--variation")
+    if variant != "signal":
+        if variant not in {"variation", "relative"}:
+            raise ValueError("Unknown signal check")
+        command.append("--"+variant)
     completed = run(command, input=payload, check=True, stdout=-1, timeout=90)
     results = [tuple(map(int, line.split())) for line in completed.stdout.splitlines()]
     if len(results) != len(clips) or any(k not in (0, 1) or t < 0 for k, t in results):
