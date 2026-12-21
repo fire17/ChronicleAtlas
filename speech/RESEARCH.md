@@ -445,3 +445,24 @@ The [study](room_epochs.py) retained at most one unresolved file between submiss
 | Replication | 0.24 | 84.05% | 1.33% | 28.32% | 131 / 4,310 ms | 0.5745 |
 
 All three policies failed the screen. The 0.24 variant reduced overall exposure by 21% and 12% relative, but lost precision on the replication group and recovered none of its remaining short exposures. It remains a research tool. The variant read 1,728,000 bytes of float32 payload per 540 s group. The Linux C ABI copied 1,728,192 bytes per group including extra final frames. On Linux its Python scan took 0.743 and 0.794 ms at the 95th percentile per packet of up to 8 s. The lookback is 180 ms of model scores. Device timing, cache traffic and total working memory remain unmeasured.
+
+### 36 · A departing speaker, a newcomer and the original speaker's return
+
+The [entry challenge](https://github.com/fire17/ChronicleAtlas/actions/runs/50739564893) used 40 LibriSpeech validation readers outside the previous set of 40 test readers. Five clean and five other sessions had four distinct readers each. The [fixed script](entry_fixtures.py) begins with three people, drops one after 30 s, then adds 320, 640 and 1,100 ms interjections from a fourth person, an overlapping entrance and sustained turns from that person. The original third speaker returns near the end. The runner used trimmed read speech, a filtered quieter phone-like channel for the first interjections, background noise, 24 kHz 48 kbps mono AAC and 234-frame rollovers. The source correlations ranged from 0.9598 to 0.9951. Inserted intervals approximate actual speech and can contain pauses. No natural conversation, physical phone, or verified word attribution is implied.
+
+All four strategies use the same conventional pyannote activity evidence and WeSpeaker model. Independent review restarts native state at every file. Per-file linking carries native state for up to 95 s but estimates identity from each file. Pinned keeps the first eligible session identity for each native slot during the epoch. Supported requires fresh eligible evidence whenever a bound slot recurs. Its cosine to the stored profile must reach 0.42 and beat all other profiles by 0.05. Already-bound proposals leave profiles unchanged. All continuous variants use the same extracted observations, including their cost in timing.
+
+| Group | Review | DER | Correct of solo | Wrong of assigned | Exposed overlap | Entrant assigned an opening profile | Departed ID used while absent | Correct return |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Clean | Independent | 24.97% | 82.24% | 1.10% | 8.74% | 0 ms | 42 ms | 12,710 ms |
+| Clean | Per file | 21.18% | 86.81% | 0.17% | 21.28% | 278 ms | 26 ms | 6,952 ms |
+| Clean | Pinned | 21.19% | 86.66% | 0.32% | 21.28% | 934 ms | 682 ms | 6,952 ms |
+| Clean | Supported | 21.19% | 86.66% | 0.17% | 21.28% | 278 ms | 26 ms | 6,952 ms |
+| Other | Independent | 28.04% | 79.08% | 0.18% | 22.88% | 350 ms | 0 ms | 7,008 ms |
+| Other | Per file | 20.93% | 87.20% | 0.30% | 32.50% | 888 ms | 0 ms | 9,400 ms |
+| Other | Pinned | 16.77% | 90.93% | 0.32% | 37.18% | 888 ms | 0 ms | 9,400 ms |
+| Other | Supported | 17.06% | 90.64% | 0.32% | 37.18% | 888 ms | 0 ms | 9,400 ms |
+
+DER uses the optimal one-to-one mapping over each complete recording. A separate scorer attributes an opening profile only when at least 1,000 ms of assigned solo speech during the first 30 s agrees with one speaker at least 80% of the time. This yielded all 15 expected opening speakers in each group. Per group there were 46,100 ms of entrant solo time, 332,150 ms of solo time during the third speaker's absence, and 13,000 ms of returnee solo speech. Each method emitted 20 profiles per group. The continuous per-file links showed no explicit slot-to-profile switches or ID reuse. Yet some intervals still put an established person's profile on a newcomer. A logical mapping check cannot guarantee that the model's slot is acoustically consistent.
+
+The [conflicting-vector regression](tests/test_epoch_policy.py) verifies that a rejected proposal changes neither of the two existing profile vectors. The [emulator audit](https://github.com/fire17/ChronicleAtlas/actions/runs/50738908831) also rejected duplicate replies, risk-only proposals and incompatible assignments. Automatic pinning remains unsuitable for default use here despite the gains in correctly assigned duration.

@@ -7,8 +7,8 @@ on:
       study:
         description: Study to run
         type: choice
-        default: entries
-        options: [entries, brief, epochs, integrated, handoff, packets, budget, overlap, streaming, baseline]
+        default: veto
+        options: [veto, entries, brief, epochs, integrated, handoff, packets, budget, overlap, streaming, baseline]
 permissions: {contents: read}
 jobs:
   identity:
@@ -41,8 +41,10 @@ jobs:
           else
             abi="$(find "$dir" -type f -name 'libnemo_speech_asr_c.so*' -print -quit)"
             test -f "$abi"
-            module="speech.room_entries"
-            if [[ "$STUDY" == "brief" ]]; then
+            module="speech.room_veto"
+            if [[ "$STUDY" == "entries" ]]; then
+              module="speech.room_entries"
+            elif [[ "$STUDY" == "brief" ]]; then
               module="speech.room_brief"
             elif [[ "$STUDY" == "epochs" ]]; then
               module="speech.room_epochs"
@@ -59,7 +61,8 @@ jobs:
             elif [[ "$STUDY" == "streaming" ]]; then
               module="speech.room_stream"
             fi
-            if [[ "$module" == "speech.app_trial" || "$module" == "speech.room_epochs" || "$module" == "speech.room_entries" ]]; then
+            if [[ "$module" == "speech.app_trial" || "$module" == "speech.room_epochs" ||
+                  "$module" == "speech.room_entries" || "$module" == "speech.room_veto" ]]; then
               command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
               # Diagnose accidental interposition from the native runtime before
               # the public fixture encoder launches in its clean environment.

@@ -49,7 +49,7 @@ def speech(data):
     return pcm[audible[0]:audible[-1]+1]*(.38/peak)
 
 
-def sources(root, split, excluded):
+def sources(root, split, excluded, *, count=20):
     """Use only validated audio bytes and anonymous speaker grouping, never transcript text."""
     import pyarrow.parquet as pq
     import numpy as np
@@ -57,8 +57,8 @@ def sources(root, split, excluded):
                  *SHARDS[split], True)
     table = pq.ParquetFile(path)
     all_ids = table.read(columns=["speaker_id"])["speaker_id"].to_pylist()
-    ids = sorted(set(all_ids)-excluded)[:20]
-    if len(ids) != 20:
+    ids = sorted(set(all_ids)-excluded)[:count]
+    if len(ids) != count:
         raise ValueError("Insufficient previously unused readers")
     excluded.update(ids)
     pieces = {k: [] for k in ids}

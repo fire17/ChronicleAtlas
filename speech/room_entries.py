@@ -39,11 +39,12 @@ def observations(extractor, spans, signal):
     return result
 
 
-def compare(blocks, baseline, extractor, lib, model):
+def paths(blocks, baseline, extractor, lib, model, *, retain=False):
     policy = {"independent": EpochIndex("per_file"), "per_file": EpochIndex("per_file"),
               "pinned": EpochIndex("pinned"), "supported": EpochIndex("supported")}
     tracks = defaultdict(lambda: defaultdict(list))
     elapsed = Counter()
+    alternate = []
     for epoch in groups([len(s) for _, s in blocks]):
         for index in policy.values():
             index.reset()
@@ -59,6 +60,8 @@ def compare(blocks, baseline, extractor, lib, model):
             elapsed["common"] += time.perf_counter()-start
             start = time.perf_counter()
             isolated = overlay(base, *review(lib, model, signal))
+            if retain:
+                alternate.append((offset, len(signal)//16, base, isolated, time.perf_counter()-start))
             separate = observations(extractor, isolated, signal)
             policy["independent"].reset()
             elapsed["isolated"] += time.perf_counter()-start
@@ -72,6 +75,11 @@ def compare(blocks, baseline, extractor, lib, model):
                 ids = index.accept(obs)
                 add(tracks[name], spans, ids, offset)
                 elapsed[name] += time.perf_counter()-start
+    return tracks, policy, elapsed, alternate
+
+
+def compare(blocks, baseline, extractor, lib, model):
+    tracks, policy, elapsed, _ = paths(blocks, baseline, extractor, lib, model)
     seconds = sum(len(signal) for _, signal in blocks)/16000
     reference = [(a+43, b+43, role) for a, b, role in SCHEDULE]
     for name, out in tracks.items():
