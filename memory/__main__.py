@@ -26,6 +26,9 @@ def options():
     patch.add_argument("input",nargs="?",default="-")
     patch.add_argument("--apply",action="store_true",help="Record all decisions after checking their bases")
     sub.add_parser("mcp",help="Read-only MCP over stdio")
+    prepare=sub.add_parser("prepare",help="Read the next bounded observation page without advancing")
+    prepare.add_argument("--producer",required=True)
+    sub.add_parser("compile",help="Submit a proposal page from stdin with a current ticket")
     for op in ("review","propose"):
         cmd=sub.add_parser(op)
         cmd.add_argument("payload",nargs="?",default="-",help="JSON object or - for stdin")
@@ -47,6 +50,15 @@ def fields(payload):
 
 
 def run(args):
+    if args.command=="prepare":
+        from .compiler import request
+        with closing(readonly(args.db)) as graph:
+            return request(graph,args.producer)
+    if args.command=="compile":
+        from .compiler import submit
+        payload=fields("-")
+        with closing(Atlas(args.db)) as graph:
+            return submit(graph,**payload)
     if args.command=="speaker-patch":
         from pathlib import Path
         from .patches import apply_speakers
