@@ -1,5 +1,5 @@
 name: Android phase sweep
-run-name: AAC ${{ inputs.study }} sweep (policy=${{ inputs.mode }}, profile=${{ inputs.window }})
+run-name: AAC ${{ inputs.study }} sweep (API ${{ inputs.study == 'tail' && inputs.api || '33' }}, policy=${{ inputs.mode }}, profile=${{ inputs.window }})
 on:
   workflow_dispatch:
     inputs:
@@ -9,6 +9,12 @@ on:
         required: true
         default: inference
         options: [inference,decoder,review,tail]
+      api:
+        description: Marker Android API level (other studies use 33)
+        type: choice
+        required: true
+        default: '33'
+        options: ['29','33','35','36']
       mode:
         description: Choose the maximum-only policy, experimental early cuts or both
         type: choice
@@ -23,7 +29,7 @@ on:
         options: ['10','30',both]
 permissions: {contents: read}
 concurrency:
-  group: phase-sweep-${{ inputs.study }}-${{ inputs.mode }}-${{ inputs.window }}-${{ github.ref }}
+  group: phase-sweep-${{ inputs.study }}-${{ inputs.api }}-${{ inputs.mode }}-${{ inputs.window }}-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   device:
@@ -31,6 +37,7 @@ jobs:
     timeout-minutes: 77
     env:
       STUDY: ${{ inputs.study }}
+      API_LEVEL: ${{ inputs.study == 'tail' && inputs.api || '33' }}
       MODE: ${{ inputs.mode }}
       WINDOW: ${{ inputs.window }}
     steps:
@@ -56,7 +63,7 @@ jobs:
         run: gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest --parallel --build-cache --console=plain --no-daemon -Dorg.gradle.jvmargs=-Xmx2g
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
-          api-level: 33
+          api-level: ${{ env.API_LEVEL }}
           arch: x86_64
           target: google_apis
           ram-size: 2048M

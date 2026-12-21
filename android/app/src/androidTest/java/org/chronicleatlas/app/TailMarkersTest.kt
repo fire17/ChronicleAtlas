@@ -19,6 +19,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
@@ -28,17 +29,19 @@ import kotlin.math.sqrt
 
 /** Synthetic continuous chirps expose lost tails that silent fixture endings cannot detect. */
 @RunWith(AndroidJUnit4::class)
-@SdkSuppress(minSdkVersion=33)
+@SdkSuppress(minSdkVersion=29)
 class TailMarkersTest {
-    @get:Rule val permission: GrantPermissionRule = GrantPermissionRule.grant(
-        Manifest.permission.RECORD_AUDIO,Manifest.permission.POST_NOTIFICATIONS)
+    @get:Rule val permission: GrantPermissionRule =
+        if (Build.VERSION.SDK_INT >= 33) GrantPermissionRule.grant(
+            Manifest.permission.RECORD_AUDIO,Manifest.permission.POST_NOTIFICATIONS)
+        else GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)
     private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
     private lateinit var host: MainActivity
     private val deadlines = 45_000L
     private fun clock() = SystemClock.elapsedRealtime()
 
     private fun report(stage: String, row: JSONObject) {
-        row.put("stage",stage)
+        row.put("stage",stage).put("api",Build.VERSION.SDK_INT)
         InstrumentationRegistry.getInstrumentation().sendStatus(2,Bundle().apply {
             putString("stream","AtlasPhase $row\n")
         })
@@ -161,6 +164,28 @@ class TailMarkersTest {
         report("codec",row.put("packets",encoded.size).put("measurements",compare(chirp,audio)))
     }
 
+    /** Round trip the same exact stream, including every pre-roll and partial input boundary. */
+    private fun timeline(id: String, parts: List<Segment>, audit: JSONObject) {
+        val output = ByteArrayOutputStream()
+        Timeline.write(output,id,parts,true)
+        val zip = output.toByteArray()
+        val preview = TimelineReader.preview(zip.inputStream())
+        check(preview.sourceSessionId == id && preview.segments == parts.size)
+        check(preview.bytes == audit.getLong("bytes") && preview.durationMs == audit.getLong("durationMs"))
+        check(preview.startedAt == parts.first().startedAt)
+        check(preview.endedAt == parts.last().startedAt+parts.last().durationMs)
+        var count = 0
+        TimelineReader.extract(zip.inputStream(),preview,{}) { piece,audio ->
+            val source = parts[count++]
+            check(piece.wall == source.startedAt && piece.start == source.startFrame)
+            check(piece.frames == source.frames && piece.bytes.toLong() == source.file.length())
+            check(source.audio().contentEquals(audio))
+        }
+        check(count == parts.size)
+        report("timeline",JSONObject().put("segments",count).put("durationMs",preview.durationMs)
+            .put("roundTrip",true))
+    }
+
     private fun session(padding: Int) {
         val chirps = listOf(1023,1,511,0).map { Chirp(it,padding) }
         val run = AtomicInteger()
@@ -193,6 +218,7 @@ class TailMarkersTest {
                 .put("partialPaddingSamples",input.getInt("partialPaddingSamples")))
             val parts = Archive.segments(ctx,id)
             check(parts.size == chirps.size && run.get() == chirps.size)
+            timeline(id,parts,audit)
             for ((index,part) in parts.withIndex()) {
                 val chirp = chirps[index]
                 val encoded = packets(listOf(part)).toList()
@@ -221,6 +247,7 @@ class TailMarkersTest {
 
     @Test fun stopAndResume() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("phaseSweep") == "synthetic")
+        check(InstrumentationRegistry.getArguments().getString("phaseApi")?.toInt() == Build.VERSION.SDK_INT)
         check(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
         check(AudioBackup.scope(ctx) == null && InputFactory.synthetic == null)
         check(!Integration.enabled(ctx) && Archive.list(ctx).length() == 0)

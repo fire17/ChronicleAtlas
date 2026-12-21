@@ -4,6 +4,8 @@ test "${GITHUB_ACTIONS:-}" = true
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 [[ "$(adb get-serialno)" == emulator-* ]]
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+case "$API_LEVEL" in 29|33|35|36) ;; *) exit 1 ;; esac
+test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$API_LEVEL"
 case "$STUDY" in
   inference|decoder|review) class=PhaseSweepTest ;;
   tail) class=TailMarkersTest ;;
@@ -27,7 +29,7 @@ finish() {
 trap finish EXIT
 timeout --foreground -k 10 3850 adb shell am instrument -w \
   -e class "org.chronicleatlas.app.$class" -e phaseSweep synthetic \
-  -e phaseWindow "$WINDOW" -e phaseMode "$MODE" -e phaseStudy "$STUDY" \
+  -e phaseApi "$API_LEVEL" -e phaseWindow "$WINDOW" -e phaseMode "$MODE" -e phaseStudy "$STUDY" \
   org.chronicleatlas.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$log"
 grep -F 'OK (1 test)' "$log"
 grep -F '"stage":"passed"' "$log"
@@ -42,7 +44,13 @@ if os.environ["STUDY"] == "tail":
     markers = [r for r in rows if r["stage"] == "marker"]
     codecs = [r for r in rows if r["stage"] == "codec"]
     assert len(markers) == 16 and len(codecs) == 2
-    print("### Pause and stop markers")
+    timelines = [r for r in rows if r["stage"] == "timeline"]
+    assert len(timelines) == 4 and all(r["segments"] == 4 and r["roundTrip"] for r in timelines)
+    assert all(r["api"] == int(os.environ["API_LEVEL"]) for r in rows)
+    print(f"### Pause and stop markers on API {markers[0]['api']}")
+    print()
+    print("Every run was also exported and read back through the timeline reader. "
+          "All frame coordinates, wall anchors, playable durations and AAC bytes matched.")
     print()
     print("Production foreground recording of a synthetic two-tone sweep with no silent ending. "
           "Each session pauses three times then stops. The test optionally appends zero input frames "
