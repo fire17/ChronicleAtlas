@@ -64,7 +64,17 @@ function build(dir){
     '    reject(bad)',
     'eligible={n:r.clip_bounds(row) for n,row in enumerate([x for tag,rows in r.records(src) if tag==r.DATA for x in rows],1)}',
     'assert o.assemble(src,cfg,eligible)["items"][2]["refs"][0][3] is None',
-    'chunks,policy=o.listening_page(src,checks,eligible)',
+    'review=r.Review(src,src.parent/"parts.json",overlap_checks=checks)',
+    'chunks,policy=review.overlaps',
+    'assert review.select(b\'{"overlap":2}\') == (review.parts[(cfg["sessionId"],"1")],2900,850)',
+    'assert review.select(b\'{"overlap":4}\')[0]["part"] == 2',
+    'for v in [dict(overlap=1,anchor=2),dict(overlap=1,start=2000),dict(overlap=True),dict(overlap=0),dict(overlap=5),dict(overlap="1")]:',
+    '    try:review.select(json.dumps(v).encode())',
+    '    except (ValueError,KeyError):pass',
+    '    else:raise AssertionError("unexpected range accepted")',
+    'long=copy.deepcopy(cfg)',
+    'long["items"][1]["windowEndMs"]=24901',
+    'assert 2 not in r.Review(src,src.parent/"parts.json",overlap_checks=long).windows',
     'assert "frame-ancestors" in policy',
     'dest.write_bytes(b"".join(chunks))',
     'eligible[2]=eligible[3]',
@@ -161,7 +171,7 @@ async function loopbackReview(browser,f){
     if(req.url()===base+'clip'&&req.method()==='POST'){
       requests.push(req.postDataJSON());
       if(requests.length===3){started();await gate}
-      return route.fulfill({contentType:'audio/wav',body:tone(requests.length===2?50:1000)});
+      return route.fulfill({contentType:'audio/wav',body:tone(requests.length===2?50:requests.length===4?850:1000)});
     }
     if(req.url().endsWith('favicon.ico'))return route.fulfill({status:204});
     errors.push('unapproved route');return route.abort();
@@ -170,7 +180,7 @@ async function loopbackReview(browser,f){
   assert.equal(await el('.source a').first().getAttribute('href'),'./#e-2');
   assert.ok(await el('[data-play]').first().isDisabled());
   await page.check('#permit');assert.equal(requests.length,0);
-  await el('[data-play]').first().click();
+  await el('[data-play="2"]').click();
   await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>0);
   assert.deepEqual(requests,[{anchor:2}]);
   await geometry();await shot(page,'source-360-he');
@@ -180,13 +190,17 @@ async function loopbackReview(browser,f){
   await el('[data-play]').last().click();
   await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('incomplete'));
   assert.equal(await el('audio').count(),0);
-  await el('[data-play]').first().click();await pending;
+  await el('[data-play="2"]').click();await pending;
   await page.selectOption('#jump','2');respond();
-  assert.equal(await el('#permit,[data-play]').count(),0);
-  assert.match(await el('.source').textContent(),/outside available clip/);
+  assert.equal(await el('#permit,[data-play]').count(),2);
+  assert.match(await el('.source').last().textContent(),/outside available clip/);
   await page.selectOption('#jump','1');
-  assert.equal(await el('audio,[data-play],.source,#permit').count(),0);
-  assert.deepEqual(requests,[{anchor:2},{anchor:3},{anchor:2}]);
+  assert.equal(await el('audio,.source a').count(),0);
+  await el('[data-play="0"]').click();
+  await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>0);
+  await page.uncheck('#permit');
+  assert.equal(await el('audio').count(),0);
+  assert.deepEqual(requests,[{anchor:2},{anchor:3},{anchor:2},{overlap:2}]);
   assert.deepEqual(errors,[]);
   await page.close();
 }

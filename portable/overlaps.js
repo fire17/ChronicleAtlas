@@ -110,7 +110,7 @@
   }
 
   function original(item){
-    const playable=item.refs.some(r=>r[3]!==null);
+    const playable=item.playback||item.refs.some(r=>r[3]!==null);
     const intro=t('קטעי מקור באטלס','Atlas source excerpts');
     const noRef=t('אין באטלס קטע מקור שחופף לטווח הזה. ייתכן פער בתמלול.','No Atlas excerpt intersects this interval. The transcript may have a gap.');
     const permission=hosted&&playable?`<label class="permission"><input type="checkbox" id="permit"${consent?' checked':''}>
@@ -122,7 +122,10 @@
         `<button data-play="${n}"${consent?'':' disabled'}>${t('השמעת המקור','Play original')} <bdi>#${n}</bdi></button>`;
       return `<div class="source">${link}<div>${range(a,b)}${end!==b?clipRange:''}</div>${play}</div>`;
     }).join('');
-    $('#original').innerHTML=`<h2>${intro}</h2>${permission}
+    const windowClip=hosted&&item.playback?`<div class="source">
+      <button data-play="0"${consent?'':' disabled'}>${t('השמעת חלון המקור','Play original window')}</button>
+      ${range(item.windowStartMs,item.windowEndMs)}</div>`:'';
+    $('#original').innerHTML=`<h2>${intro}</h2>${permission}${windowClip}
       ${item.refs.length?refs:`<p class="gap">${noRef}</p>`}
       <div id="player"></div><p id="notice" role="status"></p>`;
   }
@@ -138,7 +141,8 @@
     if($('#notice'))$('#notice').textContent='';
   }
   async function play(n){
-    const item=items[index],ref=item?.refs.find(r=>r[0]===n);
+    const item=items[index],whole=n===0&&item?.playback;
+    const ref=whole?[0,item.windowStartMs,item.windowEndMs,item.windowEndMs]:item?.refs.find(r=>r[0]===n);
     if(!hosted||!consent||!ref||ref[3]===null)return;
     stop();
     const request=new AbortController();
@@ -146,7 +150,7 @@
     const [,start,,playable]=ref;
     $('#notice').textContent=t('בדיקת המקור…','Checking source…');
     try{
-      const blob=await window.AtlasClip(n,undefined,request.signal);
+      const blob=await window.AtlasClip(whole?undefined:n,undefined,request.signal,whole||undefined);
       if(request!==clip)return;
       // The local adapter returns 16 kHz mono signed PCM16 in a 44-byte WAV envelope.
       const required=Math.min(item.endMs,playable)-start;
@@ -155,11 +159,11 @@
       const audio=document.createElement('audio');
       audio.controls=true;
       audio.setAttribute('controlslist','nodownload');
-      audio.setAttribute('aria-label',t('קטע המקור','Source excerpt')+' #'+n);
+      audio.setAttribute('aria-label',whole?t('חלון המקור','Original window'):t('קטע המקור','Source excerpt')+' #'+n);
       audio.src=url;
       $('#player').replaceChildren(audio);
       audio.currentTime=Math.max(0,item.startMs-start-150)/1000;
-      $('#notice').textContent=t('השמעת הקלטת המקור','Playing original recording')+' #'+n;
+      $('#notice').textContent=t('השמעת הקלטת המקור','Playing original recording')+(whole?'':' #'+n);
       await audio.play();
     }catch(e){
       if(clip!==request)return;

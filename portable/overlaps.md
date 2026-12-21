@@ -21,7 +21,9 @@ python3 portable/review_server.py Atlas.html parts.json ./audio \
   --overlap-checks overlaps.json --start-overlaps --open-browser
 ```
 
-Verify permission in the page, then choose a source. Each request contains one Atlas anchor. Playback starts up to 150 ms before the estimated overlap within the excerpt, with ordinary controls for context. The host checks the digest on original audio before decoding. Revoking consent, changing interval, or leaving the page clears the player. An excerpt extending past the 22-second host limit can contain an interval that is unreachable from its preview. The link remains available and the playback button is omitted. Stop the local viewer with Ctrl+C.
+Verify permission in the page, then choose a source. The original window button plays the mixture used for the separation test, even if the transcription skipped that interval. The excerpt buttons follow the Atlas transcript. Playback starts up to 150 ms before the estimated overlap. Use the controls to hear the preceding context.
+
+The host binds a numbered window to the supplied report, session, part digest and fixed interval at startup. Each request selects only that number or an Atlas anchor. The host checks the digest on original audio before decoding. Review only trusted reports since they determine which original audio windows become available. No window longer than 22 seconds can be selected and each excerpt preview ends at 22 seconds. Revoking consent, changing interval or leaving the page clears the player. Stop the local viewer with Ctrl+C.
 
 ## Report format
 

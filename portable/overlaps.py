@@ -216,8 +216,20 @@ def render(payload, *, clips=False):
     return (head, encoded, "</script><script>", js, "</script></body></html>"), policy
 
 
-def listening_page(snapshot, checks, eligible):
-    payload = assemble(snapshot, checks, eligible)
+def listening_page(snapshot, checks, eligible, *, playback=None):
+    report = _read(checks)
+    payload = assemble(snapshot, report, eligible)
+    if playback is not None:
+        # Bind every allowed window on the host. A gap in speech recognition
+        # should never prevent inspection of the corresponding source sound.
+        manifest, windows, limit = playback
+        for n, (item, raw) in enumerate(zip(payload["items"], report["items"]), 1):
+            part = manifest[report["sessionId"], str(item["part"])]
+            _require(part["sha256"] == raw["sha256"].lower())
+            length = item["windowEndMs"] - item["windowStartMs"]
+            if 0 < length <= limit:
+                windows[n] = part, item["windowStartMs"], length
+                item["playback"] = n
     payload["atlas"] = "./"
     chunks, policy = render(payload, clips=True)
     return [c.encode() for c in chunks], policy + "; frame-ancestors 'none'"

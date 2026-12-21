@@ -139,15 +139,21 @@ class Review:
             self.annotation = listening_page(snapshot, annotation_plan, self.clips)
 
         self.overlaps = None
+        self.windows = {}
         if overlap_checks is not None:
             if __package__:
                 from .overlaps import listening_page
             else:
                 from overlaps import listening_page
-            self.overlaps = listening_page(snapshot, overlap_checks, self.clips)
+            self.overlaps = listening_page(snapshot, overlap_checks, self.clips,
+                                           playback=(self.parts, self.windows, MAX_MS))
 
     def select(self, body):
         value = json.loads(body.decode())
+        if isinstance(value, dict) and set(value) == {"overlap"}:
+            if type(value["overlap"]) is not int:
+                raise ValueError
+            return self.windows[value["overlap"]]
         if not isinstance(value, dict) or set(value) not in ({"anchor"}, {"anchor", "word"}):
             raise ValueError
         if type(value["anchor"]) is not int:
