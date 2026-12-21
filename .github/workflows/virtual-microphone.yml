@@ -1,4 +1,5 @@
 name: Android virtual microphone
+run-name: Capture ${{ inputs.seconds }} seconds of virtual tone at ${{ inputs.rate }} Hz
 on:
   workflow_dispatch:
     inputs:
@@ -8,15 +9,22 @@ on:
         options: ['120','3600','14400']
         required: true
         default: '120'
+      rate:
+        description: AudioRecord rate in Hertz or automatic selection
+        type: choice
+        options: ['auto','48000','44100']
+        required: true
+        default: 'auto'
 permissions: {contents: read}
 concurrency:
-  group: microphone-api33-${{ github.ref }}
+  group: microphone-api33-${{ inputs.rate }}-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   device:
     runs-on: ubuntu-24.04
     timeout-minutes: 280
     env:
+      MIC_RATE: ${{ inputs.rate }}
       DURATION: ${{ inputs.seconds }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

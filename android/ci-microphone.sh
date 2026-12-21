@@ -7,6 +7,7 @@ test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 test "$PULSE_SERVER" = "unix:$RUNNER_TEMP/atlas-audio/native"
 test "$(pactl get-default-source)" = atlas_tone.monitor
 pactl list short sources | awk '$2 != "atlas_silent.monitor" && $2 != "atlas_tone.monitor" {exit 1}'
+case "$MIC_RATE" in auto|48000|44100) ;; *) exit 1 ;; esac
 case "$DURATION" in 120|3600|14400) ;; *) exit 1 ;; esac
 xdpyinfo >/dev/null
 echo "Isolated sound server clients at boot"
@@ -32,7 +33,7 @@ trap finish EXIT
 # This maps the emulator's virtual microphone to our isolated generated signal.
 adb emu avd hostmicon
 timeout --foreground -k 10 "$((DURATION + 210))" adb shell am instrument -w \
-  -e class org.chronicleatlas.app.MicrophoneTest -e isolatedMic synthetic-997 -e micSeconds "$DURATION" \
+  -e class org.chronicleatlas.app.MicrophoneTest -e isolatedMic synthetic-997 -e micSeconds "$DURATION" -e micRate "$MIC_RATE" \
   org.chronicleatlas.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/microphone.log"
 grep -F '"stage":"passed"' "$RUNNER_TEMP/microphone.log"
 grep -F 'OK (1 test)' "$RUNNER_TEMP/microphone.log"

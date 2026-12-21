@@ -20,7 +20,7 @@ internal interface AudioInput {
 }
 
 @SuppressLint("MissingPermission") // Service verifies RECORD_AUDIO immediately before opening.
-private class HardwareInput(rate: Int) : AudioInput {
+internal class HardwareInput(rate: Int) : AudioInput {
     private val recorder: AudioRecord
     override val sourceRate get() = recorder.sampleRate
     init {

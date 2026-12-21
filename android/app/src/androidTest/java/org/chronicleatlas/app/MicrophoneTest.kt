@@ -269,6 +269,9 @@ class MicrophoneTest {
     @Test fun foregroundMicAcrossLocks() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("isolatedMic") == "synthetic-997")
+        val selection = args.getString("micRate") ?: "auto"
+        check(selection in setOf("auto","48000","44100"))
+        val rate = selection.toIntOrNull()
         val seconds = args.getString("micSeconds")?.toLong() ?: error("Missing duration")
         check(seconds in setOf(120L,3600L,14_400L))
         check(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
@@ -278,6 +281,8 @@ class MicrophoneTest {
         screen = openTestScreen()
         var session: String? = null
         try {
+            check(InputFactory.requiredRate == null)
+            InputFactory.requiredRate = rate
             ready()
             check(evaluate("JSON.parse(AtlasNative.call(JSON.stringify({action:'start'}))).ok") == "false")
             click("record")
@@ -308,7 +313,13 @@ class MicrophoneTest {
             until("finalize") { Capture.status == "idle" && !foreground() }
             val audit = AudioIntegrity.audit(ctx,id)
             check(audit.getString("state") == "verified")
-            report("input",JSONObject().put("inputSignal",audit.getJSONObject("inputSignal")))
+            val signal = audit.getJSONObject("inputSignal")
+            report("input",JSONObject().put("inputSignal",signal).put("selectedRate",selection))
+            if (rate != null) {
+                val observed = signal.getJSONArray("sourceRatesHz")
+                check(observed.length() == 1 && observed.getInt(0) == rate)
+                check(signal.getLong("convertedSamples") == signal.getLong("inputSamples"))
+            }
             val segments = Archive.segments(ctx,id)
             val full = segments.filter { it.durationMs >= 6_000 }
             check(full.size >= 3)
@@ -333,6 +344,7 @@ class MicrophoneTest {
             if (!power.isInteractive || guard.isKeyguardLocked) runCatching { wake() }
             Capture.command("stop")
             until("cleanup") { Capture.status == "idle" }
+            InputFactory.requiredRate = null
             session?.let { if (Archive.dir(ctx,it).exists()) Archive.delete(ctx,it) }
             screen.finishTestScreen()
         }
