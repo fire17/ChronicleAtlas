@@ -21,6 +21,7 @@ import android.os.Process
 import android.os.SystemClock
 import org.json.JSONObject
 import java.lang.ref.WeakReference
+import java.util.UUID
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -85,13 +86,15 @@ private class InputFailed(val reason: String) : Exception()
 class RecorderService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var started = false
+    private var controlToken = ""
+    private val controls = mutableMapOf<String,PendingIntent>()
     private val notifications get() = getSystemService(NotificationManager::class.java)!!
 
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action != "start") {
-            if (started && intent?.getStringExtra("id") == Capture.id) {
+            if (started && intent?.getStringExtra("control") == controlToken) {
                 Capture.command(intent?.action.orEmpty())
             } else if (!started) stopSelf()
             return START_NOT_STICKY
@@ -102,6 +105,7 @@ class RecorderService : Service() {
             if (Capture.stopping) Capture.reset()
             return START_NOT_STICKY
         }
+        controlToken = UUID.randomUUID().toString()
         started = true
         try {
             notifications.createNotificationChannel(NotificationChannel(
@@ -119,10 +123,14 @@ class RecorderService : Service() {
 
     private fun notification(): Notification {
         fun action(command: String, label: Int): Notification.Action {
-            val intent = Intent(this, RecorderService::class.java).setAction(command)
-                .putExtra("id", Capture.id)
-            val button = PendingIntent.getService(this, label, intent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            // PendingIntent identity ignores extras. Never repoint an older notification's
+            // controls to the current session. Reuse each action only within one service run.
+            val button = controls.getOrPut(command) {
+                val intent = Intent(this, RecorderService::class.java).setAction(command)
+                    .putExtra("control",controlToken)
+                PendingIntent.getService(this,label,intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
+            }
             return Notification.Action.Builder(null, getString(label), button).build()
         }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
@@ -153,6 +161,9 @@ class RecorderService : Service() {
 
     private fun finishCapture(error: String?) {
         started = false
+        controlToken = ""
+        controls.values.forEach { runCatching { it.cancel() } }
+        controls.clear()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
         Capture.reset()

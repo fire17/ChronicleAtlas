@@ -379,6 +379,8 @@ function fakeNative(){
         res.state='checking';
         setTimeout(()=>window.atlasEvent({type:'integrity',id:r.id,report:{
           state:first?'partial':'structure_only',segments:9,checkedDigests:0,bytes:400000,durationMs:210000,gaps:1,
+          inputSignal:{sampleRate:24000,inputSamples:240000,zeroPacketSamples:24000,longestZeroSamples:18000,
+            policyObservedSamples:first?0:120000,policySilencedSamples:first?0:30000,runs:2,checkpointOnly:first},
           corruptSegments:0,preservedFragments:1,routeChanges:1,signalWarnings:2,stopReason:'process_loss'
         }}),40);
         break;
@@ -424,6 +426,7 @@ async function nativeBridge(browser){
   await page.waitForSelector('dialog .audit.warning');
   await assertText(page,'dialog .audit',/Partial check or recovered fragment/);
   await assertText(page,'dialog .audit',/Transcript accuracy and speaker identity remain separate/);
+  await assertText(page,'dialog .input-signal',/10\.0%.*0\.75 s.*Unavailable.*last checkpoint/);
   assert.equal(await page.evaluate(()=>window.calls.find(c=>c.action==='play').offsetMs),108*900);
   assert.equal(await page.evaluate(()=>window.atlasBack()),true);
   await click(page,'inspect');
@@ -524,6 +527,7 @@ async function nativeBridge(browser){
   await assertText(page,'dialog .audit',/Partial check or recovered fragment/);
   await dialogClick(page,'audit');
   await page.waitForFunction(()=>document.querySelector('dialog .audit')?.textContent.includes('structure checked only'));
+  await assertText(page,'dialog .input-signal',/observed samples25\.0%/);
   assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.action==='auditRecording').length),2);
   await dialogClick(page,'close');
   await require('./names.cjs')(page,dir);

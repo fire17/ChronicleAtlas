@@ -1,6 +1,8 @@
 package org.chronicleatlas.app
 
 import android.Manifest
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
@@ -188,6 +190,44 @@ class CaptureTest {
         ok("delete", "id" to id)
         assertFalse(Archive.dir(ctx, id).exists())
         assertFalse(File(Archive.dir(ctx, id).parentFile, ".$id.deleting").exists())
+    }
+
+    @Test fun notificationControlsCannotBeReplayedAgainstANewerRecording() {
+        launch()
+        val manager = checkNotNull(ctx.getSystemService(NotificationManager::class.java))
+        fun button(label: Int): PendingIntent {
+            var result: PendingIntent? = null
+            await("notification control") {
+                result = manager.activeNotifications.firstOrNull { it.id == 1 }
+                    ?.notification?.actions.orEmpty()
+                    .firstOrNull { it.title.toString() == ctx.getString(label) }?.actionIntent
+                result != null
+            }
+            return checkNotNull(result)
+        }
+        ok("start","consent" to true)
+        await("first controlled session") { Capture.status == "recording" && Capture.savedMs > 0 }
+        created += checkNotNull(Capture.id)
+        val stop = button(R.string.stop)
+        button(R.string.pause).send()
+        await("notification pause") { Capture.status == "paused" }
+        val cursor = Capture.savedMs
+        button(R.string.resume).send()
+        await("notification resume") { Capture.status == "recording" && Capture.savedMs > cursor }
+        stop.send()
+        await("notification stop") { Capture.status == "idle" }
+
+        ok("start","consent" to true)
+        await("second controlled session") { Capture.status == "recording" && Capture.savedMs > 0 }
+        val next = checkNotNull(Capture.id)
+        created += next
+        val current = button(R.string.stop)
+        assertTrue(runCatching { stop.send() }.exceptionOrNull() is PendingIntent.CanceledException)
+        Thread.sleep(200)
+        assertEquals(next,Capture.id)
+        assertEquals("recording",Capture.status)
+        current.send()
+        await("current notification stop") { Capture.status == "idle" }
     }
 
     private fun verifyTimeline(id: String, segments: List<Segment>) {

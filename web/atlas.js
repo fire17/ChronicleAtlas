@@ -786,7 +786,10 @@ function seekLane(button,key,x){
   let at=replay.at;
   if(key==='near'){
     const rect=button.getBoundingClientRect();
-    at=replay.first+Math.max(0,Math.min(1,(x-rect.left)/rect.width))*(replay.last-replay.first);
+    const position=(x-rect.left)/rect.width;
+    const edge=.5/replay.history.bins;
+    // The drawn first and last bars are inset by half a bin. Keep both endpoints selectable.
+    at=replay.first+(position<=edge?0:position>=1-edge?1:position)*(replay.last-replay.first);
   }
   const point=replay.history.time(Number(button.dataset.value),at,key);
   if(point==null)return;
@@ -913,6 +916,25 @@ function stopLabel(reason){
     no_input:t('אין אות שמע','No audio input'),capture_error:t('שגיאת הקלטה','Capture error')};
   return labels[reason]||t('סיבה לא ידועה','Unknown stop reason');
 }
+function inputSignalPanel(info){
+  const positive=n=>Number.isSafeInteger(n)&&n>0;
+  const portion=(n,total)=>Number.isSafeInteger(n)&&n>=0&&n<=total;
+  if(!info||!positive(info.inputSamples)||!positive(info.sampleRate)||
+    !portion(info.zeroPacketSamples,info.inputSamples)||!portion(info.longestZeroSamples,info.zeroPacketSamples))return '';
+  const pct=(n,total)=>n>0&&n*1000<total?'&lt;0.1%':(n/total*100).toFixed(1)+'%';
+  const line=(name,value)=>'<div><dt>'+name+'</dt><dd><bdi>'+value+'</bdi></dd></div>';
+  const reported=positive(info.policyObservedSamples)&&info.policyObservedSamples<=info.inputSamples&&
+    portion(info.policySilencedSamples,info.policyObservedSamples);
+  const sec=info.longestZeroSamples/info.sampleRate;
+  return '<details class="input-signal"><summary>'+t('אות מהמיקרופון','Microphone input')+'</summary><dl>'+
+    line(t('דגימות במנות שכולן אפס','Samples in all-zero packets'),pct(info.zeroPacketSamples,info.inputSamples))+
+    line(t('רצף האפסים הארוך ביותר','Longest zero run'),(sec>0&&sec<.01?'&lt;0.01':sec.toFixed(2))+' s')+
+    line(t('השתקה לפי Android, מתוך הדגימות שנצפו','Android silencing among observed samples'),
+      reported?pct(info.policySilencedSamples,info.policyObservedSamples):t('לא נמדד','Unavailable'))+
+    (positive(info.runs)?line(t('רצפי הקלטה','Capture runs'),info.runs):'')+'</dl>'+
+    '<small>'+(info.checkpointOnly?t('הנתונים עד נקודת השמירה האחרונה בלבד. ','Data through the last checkpoint only. '):'')+
+    t('שקט דיגיטלי עשוי להיות מכוון. המדידה מתייחסת לקלט שהתקבל במכשיר.','Digital silence may be intentional. These measurements describe the received microphone input.')+'</small></details>';
+}
 function auditPanel(id){
   const report=audits.get(id);
   if(!report)return '';
@@ -941,7 +963,7 @@ function auditPanel(id){
   return '<section class="audit'+(warnings?' warning':'')+'" data-audit="'+esc(id)+'">'+
     '<div class="row" role="status">'+icon('shield')+'<strong>'+esc(labels[report.state]||labels.unavailable)+'</strong></div>'+
     (complete?'<details '+(warnings?'open':'')+'><summary>'+esc(stopLabel(report.stopReason))+'</summary>'+
-      '<dl>'+details+'</dl></details><small>'+
+      '<dl>'+details+'</dl></details>'+inputSignalPanel(report.inputSignal)+'<small>'+
       t('הבדיקה חלה על קובצי השמע שנשמרו בלבד. היא אינה מאמתת את התמליל או את זהות הדוברים.','The check covers only the saved audio files. Transcript accuracy and speaker identity remain separate.')+'</small>':'')+'</section>';
 }
 function startAudit(id,explicit=false){
