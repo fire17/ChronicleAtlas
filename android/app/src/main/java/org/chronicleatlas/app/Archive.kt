@@ -131,12 +131,14 @@ internal object Archive {
             .put("bytes", 0L).put("status", "recording").put("recovered", false)
             .put("sealedDigests", 0).put("routeChanges", 0).put("signalWarnings", 0)
         AudioBackup.scope(context)?.let { json.put("backupScope", it) }
+        AnalysisGrant.active(context)?.let { AnalysisGrant.save(json,AnalysisDelivery.Pending(it,0)) }
         write(folder, json)
         Capture.id = id
         return json
     }
 
     private fun present(row: JSONObject): JSONObject {
+        AnalysisGrant.save(row,null) // Internal delivery state must never cross the WebView bridge.
         if (row.getString("id") == Capture.id) row.put("status", Capture.status)
         if (row.optString("origin") != "timeline") {
             if (!row.has("segmentSeconds")) row.put("segmentSeconds", 30)
@@ -167,6 +169,29 @@ internal object Archive {
             if (row == null) removed.put(id) else updated.put(present(row))
         }
         return result.put("changes",updated).put("removed",removed)
+    }
+
+    /** Called on the ledger executor. Imported audio requires an explicit per-session request. */
+    fun pendingAnalysis(context: Context, grant: String, legacySince: Long?): Sequence<Pair<String,Long>> =
+        root(context).listFiles().orEmpty().asSequence().mapNotNull { folder ->
+            val id = folder.name
+            if (!validId.matches(id) || id == Capture.id || File(folder,".imported").exists()) return@mapNotNull null
+            val row = read(folder) ?: return@mapNotNull null
+            if (expired(row)) return@mapNotNull null
+            val from = AnalysisGrant.pending(row,grant,legacySince) ?: return@mapNotNull null
+            id to from
+        }
+
+    /** Never race deletion, recreate a removed folder or clear a newer pending interval. */
+    @Synchronized
+    fun delivered(context: Context, id: String, grant: String, from: Long) {
+        // Cleanup is optional. Defer the extra metadata sync if a recording has started.
+        if (Capture.id != null) return
+        val folder = dir(context,id)
+        val row = read(folder) ?: return
+        if (AnalysisGrant.pending(row,grant,null) != from || AnalysisGrant.active(context) != grant) return
+        AnalysisGrant.save(row,null)
+        write(folder,row)
     }
 
     fun dropEmpty(context: Context, id: String) {
@@ -260,9 +285,8 @@ internal object Archive {
                     .put("status", "interrupted").put("recovered", !restored)
                 write(folder, record)
                 if (restored) return@runCatching
-                runCatching {
-                    Integration.onSegment(context, id, tail.file, tail.offsetMs, tail.durationMs, tail.startedAt)
-                }
+                // Only a still-current, original recording permission can schedule recovered audio.
+                runCatching { Integration.recover(context,record) }
             }.onFailure { Capture.error(context.getString(R.string.interrupted)) }
         }
     }
@@ -275,6 +299,7 @@ internal class Journal(private val context: Context, private val json: JSONObjec
     val profile = RecordingProfile.restored(json.optInt("segmentSeconds"), json.optInt("bitrateKbps"))
     private val folder = Archive.dir(context, id)
     private val digest = AudioIntegrity.digest()
+    private val delivery = AnalysisDelivery(AnalysisGrant.active(context))
     private var stream: FileOutputStream? = null
     private lateinit var partial: File
     private var start = 0L
@@ -285,6 +310,7 @@ internal class Journal(private val context: Context, private val json: JSONObjec
     fun append(frame: ByteArray, length: Int, epochMs: Long) {
         if (stream == null) {
             start = frames
+            delivery.open(AnalysisGrant.active(context))
             wall = epochMs
             val name = start.toString().padStart(16, '0') + "_$wall.part"
             partial = File(folder, name)
@@ -317,11 +343,14 @@ internal class Journal(private val context: Context, private val json: JSONObjec
             .put("segments", json.getInt("segments") + 1).put("durationMs", Capture.savedMs)
             .put("endedAt", wall + Adts.ms(frames) - Adts.ms(start))
         input.snapshot(checkpointOnly=true)?.let { json.put("inputSignal",it) }
+        val grant = AnalysisGrant.active(context)
+        val ticket = delivery.seal(grant,start,frames)
+        AnalysisGrant.save(json,delivery.pending(grant))
         Archive.write(folder, json)
         runCatching { AudioBackup.onSeal(context, json, file, start) }
             .onFailure { Capture.error("Audio saved. Retry folder backup in settings.") }
-        runCatching {
-            Integration.onSegment(context, id, file, Adts.ms(start), Adts.ms(frames) - Adts.ms(start), wall)
+        if (ticket != null) runCatching {
+            Integration.onSegment(context, Chunk(id,file,Adts.ms(start),Adts.ms(frames)-Adts.ms(start),wall), ticket)
         }.onFailure { Capture.error("Could not queue audio analysis") }
         Capture.changed()
     }
@@ -330,6 +359,7 @@ internal class Journal(private val context: Context, private val json: JSONObjec
         seal()
         if (frames > 0L) {
             input.snapshot(checkpointOnly=false)?.let { json.put("inputSignal",it) }
+            AnalysisGrant.save(json,delivery.pending(AnalysisGrant.active(context),frames))
             Archive.write(folder, json.put("status", "completed").put("stopReason", "completed"))
             runCatching { AudioBackup.onComplete(context,json) }
                 .onFailure { Capture.error("Audio saved. Retry folder backup in settings.") }

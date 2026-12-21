@@ -22,14 +22,16 @@ internal object Integration {
         ReviewPack.ensure(context)
         HebrewPack.ensure(context)
         if (enabled(context)) {
-            if (!VoicePack(context).ready()) install(context) else {
-                val array = Archive.list(context)
-                for (i in 0 until array.length()) {
-                    val item = array.getJSONObject(i)
-                    if (item.optBoolean("recovered") && item.optLong("startedAt") >= prefs(context).getLong("since",Long.MAX_VALUE))
-                        queue(context,item.getString("id"))
+            val legacySince = AnalysisGrant.migrate(context)
+            val grant = AnalysisGrant.active(context) ?: return
+            if (!VoicePack(context).ready()) install(context) else schedule(context)
+            val ctx = context.applicationContext
+            io.execute {
+                if (AnalysisGrant.active(ctx) != grant) return@execute
+                for ((id,from) in Archive.pendingAnalysis(ctx,grant,legacySince)) {
+                    if (AnalysisGrant.active(ctx) != grant) break
+                    recoverPending(ctx,id,grant,from,legacySince)
                 }
-                schedule(context)
             }
         }
     }
@@ -42,20 +44,52 @@ internal object Integration {
         WorkManager.getInstance(ctx).enqueueUniqueWork("voicepack",ExistingWorkPolicy.KEEP,request)
     }
     fun schedule(ctx:Context) = InferenceSchedule.request(ctx)
-    fun onSegment(context:Context,id:String,file:File,offsetMs:Long,durationMs:Long,startedAt:Long) {
-        if (!enabled(context)) return
+    fun onSegment(context: Context, chunk: Chunk, ticket: AnalysisDelivery.Receipt) {
+        val ctx = context.applicationContext
         io.execute {
             runCatching {
-                db(context).schedule(Chunk(id,file,offsetMs,durationMs,startedAt))
-                if (VoicePack(context).ready()) schedule(context)
+                if (!AnalysisGrant.commit(ctx,ticket.grant) { db(ctx).schedule(chunk) }) return@runCatching
+                ticket.committed()
+                if (VoicePack(ctx).ready()) schedule(ctx)
             }.onFailure { Capture.error("Audio saved. Retry transcription in Library.") }
         }
     }
-    private fun queue(ctx:Context,id:String) {
+
+    fun recover(context: Context, row: JSONObject) {
+        val ctx = context.applicationContext
+        val grant = AnalysisGrant.active(ctx) ?: return
+        val from = AnalysisGrant.pending(row,grant,null) ?: return
+        val id = row.getString("id")
+        io.execute { recoverPending(ctx,id,grant,from) }
+    }
+
+    private fun recoverPending(ctx: Context, id: String, grant: String, from: Long, legacySince: Long? = null) {
+        runCatching {
+            val folder = Archive.dir(ctx,id)
+            if (id == Capture.id || File(folder,".imported").exists()) return
+            val row = Archive.read(folder) ?: return
+            if (Archive.expired(row) || AnalysisGrant.pending(row,grant,legacySince) != from) return
+            if (queue(ctx,id,grant,from,retryFailed=false)) Archive.delivered(ctx,id,grant,from)
+        }.onFailure { Capture.error("Audio saved. Retry transcription in Library.") }
+    }
+
+    private fun queue(ctx: Context, id: String, grant: String, from: Long, retryFailed: Boolean): Boolean {
+        if (grant != AnalysisGrant.active(ctx)) return false
         val store = db(ctx)
-        store.writableDatabase.execSQL("UPDATE segments SET done=0 WHERE s=? AND done=2",arrayOf(id))
-        for (s in Archive.segments(ctx,id)) store.schedule(Chunk(id,s.file,s.offsetMs,s.durationMs,s.startedAt))
+        if (retryFailed && !AnalysisGrant.commit(ctx,grant) {
+            store.writableDatabase.execSQL("UPDATE segments SET done=0 WHERE s=? AND done=2",arrayOf(id))
+        }) return false
+        val parts = Archive.segments(ctx,id)
+        val last = parts.lastOrNull() ?: return false
+        if (from != last.startFrame+last.frames && parts.none { it.startFrame == from }) return false
+        for (s in parts) {
+            if (s.startFrame < from) continue
+            if (!AnalysisGrant.commit(ctx,grant) {
+                store.schedule(Chunk(id,s.file,s.offsetMs,s.durationMs,s.startedAt))
+            }) return false
+        }
         schedule(ctx)
+        return true
     }
     fun call(activity: MainActivity,request:JSONObject):JSONObject? {
         val ctx = activity.applicationContext
@@ -75,20 +109,18 @@ internal object Integration {
                 return ok.put("state",state).put("pending",db(ctx).pending()).put("message",error)
             }
             "installEngine" -> {
-                val edit = prefs.edit().putBoolean("enabled",true).remove("failure")
-                if (!enabled(ctx)) edit.putLong("since",System.currentTimeMillis())
-                edit.apply()
+                AnalysisGrant.enable(ctx)
                 if (VoicePack(ctx).ready()) schedule(ctx) else install(ctx)
             }
-            "installReview" -> ReviewPack.install(ctx,request.opt("consent")==true)
-            "removeReview" -> ReviewPack.remove(ctx)
-            "installHebrew" -> HebrewPack.install(ctx,request.opt("consent")==true)
-            "selectHebrew" -> HebrewPack.select(ctx,request.get("enabled") as Boolean)
-            "removeHebrew" -> HebrewPack.remove(ctx)
+            "installReview" -> AnalysisGrant.select { ReviewPack.install(ctx,request.opt("consent")==true) }
+            "removeReview" -> AnalysisGrant.select { ReviewPack.remove(ctx) }
+            "installHebrew" -> AnalysisGrant.select { HebrewPack.install(ctx,request.opt("consent")==true) }
+            "selectHebrew" -> AnalysisGrant.select { HebrewPack.select(ctx,request.get("enabled") as Boolean) }
+            "removeHebrew" -> AnalysisGrant.select { HebrewPack.remove(ctx) }
             "removeEngine" -> {
+                val saved = AnalysisGrant.disable(ctx)
                 ReviewPack.remove(ctx)
                 HebrewPack.remove(ctx)
-                prefs.edit().putBoolean("enabled",false).remove("failure").apply()
                 val wm = WorkManager.getInstance(ctx)
                 wm.cancelUniqueWork("voicepack")
                 InferenceSchedule.disable(ctx)
@@ -101,12 +133,14 @@ internal object Integration {
                     }
                     Capture.changed()
                 }
+                check(saved)
             }
             "process" -> {
                 val id=request.getString("id")
                 require(enabled(ctx) && VoicePack(ctx).ready() && Archive.dir(ctx,id).isDirectory)
+                val grant = checkNotNull(AnalysisGrant.active(ctx))
                 prefs.edit().remove("failure").apply()
-                io.execute { runCatching { queue(ctx,id) }.onFailure { Capture.error("Cannot process recording") } }
+                io.execute { runCatching { queue(ctx,id,grant,0,retryFailed=true) }.onFailure { Capture.error("Cannot process recording") } }
             }
             "sessionSpeakers","speakerRows","labelSpeaker" -> return db(ctx).speakerReview(request)
             "rollup" -> return db(ctx).query(request,rollup=true)
@@ -199,15 +233,20 @@ class PackWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,parameters
     companion object { internal val lock=Any() }
     override fun doWork():Result {
         val ctx=applicationContext
-        if (!Integration.enabled(ctx)) return Result.success()
+        val grant=AnalysisGrant.active(ctx) ?: return Result.success()
         return try {
-            synchronized(lock) { VoicePack(ctx).install { !isStopped && Integration.enabled(ctx) } }
-            Integration.prefs(ctx).edit().remove("failure").apply()
-            Integration.schedule(ctx)
+            synchronized(lock) { VoicePack(ctx).install { !isStopped && grant==AnalysisGrant.active(ctx) } }
+            if (!isStopped) AnalysisGrant.commit(ctx,grant) {
+                Integration.prefs(ctx).edit().remove("failure").apply()
+                Integration.schedule(ctx)
+            }
             Result.success()
         } catch (_:Exception) {
-            if (runAttemptCount<2) Result.retry() else {
-                Integration.prefs(ctx).edit().putString("failure","Download failed. Check network and storage.").apply()
+            if (isStopped || grant!=AnalysisGrant.active(ctx)) Result.success()
+            else if (runAttemptCount<2) Result.retry() else {
+                AnalysisGrant.commit(ctx,grant) {
+                    Integration.prefs(ctx).edit().putString("failure","Download failed. Check network and storage.").apply()
+                }
                 Result.failure()
             }
         } finally { Capture.changed() }
@@ -221,15 +260,16 @@ class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,paramet
         val ctx=applicationContext
         val store=Integration.db(ctx)
         val pack=VoicePack(ctx)
-        if (!Integration.enabled(ctx) || !pack.ready() || store.pending()==0) return Result.success()
+        val grant=AnalysisGrant.active(ctx) ?: return Result.success()
+        if (!pack.ready() || store.pending()==0) return Result.success()
         val until=android.os.SystemClock.elapsedRealtime()+180000
         try {
             synchronized(PackWorker.lock) {
-                if (isStopped || !Integration.enabled(ctx)) return Result.success()
+                if (isStopped || grant!=AnalysisGrant.active(ctx)) return Result.success()
                 val review=if (ReviewPack.available(ctx)) AcousticClient(ctx) else null
                 review.use { client ->
                   Inference(pack.dir,HebrewPack.activeDir(ctx)).use { engine ->
-                    while (!isStopped && Integration.enabled(ctx) && android.os.SystemClock.elapsedRealtime()<until) {
+                    while (!isStopped && grant==AnalysisGrant.active(ctx) && android.os.SystemClock.elapsedRealtime()<until) {
                         if (!HebrewPack.sameSelection(ctx, engine.hebrewDir)) break
                         val c=store.next() ?: break
                         val index=store.load(c.session)
@@ -238,19 +278,26 @@ class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,paramet
                             val additional=if (requested) client?.check(c) {
                                 !isStopped && ReviewPack.requested(ctx) && c.file.isFile
                             } else null
-                            if (isStopped || !Integration.enabled(ctx)) break
+                            if (isStopped || grant!=AnalysisGrant.active(ctx)) break
                             if (requested && !ReviewPack.requested(ctx)) continue
                             val decision=AcousticDecision(requested,additional)
+                            // Any neighboring context must share this segment's consent and clock interval.
                             val rows=engine.infer(c,index,decision.review,decision.fallback)
                             if (requested && !ReviewPack.requested(ctx)) continue
-                            if (!isStopped && Integration.enabled(ctx)) {
+                            if (!HebrewPack.sameSelection(ctx,engine.hebrewDir)) break
+                            if (!isStopped) AnalysisGrant.commit(ctx,grant) {
+                                if (!HebrewPack.sameSelection(ctx,engine.hebrewDir) ||
+                                    (requested && !ReviewPack.requested(ctx))) return@commit
                                 store.complete(c,rows,index)
                                 if (decision.warn(rows.isNotEmpty()) && ReviewPack.requested(ctx))
                                     Integration.prefs(ctx).edit().putBoolean("reviewFallback",true).apply()
                             }
                         } catch (_: Exception) {
-                            store.complete(c,emptyList(),store.load(c.session),2)
-                            Capture.error("Audio saved. Retry the skipped segment in Library.")
+                            if (!isStopped) AnalysisGrant.commit(ctx,grant) {
+                                if (!HebrewPack.sameSelection(ctx,engine.hebrewDir)) return@commit
+                                store.complete(c,emptyList(),store.load(c.session),2)
+                                Capture.error("Audio saved. Retry the skipped segment in Library.")
+                            }
                         }
                         Capture.changed()
                     }
@@ -259,10 +306,14 @@ class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,paramet
             }
             if (!isStopped && Integration.enabled(ctx) && store.pending()>0) Integration.schedule(ctx)
         } catch (_: Exception) {
-            Integration.prefs(ctx).edit().putString("failure","Engine could not start. Check memory and model files.").apply()
+            if (!isStopped) AnalysisGrant.commit(ctx,grant) {
+                Integration.prefs(ctx).edit().putString("failure","Engine could not start. Check memory and model files.").apply()
+            }
             Capture.changed()
         } catch (_: UnsatisfiedLinkError) {
-            Integration.prefs(ctx).edit().putString("failure","Unsupported CPU for speech processing.").apply()
+            if (!isStopped) AnalysisGrant.commit(ctx,grant) {
+                Integration.prefs(ctx).edit().putString("failure","Unsupported CPU for speech processing.").apply()
+            }
             Capture.changed()
         }
         return Result.success()

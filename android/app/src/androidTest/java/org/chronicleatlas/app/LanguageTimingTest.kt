@@ -134,6 +134,7 @@ class LanguageTimingTest {
             })
             check(timed>0 && complete>=timed)
             livePreview(ctx)
+            CaptionScreen(ctx).verify()
             HebrewPack.select(ctx,false)
             assertNull(HebrewPack.activeDir(ctx))
             assertTrue(pack.ready())

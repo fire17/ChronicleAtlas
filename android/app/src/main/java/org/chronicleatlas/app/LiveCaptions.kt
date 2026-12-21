@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicReference
 /** Zero storage. Active only for an explicitly opened live text view. */
 internal object LiveCaptions {
     private val current=AtomicReference<CaptionLink?>()
+    /** Lifecycle probe. Never starts a link, extends its deadline or reads text. */
+    internal fun activeFor(id:String):Boolean = current.get()?.let { it.id==id && it.alive() } == true
     fun poll(ctx:Context,id:String,show:Boolean):JSONObject {
         val result=JSONObject().put("ok",true).put("text","").put("interrupted",false)
         if (!show || id.isBlank() || id!=Capture.id || Capture.status!="recording" || Capture.muted ||

@@ -23,13 +23,13 @@ for second in $(seq 1 1075); do
     adb shell am force-stop "$package"
     wait "$pid" || true
     grep -o 'AtlasQueue {.*}' "$create"
-    timeout --foreground -k 10 360 adb shell am instrument -w "${args[@]}" -e queuePhase verify "$runner" | tee "$verify"
+    timeout --foreground -k 10 900 adb shell am instrument -w "${args[@]}" -e queuePhase verify "$runner" | tee "$verify"
     grep -F 'OK (1 test)' "$verify"
     grep -F '"stage":"passed"' "$verify"
     {
       echo '### WorkManager handoff and process death'
       echo
-      echo 'The first worker is deliberately held while concurrent requests arrive. The second exits its queue gate before a single late database insert, then remains visible as running to WorkManager. A third row is committed without a wake before force-stop. Relaunch must drain it without microphone access. Disabling the engine must leave a fourth row unprocessed.'
+      echo 'The first worker is deliberately held while concurrent requests arrive. The second exits its queue gate before a single late database insert, then remains visible as running to WorkManager. Force-stop occurs with one committed row lacking a wake, one sealed session blocked behind the test SQL writer and one open partial file. Relaunch must drain all three without microphone access. Disabling and reinstalling the engine must preserve edited evidence, discard old pending work and require explicit authorization for the imported session.'
       echo
       echo ' ```json'
       grep -ho 'AtlasQueue {.*}' "$create" "$verify" | sed 's/^AtlasQueue //'
