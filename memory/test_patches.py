@@ -56,7 +56,9 @@ class SpeakerReview(unittest.TestCase):
     def test_device_revision(self):
         row=source("phone")
         uid,_=device_row(self.g,row)
-        device_row(self.g,dict(row,revision=2,text="amended"))
+        with self.assertRaises(ValueError):
+            device_row(self.g,dict(row,revision=2,text="amended"))
+        device_row(self.g,dict(row,revision=2,text="amended",originalText=row["text"]))
         with self.assertRaises(ValueError):
             apply_speakers(self.g,patch(item("phone")),apply=True)
         change=item("phone",baseRevision=2,speaker="speaker-1",decision="confirm")

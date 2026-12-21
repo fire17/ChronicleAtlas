@@ -27,6 +27,22 @@ Both `fetch` and `transcribe` accept `--mode`. Use the same mode for model prepa
 
 Both commands also accept `--speaker-model` with `wespeaker` (default), `campplus`, `titanet`, `wespeaker+campplus` or `wespeaker+campplus+titanet`. The first encoder forms window-local clusters. With multiple encoders, normalized embeddings are joined for session tracking and optional reviews. Every component must supply valid evidence. Changing the set requires a new checkpoint. Model names, source links and licenses appear in the [notices](NOTICES.md). These are experimental alternatives, especially for short or interrupted speech. Speaker linking thresholds remain conservative for every option.
 
+### Experimental live speaker stream
+
+The separate `speech.live` probe accepts raw signed 16-bit little-endian mono PCM at exactly 16 kHz through standard input. It opens no microphone itself. Prepare the models once, then supply the PCM stream from a consenting capture or local file. Read JSONL from standard output as it arrives. The example uses FFmpeg to decode a local recording.
+
+```sh
+python -m speech fetch --mode diarization-only --speaker-model campplus
+umask 077
+ffmpeg -v error -i /private/example.aac -ac 1 -ar 16000 -f s16le - | \
+  python -m speech.live --session EXAMPLE --mode review2 > /private/activity.jsonl
+```
+
+* `review2` emits a provisional result after two seconds of input. The next block supplies a second look. Clear continuous evidence can resolve an unknown. A direct conflict can remove a label. An earlier known ID never changes directly to a different known ID. End of input finalizes the remaining block.
+* `rolling4` emits once per four seconds with two seconds of prior context. This mode uses different linking thresholds for CAM++. Use `--speaker-model wespeaker` after fetching that encoder to compare the original voice model.
+* Preserve each `(id, revision)` pair and display the highest revision per block. `--final-only` skips provisional emissions. `final` means processing finished. `verified` stays false. The independent `chronicle.activity.v1` format contains sample counts, intervals, anonymous speaker lists and overlap flags. Empty intervals represent no detected activity. These are unverified acoustic hypotheses and carry no text.
+* The live process uses local verified models with no online fallback. Working memory holds only recent audio, pending activity and up to 48 anonymous session profiles. It writes no audio or profiles. Choose a fresh session ID on each restart. Raw PCM cannot carry pause timing, so use a new stream after an acoustic discontinuity. Protect any saved JSONL as sensitive. CPU experiments do not establish mobile battery life or real-world accuracy.
+
 ### Review brief interruptions
 
 With `--short-voice-guard`, a second pass checks isolated 240–1,600 ms fragments. It requires energy and voice activity evidence, restores missed activity as `unknown` and withholds a solo speaker assignment if the fragment embedding disagrees with the longer track. Affected words and rows carry a `short_voice` review flag. The optional turn file keeps overlapping primary estimates in `original`. Track -1 denotes an abstention, never a new identity. This mode may also abstain on real short replies from a known speaker. It leaves already overlapping speakers intact. See the [controlled experiments](RESEARCH.md).
