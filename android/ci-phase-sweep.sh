@@ -4,7 +4,11 @@ test "${GITHUB_ACTIONS:-}" = true
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 [[ "$(adb get-serialno)" == emulator-* ]]
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
-case "$STUDY" in inference|decoder|review) ;; *) exit 1 ;; esac
+case "$STUDY" in
+  inference|decoder|review) class=PhaseSweepTest ;;
+  tail) class=TailMarkersTest ;;
+  *) exit 1 ;;
+esac
 case "$MODE" in fixed|early|both) ;; *) exit 1 ;; esac
 case "$WINDOW" in 10|30|both) ;; *) exit 1 ;; esac
 timeout -k 3 60 adb install -t android/app/build/outputs/apk/debug/app-debug.apk
@@ -22,7 +26,7 @@ finish() {
 }
 trap finish EXIT
 timeout --foreground -k 10 3850 adb shell am instrument -w \
-  -e class org.chronicleatlas.app.PhaseSweepTest -e phaseSweep synthetic \
+  -e class "org.chronicleatlas.app.$class" -e phaseSweep synthetic \
   -e phaseWindow "$WINDOW" -e phaseMode "$MODE" -e phaseStudy "$STUDY" \
   org.chronicleatlas.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$log"
 grep -F 'OK (1 test)' "$log"
@@ -34,6 +38,33 @@ import os
 from pathlib import Path
 
 rows = [json.loads(line) for line in Path("phase-sweep.jsonl").read_text().splitlines()]
+if os.environ["STUDY"] == "tail":
+    markers = [r for r in rows if r["stage"] == "marker"]
+    codecs = [r for r in rows if r["stage"] == "codec"]
+    assert len(markers) == 16 and len(codecs) == 2
+    print("### Pause and stop markers")
+    print()
+    print("Production foreground recording of a synthetic two-tone sweep with no silent ending. "
+          "Each session pauses three times then stops. The test optionally appends zero input frames "
+          "after the marker. The encoder also pads a partial input packet to a whole frame. "
+          "Correlation is measured after alignment on the middle of each marker. "
+          "Unrepresented samples count the reference samples past the decoded endpoint.")
+    print()
+    print("| Action | Extra zero frames | Partial samples | Encoded packets | Lag | Unrepresented | Head 20 ms | Tail 20 ms | Tail 100 ms |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for r in markers:
+        print(f"| {r['action']} | {r['extraInputFrames']} | {r['partialSamples']} | {r['packets']} | {r['lagSamples']} "
+              f"| {r['unrepresentedSamples']} | {r['head20']:.3f} | {r['tail20']:.3f} | {r['tail100']:.3f} |")
+    print()
+    print("The stand-alone encoder comparison varies whether the EOS flag is sent with data. "
+          "Independent trim probes drop one or two leading packets before decoding a padded signal.")
+    print()
+    print("```json")
+    for r in rows:
+        if r["stage"] in ("codec","trim"):
+            print(json.dumps(r))
+    print("```")
+    raise SystemExit(0)
 source = next(r for r in rows if r["stage"] == "source")
 policies = ["fixed","early"] if os.environ["MODE"] == "both" else [os.environ["MODE"]]
 windows = ["10","30"] if os.environ["WINDOW"] == "both" else [os.environ["WINDOW"]]

@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       study:
-        description: Compare inference, decoder startup or optional review service precheck
+        description: Compare inference, decoder startup, review precheck or pause and stop markers
         type: choice
         required: true
         default: inference
-        options: [inference,decoder,review]
+        options: [inference,decoder,review,tail]
       mode:
         description: Choose the maximum-only policy, experimental early cuts or both
         type: choice
@@ -46,6 +46,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Generate two known English clips in the debug variant only
+        if: inputs.study != 'tail'
         run: |
           bash android/ci-voice-fixture.sh
       - name: Stage acoustic runtime for the service benchmark
