@@ -77,6 +77,10 @@ async function demo(browser){
   assert.equal(await page.locator('blockquote').first().textContent(),source);
   await assertText(page,'.source-label',/Fictional/);
   await assertText(page,'.synthesis',/Derived summary/);
+  await page.locator('.relation .orb').first().click();
+  assert.equal(await page.locator('.total').textContent(),'3','co-occurrence count equals shared evidence');
+  await assertText(page,'.crumbs',/Studio/);
+  await click(page,'rootTopic');
   const anchor=await act(page,'calendar').textContent();
   await click(page,'prev');
   assert.notEqual(await act(page,'calendar').textContent(),anchor);
@@ -126,6 +130,24 @@ async function demo(browser){
   await page.locator('#search button').click();
   assert.equal(await page.locator('.excerpt').count(),1);
   await assertText(page,'blockquote',/gold/);
+  await click(page,'review');
+  const original=await page.locator('#review-text').inputValue();
+  await page.fill('#review-text','A corrected hypothetical line.');
+  assert.equal(await page.locator('#verified').isChecked(),false);
+  await page.fill('#review-speaker','A');
+  await page.fill('#review-project','Project example');
+  await page.selectOption('#review-decision','accepted');
+  await page.locator('#review button.primary').click();
+  await click(page,'clearSearch');
+  await click(page,'search');await page.fill('#search-input','hypothetical');
+  await page.locator('#search button').click();
+  await assertText(page,'.source-label',/Edited version/);
+  assert.equal(await page.locator('.compare blockquote').textContent(),original);
+  await click(page,'history');
+  assert.equal(await page.locator('.revision').count(),2);
+  assert.equal(await page.locator('.revision blockquote').first().textContent(),original);
+  await page.screenshot({path:path.join(dir,'transcript-revisions.png')});
+  await dialogClick(page,'close');
   await click(page,'inspect');
   await assertText(page,'dialog',/sample-/);
   await dialogClick(page,'focusMinute');
@@ -150,6 +172,7 @@ async function demo(browser){
   assert.equal(await page.locator('blockquote').first().textContent(),text,'verbatim line preserved including whitespace');
   assert.equal(await page.locator('img').count(),0,'HTML escaped literally');
   await assertText(page,'.source-label',/unverified/);
+  assert.equal(await page.locator('[data-act="review"]').count(),0,'file mode is read-only');
   await assertText(page,'.synthesis',/Proposed action/);
   await click(page,'source');await dialogClick(page,'forget');
   assert.equal(await page.locator('.total').textContent(),'20');
@@ -167,6 +190,7 @@ function fakeNative(){
   let recordings=[{id,startedAt:start,durationMs:210000,endedAt:start+211000,segments:9,bytes:400000,status:'completed'}];
   let state={status:'idle',retentionDays:0,savedMs:0,freeBytes:1e9,level:.4};
   let engine={state:'absent',pending:0};
+  const versions=new Map();
   const notify=()=>setTimeout(()=>window.atlasEvent({type:'changed'}),25);
   window.calls=[];
   window.AtlasNative={call(raw){
@@ -180,6 +204,14 @@ function fakeNative(){
         res.items=subset.slice(r.offset,r.offset+r.limit);res.more=r.offset+r.limit<subset.length;break;
       }
       case 'engine':Object.assign(res,engine);break;
+      case 'history':res.items=versions.get(r.id)||[rows.find(i=>i.id===r.id)];break;
+      case 'review':{
+        const n=rows.findIndex(i=>i.id===r.id);
+        const history=versions.get(r.id)||[rows[n]];
+        if(r.sessionId!==id||r.baseRevision!==history.length-1)return JSON.stringify({ok:false,error:'Revision conflict'});
+        rows[n]={...rows[n],...r.changes,revision:history.length,originalText:history[0].text};
+        versions.set(r.id,[...history,rows[n]]);res.item=rows[n];break;
+      }
       case 'installEngine':engine.state='ready';break;
       case 'removeEngine':engine.state='absent';break;
       case 'settings':state.retentionDays=r.retentionDays;break;
@@ -215,6 +247,15 @@ async function nativeBridge(browser){
   await click(page,'listen');
   assert.equal(await page.evaluate(()=>window.calls.find(c=>c.action==='play').offsetMs),108*900);
   assert.equal(await page.evaluate(()=>window.atlasBack()),true);
+  await click(page,'review');
+  await page.fill('#review-text','Human-reviewed text');
+  await page.locator('#verified').check();
+  await page.locator('#review button.primary').click();
+  const update=await page.evaluate(()=>window.calls.find(c=>c.action==='review'));
+  assert.equal(update.baseRevision,0);assert.equal(update.changes.verified,true);
+  await assertText(page,'.source-label',/Verified transcript/);
+  await click(page,'history');assert.equal(await page.locator('.revision').count(),2);
+  await dialogClick(page,'close');
   await nav(page,'record');
   assert.equal(await page.evaluate(()=>window.calls.some(c=>c.action==='start')),false);
   await dialogClick(page,'start');

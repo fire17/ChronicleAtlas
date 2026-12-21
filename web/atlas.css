@@ -304,3 +304,17 @@ label{display:block;color:var(--muted);font-size:14px}
 .relation{--ink:var(--mint)}
 .relation .count{font-size:12px}
 .crumbs .link .ico{width:13px}
+.revision-tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px;border-top:1px solid var(--line);padding-top:6px}
+.revision-tools .link{font-size:13px}
+.revision-tools .link:nth-child(2){color:var(--muted)}
+.revision-tools .tag{margin-inline-start:auto}
+.accepted{color:var(--mint)}
+.revision{padding:14px 0;border-top:1px solid var(--line)}
+.revision .original{margin-top:10px}
+.raw{margin:14px 0;background:var(--base);padding:10px 13px;border-radius:10px}
+.raw summary{font-size:14px}
+#review-text{display:block;font:inherit;font-size:16px;line-height:1.5;color:var(--text);background:#0b191b;border:1px solid var(--line);border-radius:11px;padding:12px;width:100%;resize:vertical;margin:6px 0 9px}
+.check{display:flex;align-items:center;gap:9px;padding:6px 0 16px}
+#verified[type="checkbox"]{padding:0;width:20px;min-height:20px;flex:none;margin:0;accent-color:var(--mint)}
+.raw.compare{margin:0}
+.raw.compare .original{margin-top:12px}

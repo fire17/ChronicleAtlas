@@ -232,13 +232,20 @@ class RecorderService : Service() {
                     val buffer = checkNotNull(codec.getInputBuffer(input))
                     buffer.clear()
                     val pts = samples * 1_000_000 / Adts.RATE
-                    if (Capture.stopping || Capture.pauseRequested) {
+                    var count = 0
+                    while (!Capture.stopping && !Capture.pauseRequested && count == 0) {
+                        // A full AAC access unit represents 42.67 ms. Poll only when empty.
+                        count = recorder.read(buffer, minOf(buffer.capacity(), Adts.SAMPLES * 2))
+                        if (count == 0) {
+                            check(SystemClock.elapsedRealtime() - lastProgress < 8_000)
+                            Thread.sleep(38)
+                        }
+                    }
+                    if (count == 0) {
                         recorder.stop()
                         codec.queueInputBuffer(input, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         eos = true
                     } else {
-                        // AudioRecord writes a direct buffer from byte zero without moving its position.
-                        val count = recorder.read(buffer, minOf(buffer.capacity(), Adts.SAMPLES * 2))
                         check(count > 0 && count % 2 == 0)
                         var peak = 0
                         buffer.order(java.nio.ByteOrder.LITTLE_ENDIAN)

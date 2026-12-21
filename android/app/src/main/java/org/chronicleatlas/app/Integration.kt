@@ -101,6 +101,8 @@ internal object Integration {
                 io.execute { runCatching { queue(ctx,id) }.onFailure { Capture.error("Cannot process recording") } }
             }
             "query" -> return db(ctx).query(request)
+            "review" -> return db(ctx).review(request)
+            "history" -> return db(ctx).history(request)
             "exportEvidence","importEvidence" -> {
                 val id = request.getString("id")
                 require(Archive.dir(ctx,id).isDirectory && pickerId==null)

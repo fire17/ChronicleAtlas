@@ -42,6 +42,7 @@ class SoakTest {
     private val started = SystemClock.elapsedRealtime()
     private val cpu = Process.getElapsedCpuTime()
     @Volatile private var samples = 0L
+    @Volatile private var sampleCeiling = 0L
     @Volatile private var maxReadInterval = 0L
     private var peakHeap = 0L
     private var peakNativeHeap = 0L
@@ -58,7 +59,8 @@ class SoakTest {
             previous = SystemClock.elapsedRealtime()
         }
         override fun read(buffer: ByteBuffer, length: Int): Int {
-            val n = length / 2
+            val n = minOf((length / 2).toLong(), sampleCeiling - samples).toInt()
+            if (n <= 0) return 0
             if (pace > 0) {
                 val due = origin + ((samples - base + n) * 1_000_000_000L / Adts.RATE) / pace
                 val delay = due - SystemClock.elapsedRealtimeNanos()
@@ -74,7 +76,7 @@ class SoakTest {
                 if (++phase == sine.size) phase = 0
             }
             samples += n
-            return length
+            return n * 2
         }
         override fun stop() {}
         override fun release() {}
@@ -121,6 +123,8 @@ class SoakTest {
         check(Archive.list(ctx).length() == 0 && !Integration.enabled(ctx)) {
             "Use a clean emulator with no prior sessions or analysis models"
         }
+        val targetSamples = seconds * Adts.RATE
+        sampleCeiling = targetSamples / 2
         InputFactory.synthetic = { Pcm() }
         val screen = ActivityScenario.launch(MainActivity::class.java)
         var session: String? = null
@@ -138,7 +142,7 @@ class SoakTest {
             var lastCursor = -1L
             var recreated = false
             var paused = false
-            while (Capture.elapsedMs < goal) {
+            while (samples < targetSamples) {
                 check(Capture.status == "recording") { "Capture stopped prematurely" }
                 if (!recreated && Capture.elapsedMs >= goal / 4) {
                     screen.recreate()
@@ -146,13 +150,14 @@ class SoakTest {
                     recreated = true
                     report("recreated", id)
                 }
-                if (!paused && Capture.elapsedMs >= goal / 2) {
+                if (!paused && samples >= sampleCeiling) {
                     check(Capture.command("pause"))
                     until("pause") { Capture.status == "paused" }
                     val cursor = Capture.savedMs
                     Thread.sleep(1250)
                     assertEquals(cursor, Capture.elapsedMs)
                     report("paused", id)
+                    sampleCeiling = targetSamples
                     check(Capture.command("resume"))
                     until("resume") { Capture.status == "recording" }
                     paused = true
@@ -187,6 +192,7 @@ class SoakTest {
             report("verified", id, metrics)
             assertEquals(0, discontinuities)
             assertTrue("Missing input or excessive codec padding", padding in -42L..400L)
+            assertEquals(targetSamples, samples)
             assertTrue(media >= goal)
             val row = Archive.list(ctx).getJSONObject(0)
             assertEquals("completed", row.getString("status"))

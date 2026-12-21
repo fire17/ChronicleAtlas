@@ -3,14 +3,20 @@ package org.chronicleatlas.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
 import android.view.WindowInsets
+import android.widget.FrameLayout
+import android.widget.ProgressBar
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -73,6 +79,11 @@ private class Assets(private val context: Context) : WebViewClient() {
 class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var playback: Playback
+    private val headphonesUnplugged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) playback.pause()
+        }
+    }
     @Volatile private var visible = false
     @Volatile private var permissionPending = false
     @Volatile private var exportId: String? = null
@@ -80,14 +91,54 @@ class MainActivity : Activity() {
     private var awaitingPicker = false
     private var ready = false
 
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        web = WebView(this)
         playback = Playback(applicationContext)
         exportId = savedInstanceState?.getString("exportId")
         exportTimeline = savedInstanceState?.getBoolean("timeline") == true
         awaitingPicker = exportId != null
+        val host = FrameLayout(this)
+        host.setBackgroundColor(Color.rgb(11, 23, 26))
+        val spinner = ProgressBar(this)
+        host.addView(spinner, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        if (Build.VERSION.SDK_INT >= 30) {
+            @Suppress("DEPRECATION")
+            window.setDecorFitsSystemWindows(false)
+            host.setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or
+                    WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                WindowInsets.CONSUMED
+            }
+        }
+        setContentView(host)
+        Capture.screen = WeakReference(this)
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) { handleBack() }
+        }
+        // Present a responsive window before cold Chromium startup or archive recovery.
+        host.postOnAnimation {
+            archiveTasks.execute {
+                Archive.maintain(applicationContext)
+                runCatching { Integration.onStartup(applicationContext) }
+                    .onFailure { Capture.error("Audio analysis could not start") }
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) attachPage(host, spinner)
+                }
+                WorkManager.getInstance(applicationContext).enqueueUniquePeriodicWork(
+                    "expire-sessions", ExistingPeriodicWorkPolicy.KEEP,
+                    PeriodicWorkRequest.Builder(ExpiryWorker::class.java, 6, TimeUnit.HOURS).build()
+                )
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun attachPage(host: FrameLayout, spinner: ProgressBar) {
+        web = WebView(this)
+        web.tag = "atlas-shell"
         web.setBackgroundColor(Color.rgb(11, 23, 26))
         web.settings.apply {
             javaScriptEnabled = true
@@ -99,38 +150,13 @@ class MainActivity : Activity() {
             setGeolocationEnabled(false)
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(false)
-            web.setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or
-                    WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                WindowInsets.CONSUMED
-            }
-        }
         web.webViewClient = Assets(applicationContext)
         web.addJavascriptInterface(Bridge(), "AtlasNative")
-        setContentView(web)
-        Capture.screen = WeakReference(this)
-        if (Build.VERSION.SDK_INT >= 33) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
-            ) { handleBack() }
-        }
-        archiveTasks.execute {
-            Archive.maintain(applicationContext)
-            runCatching { Integration.onStartup(applicationContext) }
-                .onFailure { Capture.error("Audio analysis could not start") }
-            runOnUiThread {
-                if (isDestroyed || isFinishing) return@runOnUiThread
-                ready = true
-                web.loadUrl(HOME)
-            }
-        }
-        WorkManager.getInstance(applicationContext).enqueueUniquePeriodicWork(
-            "expire-sessions", ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequest.Builder(ExpiryWorker::class.java, 6, TimeUnit.HOURS).build()
-        )
+        host.removeView(spinner)
+        host.addView(web, FrameLayout.LayoutParams(-1, -1))
+        ready = true
+        web.loadUrl(HOME)
+        if (!visible) web.onPause()
     }
 
     private fun handleBack() {
@@ -308,20 +334,31 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         visible = true
-        web.onResume()
+        val action = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(headphonesUnplugged, action, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(headphonesUnplugged, action)
+        }
+        if (ready) web.onResume()
     }
     override fun onStop() {
         visible = false
+        unregisterReceiver(headphonesUnplugged)
         playback.pause()
-        web.onPause()
+        if (ready) web.onPause()
         super.onStop()
     }
     override fun onDestroy() {
         ready = false
         if (Capture.screen.get() === this) Capture.screen.clear()
         playback.release()
-        web.removeJavascriptInterface("AtlasNative")
-        web.destroy()
+        if (::web.isInitialized) {
+            web.removeJavascriptInterface("AtlasNative")
+            (web.parent as? FrameLayout)?.removeView(web)
+            web.destroy()
+        }
         super.onDestroy()
     }
 }

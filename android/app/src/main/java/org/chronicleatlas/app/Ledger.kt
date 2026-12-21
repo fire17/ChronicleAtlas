@@ -31,15 +31,21 @@ internal fun evidence(session:String, start:Long, end:Long, wall:Long, speaker:S
         .put("startedAt",wall).put("endAt",wall+end-start)
         .put("speaker",speaker).put("text",text).put("verified",false)
         .put("source","asr").put("model",model).put("kind",kind).put("topics",topics)
-        .put("classification","rules-v1:proposal")
+        .put("classification","rules-v1:proposal").put("revision",0)
 }
 
 /** Derived rows have a stable media key. A single commit advances queue, evidence and voice state. */
-internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db",null,1) {
+internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db",null,2) {
     init { setWriteAheadLoggingEnabled(true) }
     override fun onConfigure(db: SQLiteDatabase) { db.rawQuery("PRAGMA secure_delete=ON",null).use { it.moveToFirst() } }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion:Int, newVersion:Int) = error("Unknown schema")
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion:Int, newVersion:Int) {
+        if (oldVersion<2) addHistory(db)
+    }
+    private fun addHistory(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE versions(s TEXT, pos INTEGER, revision INTEGER, payload TEXT NOT NULL, PRIMARY KEY(s,pos,revision))")
+    }
     override fun onCreate(db:SQLiteDatabase) {
+        addHistory(db)
         db.execSQL("CREATE TABLE segments(s TEXT, pos INTEGER, name TEXT, duration INTEGER, wall INTEGER, done INTEGER DEFAULT 0, PRIMARY KEY(s,pos))")
         db.execSQL("CREATE INDEX pending ON segments(done,wall)")
         db.execSQL("CREATE TABLE evidence(s TEXT, pos INTEGER, wall INTEGER, body TEXT, payload TEXT, PRIMARY KEY(s,pos))")
@@ -95,8 +101,72 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
         }
     }
     fun delete(id:String) {
-        transaction { db -> for (table in listOf("evidence","segments","centroid")) db.delete(table,"s=?",arrayOf(id)) }
+        transaction { db -> for (table in listOf("versions","evidence","segments","centroid")) db.delete(table,"s=?",arrayOf(id)) }
     }
+    private fun current(db:SQLiteDatabase,r:JSONObject):JSONObject {
+        val sid = r.getString("sessionId")
+        require(Archive.dir(app,sid).isDirectory)
+        val id = r.getString("id")
+        val pos = id.substringAfter('@').substringBefore('-').toLong()
+        return db.rawQuery("SELECT payload FROM evidence WHERE s=? AND pos=?",arrayOf(sid,pos.toString())).use {
+            check(it.moveToFirst())
+            JSONObject(it.getString(0)).apply { require(getString("id")==id) }
+        }
+    }
+    fun history(r:JSONObject): JSONObject {
+        val items = JSONArray()
+        transaction { db ->
+            val row=current(db,r)
+            val args=arrayOf(row.getString("sessionId"),row.getLong("start_ms").toString())
+            db.rawQuery("SELECT payload FROM versions WHERE s=? AND pos=? ORDER BY revision",args).use {
+                while(it.moveToNext()) items.put(JSONObject(it.getString(0)))
+            }
+            items.put(row)
+        }
+        return JSONObject().put("ok",true).put("items",items)
+    }
+    fun review(r:JSONObject): JSONObject {
+        val edits=r.getJSONObject("changes")
+        val result=JSONObject()
+        require(edits.length()>0 && edits.keys().asSequence().all { it in setOf("text","speaker","project","decision","verified") })
+        transaction { db ->
+            val row=current(db,r)
+            val old=row.optInt("revision",0)
+            if (old!=r.getInt("baseRevision")) {
+                result.put("ok",false).put("error","This excerpt changed. Reopen it before saving.")
+                return@transaction
+            }
+            val sid=row.getString("sessionId")
+            val pos=row.getLong("start_ms")
+            db.execSQL("INSERT INTO versions VALUES(?,?,?,?)", arrayOf<Any>(sid,pos,old,row.toString()))
+            if (old==0) row.put("originalText",row.getString("text")).put("originalSpeaker",row.getString("speaker"))
+            if (edits.has("text")) {
+                val text=edits.get("text") as String
+                require(text.isNotBlank() && text.length<=8192)
+                row.put("text",text).put("verified",false).put("source","human_edit")
+                row.remove("decision")
+                row.put("classification","rules-v1:prior-text")
+            }
+            if (edits.has("verified")) row.put("verified",edits.get("verified") as Boolean)
+            for (field in listOf("speaker","project")) if (edits.has(field)) {
+                val value=(edits.get(field) as String).trim()
+                require(value.length<=100 && (field=="project" || value.isNotBlank()))
+                if (value.isEmpty()) row.remove(field) else row.put(field,value)
+                if (field=="speaker") row.put("attribution","user_label")
+            }
+            if (edits.has("decision")) {
+                val choice=edits.getString("decision")
+                require(choice in setOf("accepted","rejected"))
+                row.put("decision",choice)
+            }
+            row.put("revision",old+1).put("reviewedAt",System.currentTimeMillis())
+            db.execSQL("UPDATE evidence SET body=?, payload=? WHERE s=? AND pos=?",
+                arrayOf<Any>(row.getString("text"),row.toString(),sid,pos))
+            result.put("ok",true).put("item",row)
+        }
+        return result
+    }
+
     fun query(r:JSONObject): JSONObject {
         val params = mutableListOf(r.optLong("from",0).toString(),r.optLong("to",Long.MAX_VALUE).toString())
         val where = StringBuilder("wall>=? AND wall<?")

@@ -85,7 +85,12 @@ class CaptureTest {
         val latch = CountDownLatch(1)
         screen.onActivity { activity ->
             val content = activity.findViewById<ViewGroup>(android.R.id.content)
-            val browser = content.getChildAt(0) as WebView
+            val browser = content.findViewWithTag<WebView>("atlas-shell")
+            if (browser == null) {
+                result = "false"
+                latch.countDown()
+                return@onActivity
+            }
             browser.evaluateJavascript(expression) {
                 result = it ?: ""
                 latch.countDown()
@@ -192,6 +197,32 @@ class CaptureTest {
             assertArrayEquals(raw.toByteArray(), zip.readBytes())
             assertNull(zip.nextEntry)
         }
+    }
+
+    @Test fun stopStillWorksWhenTheAudioRouteStalls() {
+        val starved = CountDownLatch(1)
+        val tone = Tone()
+        InputFactory.synthetic = {
+            object : AudioInput by tone {
+                override fun read(buffer: ByteBuffer, length: Int): Int {
+                    if (Capture.savedMs < 2000L) return tone.read(buffer, length)
+                    starved.countDown()
+                    return 0
+                }
+            }
+        }
+        ok("start", "consent" to true)
+        check(starved.await(20, TimeUnit.SECONDS))
+        val id = checkNotNull(Capture.id)
+        created += id
+        Thread.sleep(300)
+        assertEquals("recording", Capture.status)
+        ok("stop")
+        await("stop during starvation") { Capture.status == "idle" }
+        val rows = ok("list").getJSONArray("sessions")
+        val row = (0 until rows.length()).map { rows.getJSONObject(it) }.single { it.getString("id") == id }
+        assertEquals("completed", row.getString("status"))
+        assertTrue(row.getLong("durationMs") >= 2000)
     }
 
     @Test fun tornFrameRecoveryAndRetention() {
