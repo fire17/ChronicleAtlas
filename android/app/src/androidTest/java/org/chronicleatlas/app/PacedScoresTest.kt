@@ -59,6 +59,17 @@ class PacedScoresTest {
         check(result.getInt("assignedMatchedTokens") == 25 && result.getInt("consistentAssignedTokens") == 25)
     }
 
+    @Test fun independentSignalOffsetsTrackClockDrift() {
+        val score = PacedScores(2,720000L,0,96000L,true,longArrayOf(1200,29300))
+        score.add(item(first,1200,4000),0)
+        score.add(item(second,5200,7500,"S002"),0)
+        score.add(item(first,29300,32000),0)
+        score.add(item(second,33300,36500,"S002"),1)
+        val result = score.summary()
+        check(result.getInt("tokenEdits") == 0 && result.getInt("matchedTokens") == 32)
+        check(result.getInt("matchedClipStarts") == 4 && result.getInt("clipStartDeltaP95Ms") == 0)
+    }
+
     @Test fun labelSwapCostsOneRepeatedPairUnderSingleSessionAssignment() {
         val score = PacedScores(2,720000L,6000,96000L,false)
         score.add(item(first,250,3300),0)

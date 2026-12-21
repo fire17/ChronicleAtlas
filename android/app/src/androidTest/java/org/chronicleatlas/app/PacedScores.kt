@@ -11,7 +11,8 @@ internal class PacedScores(
     private val strideSamples: Long,
     private val leadSamples: Int,
     private val splitSamples: Long,
-    private val fixedCadence: Boolean
+    private val fixedCadence: Boolean,
+    private val recordedOriginsMs: LongArray? = null
 ) {
     private val first = "we should meet in the park on saturday morning".split(' ')
     private val second = "i will bring some water for everyone".split(' ')
@@ -36,8 +37,15 @@ internal class PacedScores(
         val speaker = item.getString("speaker")
         val text = item.getString("text")
         // In fixed cadence the gap between fixtures is over 20 s. An onset can be a little early.
-        val slot = if (fixedCadence) ((begin+500L)*Adts.RATE/(strideSamples*1000)).toInt()
-            else partIndex
+        val origins = recordedOriginsMs
+        val slot = when {
+            origins != null -> {
+                val index = origins.binarySearch(begin+1500L)
+                if (index >= 0) index else (-index-2).coerceAtLeast(0)
+            }
+            fixedCadence -> ((begin+500L)*Adts.RATE/(strideSamples*1000)).toInt()
+            else -> partIndex
+        }
         val result = hypotheses[slot.coerceAtMost(repetitions)]
         rows++
         if (speaker == "unknown") unknown++
@@ -127,8 +135,9 @@ internal class PacedScores(
                     labels.getOrPut(heard.speaker) { IntArray(2) }[voice]++
                 }
                 if (heard.start != null && (position == 0 || position == first.size)) {
-                    val offset = slot*strideSamples+leadSamples+if (voice == 1) splitSamples else 0L
-                    deltas.add(abs(heard.start-offset*1000/Adts.RATE))
+                    val base = recordedOriginsMs?.get(slot) ?: ((slot*strideSamples+leadSamples)*1000/Adts.RATE)
+                    val onset = base+if (voice == 1) splitSamples*1000/Adts.RATE else 0L
+                    deltas.add(abs(heard.start-onset))
                     if (heard.timed) fromWord++
                 }
             }

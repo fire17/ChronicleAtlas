@@ -35,7 +35,7 @@ import kotlin.math.sqrt
 
 /**
  * No test AudioInput, no pre-granted permissions. A disposable emulator receives only a generated
- * 997 Hz tone from its isolated runner. This exercise never runs in the ordinary device suite.
+ * 997 Hz tone or pair of synthetic English voices from its isolated runner. This exercise never runs in the ordinary device suite.
  */
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 33)
@@ -47,6 +47,7 @@ class MicrophoneTest {
     private val notifications get() = ctx.getSystemService(NotificationManager::class.java)!!
     private lateinit var screen: ActivityScenario<MainActivity>
     private val cpu = Process.getElapsedCpuTime()
+    private var speech: LockedInference? = null
     private var began = 0L
     private var lockedMs = 0L
     private var mediaWhileLocked = 0L
@@ -74,6 +75,7 @@ class MicrophoneTest {
             .put("maxSyncLagMs",largestSyncLag).put("cpuMs",Process.getElapsedCpuTime()-cpu)
             .put("heapBytes",runtime.totalMemory()-runtime.freeMemory())
             .put("nativeHeapBytes",Debug.getNativeHeapAllocatedSize()).put("freeBytes",ctx.filesDir.usableSpace)
+        speech?.status(values)
         inst.sendStatus(2,Bundle().apply { putString("stream","AtlasMic $values\n") })
     }
 
@@ -169,6 +171,7 @@ class MicrophoneTest {
                 lastProgress = now()
             }
             check(now()-lastProgress < 15_000) { "No durable recording progress" }
+            speech?.poll(id,locked)
             previews++
             if (Capture.level > 0.06 && !Capture.muted) nonzero++
             largestSyncLag = maxOf(largestSyncLag,Capture.elapsedMs-saved)
@@ -268,12 +271,16 @@ class MicrophoneTest {
 
     @Test fun foregroundMicAcrossLocks() {
         val args = InstrumentationRegistry.getArguments()
-        assumeTrue(args.getString("isolatedMic") == "synthetic-997")
+        val source = args.getString("isolatedMic")
+        assumeTrue(source == "synthetic-997" || source == "synthetic-english")
         val selection = args.getString("micRate") ?: "auto"
         check(selection in setOf("auto","48000","44100"))
         val rate = selection.toIntOrNull()
         val seconds = args.getString("micSeconds")?.toLong() ?: error("Missing duration")
-        check(seconds in setOf(120L,3600L,14_400L))
+        if (source == "synthetic-english") {
+            val period = checkNotNull(args.getString("micWindow")).toInt()
+            speech = LockedInference(ctx,seconds,period)
+        } else check(seconds in setOf(120L,3600L,14_400L))
         check(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
         check(!guard.isDeviceSecure && InputFactory.synthetic == null && Archive.list(ctx).length() == 0)
         check(!Integration.enabled(ctx) && AudioBackup.scope(ctx) == null)
@@ -284,6 +291,11 @@ class MicrophoneTest {
             check(InputFactory.requiredRate == null)
             InputFactory.requiredRate = rate
             ready()
+            speech?.let { analysis ->
+                analysis.prepare()
+                until("model installation",480_000) { analysis.ready() }
+                report("installed")
+            }
             check(evaluate("JSON.parse(AtlasNative.call(JSON.stringify({action:'start'}))).ok") == "false")
             click("record")
             until("explicit in-app consent") { evaluate("!!document.querySelector('[data-act=start]')") == "true" }
@@ -297,6 +309,7 @@ class MicrophoneTest {
             began = now()
             lastProgress = now()
             val target = seconds*1000
+            speech?.signal()
             observe(id,false,8_000)
             check(nonzero > 0) { "No synthetic source reached AudioRecord" }
             recreate(id)
@@ -310,6 +323,7 @@ class MicrophoneTest {
             click("record")
             click("stop")
             val wall = elapsed()
+            speech?.stop()
             until("finalize") { Capture.status == "idle" && !foreground() }
             val audit = AudioIntegrity.audit(ctx,id)
             check(audit.getString("state") == "verified")
@@ -321,30 +335,43 @@ class MicrophoneTest {
                 check(signal.getLong("convertedSamples") == signal.getLong("inputSamples"))
             }
             val segments = Archive.segments(ctx,id)
-            val full = segments.filter { it.durationMs >= 6_000 }
-            check(full.size >= 3)
-            val probes = when (seconds) {
-                14_400L -> 25
-                3600L -> 13
-                else -> 3
-            }
-            check(full.size >= probes)
-            repeat(probes) { i -> tone(full[i*(full.size-1)/(probes-1)]) }
             val duration = audit.getLong("durationMs")
             val values = JSONObject().put("recordingWallMs",wall).put("durationMs",duration)
                 .put("driftMs",duration-wall).put("segments",segments.size)
                 .put("frameGaps",audit.getInt("gaps")).put("bytes",segments.sumOf { it.file.length() })
                 .put("signalWarnings",audit.optInt("signalWarnings"))
+            val analyzer = speech
+            if (analyzer == null) {
+                val full = segments.filter { it.durationMs >= 6_000 }
+                check(full.size >= 3)
+                val probes = when (seconds) {
+                    14_400L -> 25
+                    3600L -> 13
+                    else -> 3
+                }
+                check(full.size >= probes)
+                repeat(probes) { i -> tone(full[i*(full.size-1)/(probes-1)]) }
+            } else {
+                report("sealed",JSONObject(values.toString()))
+                until("analysis drain",900_000) { analyzer.drained(id,segments,duration) }
+                analyzer.measure(id,segments,values)
+            }
             report("verified",values)
             check(recreated == locks.size+1 && lockedMs >= target*6/10 && mediaWhileLocked >= lockedMs*9/10)
             check(abs(duration-wall) <= 1000 + wall/40) { "Excessive media clock drift" }
-            check(nonzero >= previews*9/10) { "Insufficient signal continuity" }
+            if (analyzer == null) check(nonzero >= previews*9/10) { "Insufficient signal continuity" }
+            else {
+                check(values.getInt("lockedCompletions") > 0 && values.getInt("lockedEvidenceRows") > 0)
+                check(values.getInt("signalPairsMatched") == values.getInt("signalPairs"))
+                check(values.getJSONObject("scores").getInt("matchedTokens") > 0)
+            }
             report("passed",values)
         } finally {
             if (!power.isInteractive || guard.isKeyguardLocked) runCatching { wake() }
             Capture.command("stop")
             until("cleanup") { Capture.status == "idle" }
             InputFactory.requiredRate = null
+            speech?.close()
             session?.let { if (Archive.dir(ctx,it).exists()) Archive.delete(ctx,it) }
             screen.finishTestScreen()
         }

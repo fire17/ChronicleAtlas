@@ -31,11 +31,16 @@ export PULSE_STATE_PATH="$PULSE_RUNTIME_PATH/state"
 export PULSE_COOKIE="$PULSE_RUNTIME_PATH/cookie"
 # PulseAudio 16's module-sine-source pushes fixed two-second blocks. The emulator needs
 # ~10 ms chunks. Use a dynamic-latency null-sink monitor with an isolated generated source.
+case "${MIC_SOURCE_KIND:-tone}" in
+  tone) source_args=("--load=module-sine sink=atlas_tone rate=48000 frequency=997") ;;
+  synthetic-english) source_args=() ;;
+  *) exit 1 ;;
+esac
 pulseaudio -n --daemonize=yes --exit-idle-time=-1 --fail=yes \
     --load="module-native-protocol-unix socket=$PULSE_RUNTIME_PATH/native" \
     --load="module-null-sink sink_name=atlas_silent rate=48000" \
     --load="module-null-sink sink_name=atlas_tone rate=48000 channels=1 norewinds=yes" \
-    --load="module-sine sink=atlas_tone rate=48000 frequency=997"
+    "${source_args[@]}"
 export PULSE_SERVER="unix:$PULSE_RUNTIME_PATH/native"
 pactl set-default-sink atlas_silent
 pactl set-default-source atlas_tone.monitor

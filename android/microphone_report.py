@@ -93,6 +93,14 @@ def reduce_rows(events, device):
         "guestDataFreeKiB": span(nonempty(device, "guestDataFreeKiB")),
         "disconnectedPolls": sum(row.get("adbOnline") is False for row in device),
     }
+    if "windowSeconds" in final:
+        overview["lockedSpeech"] = {key: final.get(key) for key in (
+            "windowSeconds", "completedLive", "completedSegments", "doneThroughMs",
+            "lockedCompletions", "lockedEvidenceRows", "maxPending", "maxPendingMediaMs",
+            "completionP50Ms", "completionP95Ms", "observedPollGapMaxMs", "drainMs",
+            "peakNativeHeapBytes", "signalPairs", "signalPairsMatched", "firstPairStartMs",
+            "envelopeMinPermille", "envelopeMedianPermille", "lastPairDriftMs",
+            "maxPairDriftMs", "scores", "postAnalysisMs")}
     if len(active) >= 2:
         first, last = active[0], active[-1]
         overview["activeProcessCpuFraction"] = ratio(last["cpuMs"] - first["cpuMs"],
@@ -114,7 +122,12 @@ if __name__ == "__main__":
     print()
     print("All fractions are between zero and one except process CPU, which counts multiple cores.")
     print("The Android app and instrumentation share a process. PSS includes shared memory proportionally.")
-    print("Decoded tone checks sample the archive. The points between checks are unmeasured.")
+    if "lockedSpeech" in summary:
+        print("Each pair repeats the same synthetic English speech every 30 seconds through the emulator.")
+        print("Silence between pairs is intentional. Saved audio is compared in 20 ms RMS envelopes.")
+        print("The observed queue counters and synthetic token scores do not measure real conversation accuracy.")
+    else:
+        print("Decoded tone checks sample the archive. The points between checks are unmeasured.")
     print()
     print("```json")
     print(json.dumps(summary, indent=2, allow_nan=False))
