@@ -55,6 +55,9 @@ def train(train_set,*,seed=251,lag=5,steps=1000,view="all"):
     rng=np.random.default_rng(seed)
     length=96
     batch=24
+    if view=="relative":
+        from .pattern_scale import normalized
+        train_set=[(normalized(x),y) for x,y in train_set]
     norm=np.concatenate([seq for seq,_ in train_set])
     mean=norm.mean(axis=0,dtype=np.float64).astype(np.float32)
     scale=np.maximum(norm.std(axis=0,dtype=np.float64),.001).astype(np.float32)
@@ -71,10 +74,17 @@ def train(train_set,*,seed=251,lag=5,steps=1000,view="all"):
     square=[np.zeros_like(v) for v in params]
     costs=[]
     start=time.perf_counter()
+    jitter=np.random.default_rng(seed+1)
     for i in range(steps):
         which=rng.choice(len(seqs),batch,p=freq/freq.sum())
         at=rng.integers(0,freq[which])
         xb=np.stack([seqs[k][0][a:a+length+CONTEXT] for k,a in zip(which,at)])
+        if view=="gain":
+            # Multiplicative gain is additive in the power logarithm.
+            gain=jitter.uniform(-2.,2.,size=(batch,1,1))
+            slope=jitter.uniform(-1.,1.,size=(batch,1,1))*np.linspace(-1,1,16)
+            xb[:,:,:16]+=(gain+slope)/scale[:16]
+            np.clip(xb,-6,6,out=xb)
         y=np.stack([seqs[k][1][a+CONTEXT-lag:a+CONTEXT-lag+length] for k,a in zip(which,at)])
         cache=[]
         p=forward(params,xb,cache=cache)
@@ -96,8 +106,8 @@ def train(train_set,*,seed=251,lag=5,steps=1000,view="all"):
     return params,mean,scale
 
 
-def infer(net,pcm,ref,lag):
-    model=Stream(*net)
+def infer(net,pcm,ref,lag,view="all"):
+    model=Stream(*net,relative_input=view=="relative")
     t=time.perf_counter()
     preds=np.concatenate([model.feed(pcm[i:i+4*HOP]) for i in range(0,len(pcm),4*HOP)])
     elapsed=time.perf_counter()-t
@@ -120,7 +130,7 @@ def score(y,p,t):
 
 
 def evaluate(net,tests,lag,view):
-    results=[infer(net,*args,lag) for args in tests]
+    results=[infer(net,*args,lag,view) for args in tests]
     p=np.concatenate([r[0] for r in results])
     y=np.concatenate([r[1] for r in results])
     elapsed=sum(r[2] for r in results)
@@ -141,7 +151,7 @@ def main():
         root=Path(folder)
         source=list(training(root,args.sets))
         tests=list(clips(root,True,count=3,start_s=60,end_s=240,shard=args.shard))
-        for view in ["energy","spectrum","all"]:
+        for view in ["all","gain","relative"]:
             weights=train(source,view=view,lag=args.lag)
             evaluate(weights,tests,args.lag,view)
 

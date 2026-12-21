@@ -107,16 +107,21 @@ def gradient(params,cache,dlogits):
 
 
 class Stream:
-    def __init__(self,params,mean,scale):
+    def __init__(self,params,mean,scale,*,relative_input=False):
         self.params=params
         self.mean=mean
         self.scale=scale
         self.audio=Features()
+        self.relative_input=relative_input
+        self.levels=None
         self.history=np.zeros((CONTEXT,len(mean)),dtype=np.float32)
 
     def feed(self,pcm):
         x=self.audio.feed(pcm)
         if not len(x):return np.empty((0,3),dtype=np.float32)
+        if self.relative_input:
+            from .pattern_scale import relative
+            x,self.levels=relative(x,self.levels)
         x=np.concatenate((self.history,np.clip((x-self.mean)/self.scale,-6,6)))
         self.history=x[-CONTEXT:].copy()
         return forward(self.params,x[None,:,:])[0]
