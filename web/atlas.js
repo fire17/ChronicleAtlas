@@ -61,6 +61,7 @@ const pageSize=100;
 let liveFollow=false,seenFrame=0;
 let newestFirst=false,scrub=null;
 let decision='',tally=null,matchedCount=0,assignments=null,assignmentOffset=0,assignmentMore=false;
+let replay=null,replayTimer=null,returnPoint=null,previewEnd=null;
 const demoChanges=new Map();
 let reviewRow=null;
 const modal=$('#modal');
@@ -161,11 +162,15 @@ function countReviews(rows){
   }
   return totals;
 }
-function nativeWindow(from,to){
-  const params={from:cumulative?0:from,to};
+function queryParams(from,to){
+  const params={from,to};
   for(const [key,value] of Object.entries({q:query,sessionId:onlySession,kind:pickedKind,project,decision}))
     if(value)params[key]=value;
   if(topic.length)params.topic=topic;
+  return params;
+}
+function nativeWindow(from,to){
+  const params=queryParams(cumulative?0:from,to);
   const r=call('query',{...params,tally:true,limit:pageSize,offset},true);
   if(!r.ok){bridgeError=r.error||t('תמלול לא זמין','Transcript unavailable');return []}
   const found=Array.isArray(r.items)?r.items.filter(validItem):[];
@@ -184,12 +189,19 @@ function nativeWindow(from,to){
   return found;
 }
 function loadItems(){
-  const [from,to]=frame();
-  const key=JSON.stringify([from,to,cumulative,source,query,onlySession,whole,topic,related,pickedKind,project,speaker,relevance,decision]);
+  const [from,end]=frame(),to=replay?replay.at+1:end;
+  const key=contextKey();
   if(key!==windowKey){offset=0;assignmentOffset=0;windowKey=key}
   assignments=null;tally=null;matchedCount=-1;assignmentMore=false;
   let found=[];more=false;bridgeError='';
-  if(archive){
+  if(replay?.base){
+    let start=0,stop=replay.base.length;
+    while(start<stop){
+      const mid=(start+stop)>>>1;
+      if(replay.base[mid].startedAt<to)start=mid+1;else stop=mid;
+    }
+    found=replay.base.slice(0,start);
+  }else if(archive){
     found=archive.range(whole||cumulative?0:from,whole?Infinity:to,query);
   }else if(source==='device'){
     found=nativeWindow(from,to);
@@ -198,9 +210,9 @@ function loadItems(){
       (cumulative||i.startedAt>=from)&&i.startedAt<to&&(!query||
       [i.text,i.summary,i.speaker,i.project,...i.topics.flat()].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase())));
   }
-  allItems=archive?found:found.sort((a,b)=>a.startedAt-b.startedAt);
+  allItems=archive||replay?.base?found:found.sort((a,b)=>a.startedAt-b.startedAt);
   if(!tally)tally=countReviews(allItems);
-  items=!(decision||pickedKind||speaker||project||relevance||topic.length||related.length)?allItems:allItems.filter(i=>
+  items=replay?.base||!(decision||pickedKind||speaker||project||relevance||topic.length||related.length)?allItems:allItems.filter(i=>
     (!decision||vote(i)===decision)&&(!pickedKind||i.kind===pickedKind)&&(!speaker||voiceKey(i)===speaker)&&
     (!project||i.project===project)&&(!relevance||(i.relevance??-1)>=relevance)&&
     (!topic.length||i.topics.some(p=>matches(p,topic)))&&
@@ -213,7 +225,130 @@ function loadItems(){
 function clearFilters(){
   topic=[];related=[];pickedKind='';project='';speaker='';query='';relevance=0;showAll=false;onlySession='';offset=0;decision='';
 }
+function contextKey(){
+  return JSON.stringify([frame(),source,whole,cumulative,topic,related,pickedKind,project,speaker,relevance,query,onlySession,decision,english]);
+}
+function makeReplay(at,pace){
+  const [from,to]=whole?[archive.rows[0].startedAt,archive.rows.at(-1).startedAt+1]:frame();
+  const local=source!=='device'||!!(speaker||relevance||related.length);
+  const params=queryParams(from,to);
+  const lookup=local?null:(time,forward)=>{
+    if(forward?time>=to:time<from)return null;
+    const r=call('query',{...params,from:forward?Math.max(time,from):from,to:forward?to:Math.min(time+1,to),
+      order:forward?'asc':'desc',limit:1,offset:0},true);
+    if(!r.ok)return null;
+    return r.items?.[0]?.startedAt??null;
+  };
+  const cursor=new AtlasReplay({from,to,at,lookup,times:local?items.map(i=>i.startedAt):null,
+    overview:pace??matchedCount>100});
+  if(cursor.first===null||cursor.last===null||cursor.first>cursor.last){
+    toast(t('אין קטעים לשחזור בתקופה שנבחרה.','No excerpts to replay in the selected interval.'));return null;
+  }
+  cursor.key=contextKey();cursor.base=local?items:null;
+  return cursor;
+}
+function pauseReplay(){
+  clearTimeout(replayTimer);replayTimer=null;
+  if(replay&&$('#replay'))syncReplay();
+}
+function discardReplay(){
+  pauseReplay();replay=null;
+}
+function startReplay(){
+  liveFollow=false;
+  const cursor=makeReplay();
+  if(!cursor)return;
+  replay=cursor;offset=0;assignmentOffset=0;showAll=false;treeView=false;
+  render();window.scrollTo(0,0);$('#replay-range').focus({preventScroll:true});
+}
+function replayClock(ms){
+  return displayDate(ms,{day:'numeric',month:'short',year:'numeric'})+' · '+clock(ms)+':'+two(new Date(ms).getSeconds());
+}
+function replayPanel(){
+  if(returnPoint)return '<div class="return-point">'+button('returnReplay',icon('back')+t('חזרה לשחזור','Back to replay'),'link')+
+    '<bdi>'+replayClock(returnPoint.at)+'</bdi></div>';
+  if(!replay)return '';
+  return '<section id="replay" aria-label="'+t('שחזור השיחה','Conversation replay')+'">'+
+    '<div class="row"><strong>'+icon('time')+t('שחזור לפי זמן הדיבור','Speech-time replay')+'</strong>'+
+    button('endReplay',t('לטווח המלא','Full window')+icon('close'),'link')+'</div>'+
+    '<div class="replay-seek"><bdi id="replay-at"></bdi><input id="replay-range" type="range" aria-label="'+t('זמן השחזור','Replay time')+
+    '" dir="ltr" step="1" min="'+replay.first+'" max="'+replay.last+'" value="'+replay.at+'"></div>'+
+    '<div class="row replay-controls"><div dir="ltr">'+tool('previousEvent','back',t('קטע קודם','Previous excerpt'))+
+    tool('playReplay','play',t('הפעלת שחזור','Play replay'),'','id="play-replay"')+
+    tool('nextEvent','next',t('קטע הבא','Next excerpt'))+'</div>'+
+    button('pace',replay.overview?t('סקירה מהירה','Overview'):t('קטע־קטע','By excerpt'),'chip')+
+    '<div dir="ltr">'+tool('zoomOut','minus',t('הרחבת טווח','Zoom out'))+tool('zoomIn','plus',t('צמצום טווח','Zoom in'))+'</div></div>'+
+    '<small>'+t('הצגה מצטברת של הגרסאות הנוכחיות עד לרגע זה.','Current revisions shown up to this point.')+
+    (source==='device'&&replay.base?' '+t('בעמוד הנוכחי בלבד.','Current page only.'):'')+'</small>'+
+    button('preview','<small id="preview-origin"></small><bdi id="preview-voice"></bdi><span id="preview-text" dir="auto"></span>'+icon('focus'),'preview')+'</section>';
+}
+function syncReplay(){
+  if(!replay||!$('#replay'))return;
+  const r=replay,playing=replayTimer!==null;
+  $('#replay-at').textContent=replayClock(r.at);
+  $('#replay-range').value=r.at;
+  $('#replay-range').setAttribute('aria-valuetext',replayClock(r.at));
+  $('#play-replay').innerHTML=icon(playing?'pause':'play');
+  $('#play-replay').title=playing?t('השהיה','Pause replay'):t('הפעלת שחזור','Play replay');
+  $('#play-replay').setAttribute('aria-label',$('#play-replay').title);
+  $('#replay [data-act="previousEvent"]').disabled=r.at<=r.first;
+  $('#replay [data-act="nextEvent"]').disabled=r.at>=r.last;
+  $('#replay [data-act="zoomIn"]').disabled=scale===0;
+  $('#replay [data-act="zoomOut"]').disabled=scale===4||whole;
+  const row=items.at(-1);
+  $('#preview-origin').textContent=row?.verified?t('תמליל','Transcript'):t('תמליל משוער','ASR draft');
+  $('#replay [data-act="preview"]').disabled=!row;
+  $('#preview-voice').textContent=row?voiceName(row):'';
+  $('#preview-text').textContent=row?.text||t('ללא תמלול','No transcript');
+}
+function stepReplay(forward){
+  pauseReplay();
+  if(replay?.step(forward))paintCursor();
+}
+function zoomReplay(change){
+  if(!replay)return;
+  pauseReplay();
+  const next=Math.max(0,Math.min(4,whole?4:scale+change));
+  jump(replay.at,next);
+  $('#replay-range')?.focus({preventScroll:true});
+}
+function paintCursor(){
+  if(!replay||!$('#replay'))return;
+  offset=0;assignmentOffset=0;
+  const before=new Set([...document.querySelectorAll('.node[data-path]')].map(el=>el.dataset.path));
+  loadItems();
+  $('.chart').outerHTML=graphPanel();
+  for(const node of document.querySelectorAll('.node[data-path]'))if(!before.has(node.dataset.path))node.classList.add('appearing');
+  $('#readings').innerHTML=readings();
+  syncReplay();
+}
+function runReplay(){
+  if(!replay)return;
+  if(replayTimer!==null){pauseReplay();return}
+  if(replay.at>=replay.last)replay.seek(replay.first);
+  const tick=()=>{
+    if(!replay||document.hidden||modal.open){pauseReplay();return}
+    if(!replay.step(true,true)){pauseReplay();return}
+    paintCursor();
+    if(replay.at>=replay.last){pauseReplay();return}
+    replayTimer=setTimeout(tick,850);
+  };
+  replayTimer=setTimeout(tick,850);paintCursor();
+}
+function rememberReplay(){
+  if(!replay)return;
+  returnPoint={at:replay.at,pace:replay.overview,focus,scale,whole,cumulative,topic,related,pickedKind,project,query,
+    speaker,relevance,onlySession,decision,treeView,scroll:window.scrollY};
+  discardReplay();
+}
+function restoreReplay(){
+  if(!returnPoint)return;
+  const saved=returnPoint;returnPoint=null;page='map';
+  ({focus,scale,whole,cumulative,topic,related,pickedKind,project,query,speaker,relevance,onlySession,decision,treeView}=saved);
+  loadItems();replay=makeReplay(saved.at,saved.pace);render();window.scrollTo(0,saved.scroll);
+}
 function changeSource(next){
+  discardReplay();returnPoint=null;
   source=next;scale=2;clearFilters();cumulative=false;liveFollow=false;
   focus=source==='demo'?sample.pivot:source==='file'?imported.at(-1)?.startedAt||Date.now():Date.now();page='map';render();
 }
@@ -265,18 +400,24 @@ function dayProject(){
 }
 function render(){
   deferredData=false;
+  if(page!=='map')discardReplay();
   chrome();
   if(archive&&['library','prefs'].includes(page))$('#main').innerHTML=archiveIndex();
   else if(page==='library')$('#main').innerHTML=library();
   else if(page==='prefs')$('#main').innerHTML=settings();
   else {
+    if(replay&&replay.key!==contextKey()){
+      const {at,overview}=replay;
+      discardReplay();loadItems();replay=makeReplay(at,overview);
+    }
     loadItems();
     const daily=page==='daily';
-    $('#main').innerHTML='<div id="overview">'+periodHeader()+(daily?'':archiveCounters())+liveBar()+
-      (daily?dailyPanel():(source==='device'?pagination():'')+
-      '<div class="instruments '+(page==='transcript'?'compact':'')+'">'+(page==='map'?graphPanel():'')+dialPanel()+'</div>'+dailyLink())+
+    $('#main').innerHTML='<div id="overview">'+periodHeader()+replayPanel()+(daily||replay?'':archiveCounters())+(replay?'':liveBar())+
+      (daily?dailyPanel():(source==='device'&&!replay?pagination():'')+
+      '<div class="instruments '+(page==='transcript'?'compact':'')+'">'+(page==='map'?graphPanel():'')+dialPanel()+'</div>'+(replay?'':dailyLink()))+
       '</div><section id="readings">'+readings()+'</section>';
   }
+  syncReplay();
   refreshRealtime();
 }
 function archiveCounters(){
@@ -320,7 +461,7 @@ function pagination(){
 }
 function periodHeader(){
   return '<div class="heading period"><div><span class="eyebrow">'+
-    (page==='map'?t('מפת הידע','Knowledge map'):page==='daily'?t('סקירה יומית','Daily review'):t('תמליל','Transcript'))+'<i></i>'+
+    (replay?t('שחזור','Replay'):page==='map'?t('מפת הידע','Knowledge map'):page==='daily'?t('סקירה יומית','Daily review'):t('תמליל','Transcript'))+'<i></i>'+
     (archive?t('עותק מקומי','Local copy'):source==='demo'?t('נתונים בדיוניים','Fictional data'):source==='file'?t('תצוגה זמנית','Temporary view'):t('פרטי','Private'))+
     '</span><h1>'+button('calendar',frameName()+icon('calendar'),'date')+'</h1></div>'+
     '<div class="steps" dir="ltr">'+tool('prev','back',t('אחורה','Previous'))+
@@ -459,6 +600,7 @@ function graphPanel(){
     '<span class="subtle">'+(assignments?t('במרכז קטעים, בענפים שיוכי נושא','Excerpts in center, topic links on branches'):t('בחירת נושא מציגה מקורות','Select a topic to trace its sources'))+'</span>')+'</div>'+
     tool('tree',treeView?'map':'list',treeView?t('מפה','Map'):t('היררכיית נושאים','Topic hierarchy'),'thin')+'</div>'+
     '<div class="sky">'+chart()+'</div><div class="chart-foot"><span>'+icon('layers')+children(items,topic).length+' '+t('נושאים','topics')+'</span>'+
+    (!replay&&!returnPoint&&items.length?button('replay',icon('play')+t('שחזור','Replay'),'link start-replay'):'')+
     button('cumulative',t('מצטבר','Cumulative')+'<i class="switch"></i>','toggle'+active(cumulative),flag(cumulative))+'</div>'+
     (paths?'<div class="paging path-pages">'+button('pathsPrev',t('הקודם','Previous'),'soft',assignmentOffset?'':'disabled')+
       '<span>'+t('עמוד שיוכים','Path page')+' '+(assignmentOffset/100+1)+'</span>'+
@@ -611,12 +753,12 @@ function evidence(row,index){
 }
 function readings(){
   const title=page==='map'?t('קטעי מקור','Source excerpts'):t('לפי סדר השיחה','Conversation order');
-  const reverse=liveFollow||newestFirst;
+  const reverse=liveFollow||replay||newestFirst;
   const count=Math.min(displayEnd-displayStart,showAll?Infinity:6);
   const visible=Array.from({length:count},(_,i)=>reverse?displayEnd-1-i:displayStart+i);
   const limited=source==='device'&&(offset||more);
   return timeline()+'<div class="row reading-head"><h2>'+title+' <bdi>'+matchedCount+'</bdi></h2>'+
-    '<div class="actions">'+(!liveFollow?button('sort',(reverse?'↓ ':'↑ ')+(reverse?t('אחרונים','Newest'):t('ראשונים','Oldest')),'link',flag(reverse)):'')+
+    '<div class="actions">'+(!liveFollow&&!replay?button('sort',(reverse?'↓ ':'↑ ')+(reverse?t('אחרונים','Newest'):t('ראשונים','Oldest')),'link',flag(reverse)):'')+
     tool('search','search',t('חיפוש','Search'))+'</div></div>'+filters()+
     (source==='file'?pagination():limited?'<p class="notice">'+(assignments||page!=='map'?
       t('פס הזמן וסינון הקול והרלוונטיות מתייחסים לעמוד הנוכחי.','Timeline, voice and relevance filters use this page.'):
@@ -837,17 +979,22 @@ function saveReview(){
 }
 function evidenceDialog(row){
   if(!row)return;
+  const idx=items.indexOf(row);
+  const extra=archive?.media(row)&&Number.isFinite(row.partOffsetMs)?'localAudio':
+    source==='device'&&!recording()&&sessions.some(s=>s.id===row.sessionId)?'clip':'';
   popup('inspect',t('פרטי מקור','Source details'),sourceLine(row)+
+    '<div class="actions source-actions">'+button('focusMinute',t('מעבר לדקה הזאת','Go to minute'),'soft','data-value="'+row.startedAt+'"')+
+      (extra?button(extra,icon('play')+t('קטע שמע','Listen to clip'),'soft','data-index="'+idx+'" data-clip="true"'):'')+
+      (archive?'<a href="#e-'+row.anchor+'" class="anchor" dir="ltr">#e-'+row.anchor+'</a>':'')+'</div>'+
     '<p>'+displayDate(row.startedAt)+' · <bdi>'+clock(row.startedAt)+':'+two(new Date(row.startedAt).getSeconds())+' – '+clock(row.endAt||row.startedAt)+':'+two(new Date(row.endAt||row.startedAt).getSeconds())+'</bdi></p>'+
-    '<p>'+esc(voiceName(row))+(row.overlap?' · '+t('חפיפה','Overlap'):'')+'</p>'+
+    '<p><bdi>'+esc(voiceName(row))+'</bdi>'+(row.overlap?' · '+t('חפיפה','Overlap'):'')+'</p>'+
     (source!=='demo'?'<p>'+t('שיוך קול משוער בתוך ההקלטה הזאת בלבד. המספר אינו מזהה אדם בהקלטות אחרות.','Voice labels are estimates within this recording. The same number in another recording need not be the same person.')+'</p>':'')+
     (row.model?'<small>'+t('מודל או מקור','Model or source')+'</small><code>'+esc(row.model)+'</code>':'')+
     (Number.isFinite(row.offsetMs)?'<small>'+t('היסט שמע','Media offset')+'</small><code>'+duration(row.offsetMs)+'</code>':'')+
     (row.part!=null?'<small>'+t('חלק','Part')+'</small><code>'+esc(row.part)+'</code>':'')+
     (Number.isFinite(row.partOffsetMs)?'<small>'+t('זמן בחלק','Time within part')+'</small><code>'+duration(row.partOffsetMs)+'.'+String(row.partOffsetMs%1000).padStart(3,'0')+'</code>':'')+
     '<small>'+t('מזהה הקלטה','Recording ID')+'</small><code>'+esc(row.sessionId)+'</code>'+
-    '<small>'+t('מזהה קטע','Excerpt ID')+'</small><code>'+esc(row.id)+'</code>'+
-    button('focusMinute',t('מעבר לדקה הזאת','Go to minute'),'soft','data-value="'+row.startedAt+'"'));
+    '<small>'+t('מזהה קטע','Excerpt ID')+'</small><code>'+esc(row.id)+'</code>');
 }
 function recordPopup(){
   if(!native){popup('record-demo',t('הקלטה במכשיר','Record on a phone'),'<p>'+t('זו הדגמה בדפדפן. אין שימוש במיקרופון. הקלטות פרטיות זמינות באפליקציה ל־Android.','This browser preview never uses your microphone. Use the Android app for private recording.')+'</p>'+button('demo',t('לשיחה לדוגמה','Explore demo'),'primary'));return}
@@ -873,9 +1020,10 @@ function manage(){
     ['process','waveform',t('תמלול במכשיר','Process on phone')],['removeSession','trash',t('מחיקה','Delete')]];
   popup('tools',t('ניהול הקלטה','Manage recording'),'<div class="actions">'+opts.map(([key,glyph,name])=>button(key,icon(glyph)+name,'soft'+(key==='removeSession'?' danger':''))).join('')+'</div>');
 }
-function player(id,offset=0){
+function player(id,offset=0,end=null){
   const s=sessions.find(v=>v.id===id);if(!s)return;
   selectedSession=id;
+  previewEnd=end;
   if(!call('play',{id,offsetMs:Math.max(0,offset)}).ok)return;
   popup('player',t('האזנה להקלטה','Playback'),'<p>'+displayDate(s.startedAt)+' · '+clock(s.startedAt)+'</p>'+
     '<input id="seek" aria-label="'+t('מיקום בהקלטה','Seek')+'" type="range" min="0" max="'+s.durationMs+'" step="250" value="'+offset+'" dir="ltr">'+
@@ -895,6 +1043,9 @@ function refreshRealtime(){
   }
   if(dialogMode==='player'){
     const p=state.playback;
+    if(previewEnd!=null&&p?.id===selectedSession&&p.playing&&p.offsetMs>=previewEnd){
+      previewEnd=null;call('pausePlayback',{},true);
+    }
     if(!$('#seek').matches(':active')&&p?.id===selectedSession)$('#seek').value=p.offsetMs;
     $('#playtime').textContent=duration(Number($('#seek').value))+' / '+duration(Number($('#seek').max));
     const label=p?.playing?icon('pause')+t('השהיה','Pause'):icon('play')+t('השמעה','Play');
@@ -934,7 +1085,7 @@ window.atlasEvent=(event)=>{
   if(event.type==='exported')toast(t('הייצוא הסתיים','Export complete'));
   if(event.type==='changed'||event.type==='evidence'||event.type==='engine'){
     refresh(true);
-    if(source==='device'&&['map','transcript'].includes(page)){
+    if(source==='device'&&['map','transcript','daily'].includes(page)){
       if(!modal.open&&!drag)render();
       else deferredData=true;
     }
@@ -952,6 +1103,7 @@ async function importFile(f){
   }catch{toast(t('קובץ JSONL לא תקין או גדול מ־8 MB','Invalid JSONL or file larger than 8 MB'))}
 }
 function go(next){
+  if(next!==page||returnPoint){discardReplay();returnPoint=null}
   if(page==='daily'&&page!==next)decision='';
   close();page=next;indexPage=0;
   if(next==='library'||next==='prefs')refresh(true);
@@ -965,7 +1117,7 @@ function move(steps){
 function jump(ms,unit){
   focus=ms;scale=unit;showAll=false;whole=false;render();
 }
-function localAudio(row){
+function localAudio(row,clip=false){
   const match=archive?.media(row);
   if(!match||!Number.isFinite(row.partOffsetMs))return;
   popup('local-audio',t('האזנה לקובץ מקומי','Listen to local audio'),
@@ -996,6 +1148,10 @@ function localAudio(row){
           status.textContent=t('זמן הקטע מחוץ לטווח שהנגן זיהה.','Offset falls outside the detected media duration.');return;
         }
         audio.currentTime=seconds;audio.hidden=false;
+        if(clip){
+          const end=seconds+Math.min(20,Math.max(.35,((row.endAt||row.startedAt+10000)-row.startedAt)/1000));
+          audio.ontimeupdate=()=>{if(audio.currentTime>=end){audio.pause();audio.ontimeupdate=null}};
+        }
       };
       playingUrl=URL.createObjectURL(file);audio.src=playingUrl;
     }catch{status.textContent=t('הקובץ אינו תואם או שהאימות נכשל.','File mismatch or verification failure.')}
@@ -1006,6 +1162,7 @@ function openAnchor(){
   const match=/^#e-([0-9]{1,6})$/.exec(location.hash);
   const row=match&&archive.anchor(Number(match[1]));
   if(!row)return false;
+  rememberReplay();
   close();clearFilters();whole=false;cumulative=false;
   page='transcript';focus=row.startedAt;scale=0;showAll=true;
   loadItems();
@@ -1018,8 +1175,17 @@ function openAnchor(){
 }
 function click(target){
   const action=target.dataset.act,{value,id,index,path}=target.dataset;
+  if(replay&&action!=='playReplay')pauseReplay();
   if(['prev','next','scale','today','interval','focusMinute','older','newer','sessionTranscript','cumulative'].includes(action))liveFollow=false;
   switch(action){
+    case 'replay':startReplay();return;
+    case 'endReplay':discardReplay();offset=0;render();return;
+    case 'previousEvent':case 'nextEvent':stepReplay(action==='nextEvent');return;
+    case 'playReplay':runReplay();return;
+    case 'pace':replay.overview=!replay.overview;render();return;
+    case 'zoomOut':case 'zoomIn':zoomReplay(action==='zoomIn'?-1:1);return;
+    case 'preview':evidenceDialog(items.at(-1));return;
+    case 'returnReplay':restoreReplay();return;
     case 'home':go('map');return;
     case 'daily':{
       const keepProject=project;
@@ -1039,7 +1205,7 @@ function click(target){
     case 'older':case 'newer':
       offset=Math.max(0,offset+(action==='older'?pageSize:-pageSize));
       showAll=false;render();if(archive)$('#readings').scrollIntoView();else window.scrollTo(0,0);return;
-    case 'today':focus=archive||source==='demo'?sample.pivot:source==='file'?imported.at(-1).startedAt:Date.now();scale=2;whole=false;cumulative=false;clearFilters();break;
+    case 'today':discardReplay();focus=archive||source==='demo'?sample.pivot:source==='file'?imported.at(-1).startedAt:Date.now();scale=2;whole=false;cumulative=false;clearFilters();break;
     case 'allTime':case 'actions':case 'projectView':case 'dayView':
       clearFilters();whole=action!=='dayView';cumulative=false;scale=2;
       if(action==='dayView')focus=Number(value);
@@ -1047,7 +1213,7 @@ function click(target){
       if(action==='projectView')project=value;
       go(action==='actions'?'transcript':'map');return;
     case 'nextIndex':case 'prevIndex':indexPage=Math.max(0,indexPage+(action==='nextIndex'?1:-1));render();window.scrollTo(0,0);return;
-    case 'localAudio':localAudio(items[index]);return;
+    case 'localAudio':localAudio(items[index],target.dataset.clip==='true');return;
     case 'calendar':picker();return;
     case 'cumulative':whole=false;cumulative=!cumulative;break;
     case 'branch':{
@@ -1064,8 +1230,11 @@ function click(target){
     case 'treePrev':case 'treeNext':treePage=Math.max(0,treePage+(action==='treePrev'?-1:1));break;
     case 'rootTopic':topic=[];related=[];break;
     case 'interval':if(page==='daily')page='transcript';jump(Number(value),whole?2:Math.max(0,scale-1));return;
-    case 'focusMinute':close();clearFilters();if(page==='daily')page='transcript';jump(Number(value),0);window.scrollTo(0,0);return;
-    case 'scale':jump(focus,Number(value));return;
+    case 'focusMinute':
+      rememberReplay();close();clearFilters();cumulative=false;
+      if(page==='daily'||returnPoint)page='transcript';
+      jump(Number(value),0);window.scrollTo(0,0);return;
+    case 'scale':jump(replay?.at??focus,Number(value));return;
     case 'kind':pickedKind=value;break;
     case 'sort':newestFirst=!newestFirst;break;
     case 'showAll':showAll=!showAll;break;
@@ -1088,10 +1257,11 @@ function click(target){
       close();const input=document.createElement('input');input.type='file';
       input.addEventListener('change',()=>importFile(input.files[0]));input.click();return;
     }
-    case 'evidence':$('#readings').scrollIntoView({behavior:'smooth'});return;
+    case 'evidence':$('#readings').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});return;
     case 'close':close();return;
     case 'record':refresh(true);recordPopup();return;
     case 'openLive':case 'followLive':
+      discardReplay();returnPoint=null;
       if(action==='followLive'&&liveFollow){liveFollow=false;break}
       close();source='device';page='map';focus=Date.now();scale=2;cumulative=true;
       clearFilters();onlySession=state.id||'';liveFollow=true;seenFrame=frame()[0];
@@ -1109,9 +1279,12 @@ function click(target){
       scale=2;cumulative=true;go('transcript');return;
     }
     case 'play':player(id);return;
-    case 'listen':{
+    case 'clip':case 'listen':{
       const row=items[index];const s=sessions.find(s=>s.id===row.sessionId);
-      if(s)player(s.id,row.offsetMs??row.startedAt-s.startedAt);
+      if(s){
+        const at=row.offsetMs??row.startedAt-s.startedAt;
+        player(s.id,at,action==='clip'?at+Math.min(20000,Math.max(350,(row.endAt||row.startedAt+10000)-row.startedAt)):null);
+      }
       return;
     }
     case 'togglePlay':
@@ -1148,7 +1321,7 @@ document.addEventListener('click',e=>{
 });
 modal.addEventListener('cancel',e=>{e.preventDefault();close()});
 modal.addEventListener('change',e=>{
-  if(e.target.id==='seek'&&native)call('play',{id:selectedSession,offsetMs:Number(e.target.value)});
+  if(e.target.id==='seek'&&native){previewEnd=null;call('play',{id:selectedSession,offsetMs:Number(e.target.value)})}
 });
 modal.addEventListener('submit',e=>{
   e.preventDefault();
@@ -1169,7 +1342,26 @@ modal.addEventListener('submit',e=>{
   if(e.target.id==='day-project-form')project=$('#day-project').value.trim();
   close();showAll=false;render();
 });
+let cursorFrame=0;
+document.addEventListener('input',e=>{
+  if(e.target.id!=='replay-range'||!replay)return;
+  const time=Number(e.target.value);pauseReplay();replay.seek(time);e.target.value=time;
+  cancelAnimationFrame(cursorFrame);
+  cursorFrame=requestAnimationFrame(paintCursor);
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseReplay()});
 document.addEventListener('keydown',e=>{
+  if(!modal.open&&e.key==='Escape'&&(returnPoint||replay)){e.preventDefault();window.atlasBack();return}
+  if(replay&&e.target.closest('#replay')){
+    if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){
+      e.preventDefault();stepReplay(e.key==='ArrowRight'||e.key==='ArrowUp');return;
+    }
+    if(['Home','End'].includes(e.key)){
+      e.preventDefault();pauseReplay();replay.seek(e.key==='Home'?replay.first:replay.last);paintCursor();return;
+    }
+    if(e.key===' '&&e.target.id==='replay-range'){e.preventDefault();runReplay();return}
+    if(['+','=','-'].includes(e.key)){e.preventDefault();zoomReplay(e.key==='-'?1:-1);return}
+  }
   if(e.target.matches('#bars button')&&['ArrowRight','ArrowLeft','Home','End'].includes(e.key)){
     const cells=[...document.querySelectorAll('#bars .filled')];
     if(!cells.length)return;
@@ -1194,13 +1386,14 @@ document.addEventListener('pointerdown',e=>{
   }
   const dial=e.target.closest('#dial');
   if(!dial||e.button!==0||drag)return;
+  pauseReplay();
   const rect=dial.getBoundingClientRect();
   drag={id:e.pointerId,rect,angle:angle(e,rect),turn:0,steps:0,initial:focus,divisions:dialInfo()[2]};
   dial.setPointerCapture(e.pointerId);
 });
 function updateDial(){
   if(!drag||!$('#dial'))return;
-  if(source==='device'){$('.period').outerHTML=periodHeader();return}
+  if(source==='device'||replay){$('.period').outerHTML=periodHeader();return}
   loadItems();
   $('.chart').outerHTML=graphPanel();$('.period').outerHTML=periodHeader();
 }
@@ -1250,6 +1443,8 @@ for(const type of ['pointerup','pointercancel','lostpointercapture'])document.ad
 });
 window.atlasBack=()=>{
   if(modal.open){close();return true}
+  if(returnPoint){restoreReplay();return true}
+  if(replay){discardReplay();render();return true}
   if(page!=='map'){go('map');return true}
   if(related.length){related=[];render();return true}
   if(topic.length){topic.pop();render();return true}

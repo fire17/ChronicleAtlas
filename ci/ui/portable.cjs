@@ -66,6 +66,17 @@ module.exports=async browser=>{
     await click('language');
     await click('allTime');
     assert.equal(await page.locator('.total').textContent(),'50000');
+    await click('replay');
+    assert.equal(await page.locator('.total').textContent(),'1');
+    await click('preview');
+    assert.equal(await page.locator('dialog blockquote').textContent(),text);
+    await page.locator('dialog .anchor').click();
+    await page.waitForSelector('#e-1');
+    await click('returnReplay');
+    assert.equal(await page.locator('.total').textContent(),'1');
+    await page.locator('#replay-range').press('End');
+    assert.equal(await page.locator('.total').textContent(),'50000');
+    await click('endReplay');
     await click('tree');
     await page.locator('[data-act="treeNext"]').click();
     assert.match(await page.locator('.tree').textContent(),/51–100 \/ 119/);
@@ -82,6 +93,7 @@ module.exports=async browser=>{
     await click('search');await page.fill('#search-input','Voice line 47523 ');
     await page.locator('#search button').click();
     assert.equal(await page.locator('.excerpt').count(),1);
+    await page.goto(uri+'#e-2');await page.waitForSelector('#e-2');
     await page.goto(uri+'#e-1');
     await page.waitForSelector('#e-1');
     assert.equal(await page.locator('#e-1 blockquote').textContent(),text);

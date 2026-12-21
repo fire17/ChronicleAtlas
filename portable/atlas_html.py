@@ -194,7 +194,8 @@ def build(source, destination, pivot=None, media=None, force=False):
     manifest = read_manifest(Path(media) if media else None)
     settings = {"pivot": parse_pivot(pivot), "media": manifest}
     styles = (WEB / "atlas.css").read_text(encoding="utf-8")
-    scripts = [(HERE / "reader.js").read_text(encoding="utf-8"), (WEB / "atlas.js").read_text(encoding="utf-8")]
+    scripts = [p.read_text(encoding="utf-8") for p in
+               (HERE / "reader.js", WEB / "replay.js", WEB / "atlas.js")]
     temp = None
     try:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=destination.parent, delete=False) as out:
