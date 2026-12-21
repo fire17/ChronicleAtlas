@@ -466,3 +466,24 @@ All four strategies use the same conventional pyannote activity evidence and WeS
 DER uses the optimal one-to-one mapping over each complete recording. A separate scorer attributes an opening profile only when at least 1,000 ms of assigned solo speech during the first 30 s agrees with one speaker at least 80% of the time. This yielded all 15 expected opening speakers in each group. Per group there were 46,100 ms of entrant solo time, 332,150 ms of solo time during the third speaker's absence, and 13,000 ms of returnee solo speech. Each method emitted 20 profiles per group. The continuous per-file links showed no explicit slot-to-profile switches or ID reuse. Yet some intervals still put an established person's profile on a newcomer. A logical mapping check cannot guarantee that the model's slot is acoustically consistent.
 
 The [conflicting-vector regression](tests/test_epoch_policy.py) verifies that a rejected proposal changes neither of the two existing profile vectors. The [emulator audit](https://github.com/fire17/ChronicleAtlas/actions/runs/50738908831) also rejected duplicate replies, risk-only proposals and incompatible assignments. Automatic pinning remains unsuitable for default use here despite the gains in correctly assigned duration.
+
+### 37 · Temporal checks without adding speaker claims
+
+[Matched veto study](https://github.com/fire17/ChronicleAtlas/actions/runs/50740888096) repeated trial 36's ten sessions and added six sessions with 24 previously unused validation readers. The new scripts begin 3,270 ms into the recording, shifting entrances and exits relative to file cuts. The checks can withhold solo claims but cannot create or relabel a speaker. All three use the supported policy's original tracks. Temporal alignment needs at least 600 ms of common solo time and a lead over competing mappings. Full replays each file in a fresh native stream. Existing uses the pyannote segmentation already obtained for the app approximation. Boundary uses 750 ms on each side of a sealed file join in an additional pyannote pass.
+
+Raw DER scores the underlying candidates with overlap. Assertion DER additionally changes all masked labels to unknown, retains multiplicity and recomputes a single mapping over the recording. The latter penalizes withholding, including justifiable uncertainty about overlaps. The opening anchors for entrant contamination stay fixed across all veto variants, even if an additional mask would have removed them.
+
+| Script | Policy | Raw DER | Assertion DER | Correct of solo | Wrong of assigned | Exposed overlap | Entrant on prior ID | Wall RTF |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Paired | Independent | 26.51% | 30.29% | 80.66% | 0.65% | 15.81% | 350 ms | 0.0814 |
+| Paired | Supported | 19.12% | 22.66% | 88.65% | 0.24% | 29.23% | 1,166 ms | 0.1169 |
+| Paired | Full | 19.12% | 28.37% | 82.99% | 0.13% | 15.69% | 344 ms | 0.1598 |
+| Paired | Existing | 19.12% | 42.06% | 68.56% | 0.12% | 21.88% | 652 ms | 0.1169 |
+| Paired | Boundary | 19.12% | 26.76% | 84.38% | 0.26% | 29.23% | 1,166 ms | 0.1174 |
+| Shifted | Independent | 25.60% | 29.71% | 82.69% | 0.21% | 10.01% | 880 ms | 0.0806 |
+| Shifted | Supported | 22.24% | 26.26% | 86.23% | 1.73% | 11.92% | 1,724 ms | 0.1147 |
+| Shifted | Full | 22.24% | 29.55% | 82.84% | 1.40% | 9.67% | 526 ms | 0.1568 |
+| Shifted | Existing | 22.24% | 38.46% | 73.49% | 1.54% | 11.92% | 19 ms | 0.1147 |
+| Shifted | Boundary | 22.24% | 27.69% | 84.74% | 1.58% | 11.92% | 1,186 ms | 0.1152 |
+
+The 1.5 s probe consumed at most 96,000 bytes of input samples per join, with Linux p95 times of 6.47 and 5.80 ms in the two groups. Full replay p95 was 452.30 and 438.20 ms. The shorter check left exposed overlap unchanged. Reusing existing activity cost less than 0.08 ms p95 but lost substantial coverage. A full check rescued some errors on both scripts. One shifted session still had 7.77% wrong assignments after a full check, with only two trusted opening anchors for three voices. Across all shifted sessions the supported index had 17 of 18 such anchors. Agreement on local timing does not guarantee a speaker retains the correct identity over time. No automatic veto was adopted.

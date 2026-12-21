@@ -37,6 +37,8 @@ The [Mobius Labs conversion of multilingual Whisper large-v3-turbo](https://hugg
 
 ### Alternative encoders and activity evidence
 
+The [frontend diagnostic](speaker_geometry.py) compares the phone's pinned VoxCeleb ResNet34 to [WeSpeaker ResNet293 LM](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet293-LM) and their [earlier conversion files](https://huggingface.co/csukuangfj/speaker-embedding-models/tree/a8055d6daef723a6a4ecf4de233708575bf4994f). The same [WeSpeaker pretrained model terms](https://github.com/wenet-e2e/wespeaker/blob/master/docs/pretrained.md#model-license) and VoxCeleb attribution above apply. The diagnostic uses [kaldi-native-fbank](https://github.com/csukuangfj/kaldi-native-fbank) under Apache 2.0 on the runner.
+
 The optional [encoder comparison](embedding_bench.py) loads the following unmodified ONNX exports into the local runner. No model binaries are redistributed.
 
 - [3D-Speaker CAM++ zh_en common advanced](https://modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced), iic and [3D-Speaker](https://github.com/modelscope/3D-Speaker) contributors. The [publisher metadata](https://www.modelscope.cn/api/v1/models/iic/speech_campplus_sv_zh_en_16k-common_advanced) lists [Apache License 2.0](licenses/Apache-2.0.txt). Conversion from the [sherpa-onnx model release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).

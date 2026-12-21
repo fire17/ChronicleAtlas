@@ -1,0 +1,34 @@
+name: Speaker cosine distributions
+on:
+  push:
+    paths: ['speech/speaker_geometry.py', 'android/app/src/main/assets/voicepack.json', '.github/workflows/speech-geometry.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  distributions:
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: ['2.0.4', '1.13.8']
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: '3.11'}
+      - run: |
+          set -eu
+          grep -v '^sherpa-onnx==' speech/requirements.txt > "$RUNNER_TEMP/voice.txt"
+          python -m pip install -r "$RUNNER_TEMP/voice.txt" "https://files.pythonhosted.org/packages/52/32/902dd6f62b19e5ffa6b39988f747d33e46fc963a8fc08fa7370a9f056722/kaldi_native_fbank-1.24.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl#sha256=c169046c93e5fc0ed8ce6fb0efc6728f2816c292a018f2bbbfa0a6148aa69bdb"
+          if [[ "$RUNTIME" == "1.13.8" ]]; then
+            python -m pip install "https://files.pythonhosted.org/packages/b6/ca/e27c1fb5c54b181d4a5450f3d5c789d9da02eb42dc9b20cfdab5dda4c864/sherpa_onnx_core-1.13.8-py3-none-manylinux2014_x86_64.whl#sha256=4da90acf435373d7b2ba9cc0be806e7e274d28f63f5780880b5dea6721626e36" \
+              "https://files.pythonhosted.org/packages/ae/c6/1fe91047af08b30806f18fac55639037d3cf0247aeec97b7b7884407d6bf/sherpa_onnx-1.13.8-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl#sha256=94fd1476b56ed36b851da8db9bd5144e92f669007ad54e0d8094913e4fbf1418"
+          else
+            python -m pip install "sherpa-onnx==$RUNTIME"
+          fi
+        shell: bash
+        env: {RUNTIME: "${{ matrix.runtime }}"}
+      - run: python -m speech.speaker_geometry --allow-download | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+        env: {OPENBLAS_NUM_THREADS: '1'}
