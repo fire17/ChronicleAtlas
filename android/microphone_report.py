@@ -97,6 +97,11 @@ def reduce_rows(events, device):
         "guestDataFreeKiB": span(nonempty(device, "guestDataFreeKiB")),
         "disconnectedPolls": sum(row.get("adbOnline") is False for row in device),
     }
+    if "pressureTrial" in final:
+        overview["storagePressure"] = {key: final.get(key) for key in (
+            "pressureTrial", "sourceHz", "bufferFrames", "acceptedMs", "bufferMs", "timestamps",
+            "expectedMarkers", "matchedMarkers", "rejectedMarkers", "outOfOrderMarkers",
+            "firstOffsetMs", "lastOffsetMs", "sourceTimeLostMs", "maximumMarkerGap", "stalls")}
     if "windowSeconds" in final:
         overview["lockedSpeech"] = {key: final.get(key) for key in (
             "reviewRequested", "reviewFallback", "windowSeconds", "completedLive", "completedSegments", "doneThroughMs",
@@ -128,7 +133,15 @@ if __name__ == "__main__":
     print()
     print("All fractions are between zero and one except process CPU, which counts multiple cores.")
     print("The Android app and instrumentation share a process. PSS includes shared memory proportionally.")
-    if "lockedSpeech" in summary:
+    if "storagePressure" in summary:
+        print("The generated source carries one numbered marker every 500 ms, with an 8-bit FSK ID and parity.")
+        print("Control samples timing only. Blocked injects five delays after real fd.sync calls.")
+        print("Buffered uses the same delays and requests a five-second AudioRecord buffer.")
+        print("The blocked trial can pass with measured input loss. Check matchedMarkers and sourceTimeLostMs.")
+        print("A positive markerStepMs means later pulses advanced relative to earlier pulses in the saved audio.")
+        print("Each FrameLagMs compares the reported Android frame position with accepted frames. It can include")
+        print("buffered input, timestamp age, pipeline differences and unavailable data during a stall.")
+    elif "lockedSpeech" in summary:
         print("Each pair repeats the same synthetic English speech every 30 seconds through the emulator.")
         print("Process CPU covers the main app. The acoustic and caption processes have separate sampled PSS.")
         if summary["lockedSpeech"]["captionRequested"]:

@@ -33,7 +33,7 @@ export PULSE_COOKIE="$PULSE_RUNTIME_PATH/cookie"
 # ~10 ms chunks. Use a dynamic-latency null-sink monitor with an isolated generated source.
 case "${MIC_SOURCE_KIND:-tone}" in
   tone) source_args=("--load=module-sine sink=atlas_tone rate=48000 frequency=997") ;;
-  synthetic-english) source_args=() ;;
+  synthetic-english|synthetic-chirp) source_args=() ;;
   *) exit 1 ;;
 esac
 pulseaudio -n --daemonize=yes --exit-idle-time=-1 --fail=yes \

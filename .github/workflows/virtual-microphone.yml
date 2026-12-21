@@ -1,5 +1,5 @@
 name: Android virtual microphone
-run-name: Capture ${{ inputs.seconds }} seconds of virtual tone at ${{ inputs.rate }} Hz
+run-name: Virtual ${{ inputs.trial }} at ${{ inputs.rate }} Hz for ${{ inputs.trial == 'tone' && inputs.seconds || '120' }} seconds
 on:
   workflow_dispatch:
     inputs:
@@ -9,6 +9,12 @@ on:
         options: ['120','3600','14400']
         required: true
         default: '120'
+      trial:
+        description: Tone uses selected duration. Chirp studies always last 120 seconds
+        type: choice
+        options: [tone,control,blocked,buffered]
+        required: true
+        default: tone
       rate:
         description: AudioRecord rate in Hertz or automatic selection
         type: choice
@@ -17,15 +23,17 @@ on:
         default: 'auto'
 permissions: {contents: read}
 concurrency:
-  group: microphone-api33-${{ inputs.rate }}-${{ github.ref }}
+  group: microphone-api33-${{ inputs.trial }}-${{ inputs.rate }}-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   device:
     runs-on: ubuntu-24.04
-    timeout-minutes: 280
+    timeout-minutes: ${{ inputs.trial == 'tone' && 280 || 28 }}
     env:
       MIC_RATE: ${{ inputs.rate }}
-      DURATION: ${{ inputs.seconds }}
+      MIC_TRIAL: ${{ inputs.trial }}
+      MIC_SOURCE_KIND: ${{ inputs.trial == 'tone' && 'tone' || 'synthetic-chirp' }}
+      DURATION: ${{ inputs.trial == 'tone' && inputs.seconds || '120' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}

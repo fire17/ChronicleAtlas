@@ -20,22 +20,25 @@ internal interface AudioInput {
 }
 
 @SuppressLint("MissingPermission") // Service verifies RECORD_AUDIO immediately before opening.
-internal class HardwareInput(rate: Int) : AudioInput {
-    private val recorder: AudioRecord
+internal class HardwareInput(private val recorder: AudioRecord) : AudioInput {
+    constructor(rate: Int) : this(configure(rate).build())
     override val sourceRate get() = recorder.sampleRate
-    init {
-        val minBuffer = AudioRecord.getMinBufferSize(rate,
-            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        check(minBuffer > 0)
-        recorder = AudioRecord.Builder()
-            .setAudioSource(MediaRecorder.AudioSource.MIC)
-            .apply { if (Build.VERSION.SDK_INT >= 30) setPrivacySensitive(true) }
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(rate)
-                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(maxOf(minBuffer * 2, rate * 2))
-            .build()
+
+    companion object {
+        fun configure(rate: Int): AudioRecord.Builder {
+            val minBuffer = AudioRecord.getMinBufferSize(rate,
+                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            check(minBuffer > 0)
+            return AudioRecord.Builder()
+                .setAudioSource(MediaRecorder.AudioSource.MIC)
+                .apply { if (Build.VERSION.SDK_INT >= 30) setPrivacySensitive(true) }
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(rate)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                .setBufferSizeInBytes(maxOf(minBuffer * 2, rate * 2))
+        }
     }
+
     override fun start() {
         recorder.startRecording()
         check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)

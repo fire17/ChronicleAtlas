@@ -30,6 +30,22 @@ The [four-hour paced run](https://github.com/fire17/ChronicleAtlas/actions/runs/
 
 The [accelerated 24-hour baseline](https://github.com/fire17/ChronicleAtlas/actions/runs/50724343781) verified 2,025,000 AAC frames, 2,878 segments, 532,575,002 bytes, playback and recovery in 1,044 s on the test clock. Both runs preceded the encoder endpoint correction. Packet continuity measures the saved media timeline. Endpoint marker tests below check whether the final signal was fully represented. Both tests bypass AudioRecord, speaker analysis and speech recognition.
 
+The [24-hour rerun after endpoint correction](https://github.com/fire17/ChronicleAtlas/actions/runs/50754050400) accepted 86,400,000 ms of synthetic input. Its 86,400,170 ms of playable AAC includes four extra packets across the two encoder starts. It verified 2,025,004 frames, 2,878 segments and 532,576,108 bytes, with zero encoded gaps, successful playback and successful recovery. The largest sampled difference between encoded and synced positions was 2,006 ms. Sampled PSS peaked at 146,857 KiB. The host finished in 1,130 s. Neither this result nor the previous accelerated run measures 24 hours of battery or microphone uptime.
+
+## Virtual input during checkpoint stalls
+
+[Android AudioRecord](https://developer.android.com/reference/android/media/AudioRecord) buffers samples until the app reads them. When writes take too long, new microphone data can overrun unread input. Continuous AAC frame numbers cannot by themselves rule out this failure. The [virtual microphone workflow](../.github/workflows/virtual-microphone.yml) offers three 120 s trials. They use the same isolated PulseAudio source, consent workflow and recorder. Only the debug and instrumentation source sets contain stall controls and the pressure observer.
+
+The generated stream has 232 numbered markers spaced 500 ms apart. Each carries a rising chirp, eight frequency-coded ID bits, one parity bit and an 80 ms quiet tail. The app decodes the saved AAC in order, verifies IDs and compares median source offsets before and after each delay. Positive `markerStepMs` means the later markers appeared earlier in the archive relative to the generated schedule. Android [frame positions](https://developer.android.com/reference/android/media/AudioTimestamp#framePosition) and timestamp ages are supplementary diagnostics, since the capture clock and unread queue can differ.
+
+| Trial | Checkpoint delay after sync | Requested input buffer |
+|---|---|---|
+| `control` | None | Default |
+| `blocked` | 300, 800, 1,300, 2,300 and 3,500 ms | Default |
+| `buffered` | Same delays | Five seconds |
+
+The blocked trial allows measured loss to characterize the short-buffer response. Control and buffered trials require at least 95% marker recovery, absolute first-to-last offset change below 500 ms and absolute media drift below 1,500 ms. All require five observed checkpoints and zero encoded gaps. A missed marker alone can result from signal distortion. Agreement with a position step is stronger evidence of lost source time.
+
 ## Interrupted recordings
 
 The [ten-hour combined checkpoint run](https://github.com/fire17/ChronicleAtlas/actions/runs/50736023742) accelerated synthetic input, fragmented reads, revoked the test folder grant, force-stopped the app with a partial segment, appended four torn bytes on the runner, revoked the microphone permission and relaunched. The recovered media position was 36,004,394 ms. The archive contained 3,606 verified segments and one recovered tail, totaling 149,924,550 bytes. All six seeks passed and no encoded frame gaps were observed. The standard inference worker ran only during the initial paced section. This accelerated experiment measures media capacity and recovery. The filesystem cache survives process death, so a sudden power loss still needs device testing.

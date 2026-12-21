@@ -37,7 +37,8 @@ import kotlin.math.sqrt
 
 /**
  * No test AudioInput, no pre-granted permissions. A disposable emulator receives only a generated
- * 997 Hz tone or pair of synthetic English voices from its isolated runner. This exercise never runs in the ordinary device suite.
+ * tone, numbered chirps or pair of synthetic English voices from its isolated runner.
+ * This exercise never runs in the ordinary device suite.
  */
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 33)
@@ -363,11 +364,15 @@ class MicrophoneTest {
     @Test fun foregroundMicAcrossLocks() {
         val args = InstrumentationRegistry.getArguments()
         val source = args.getString("isolatedMic")
-        assumeTrue(source == "synthetic-997" || source == "synthetic-english")
+        assumeTrue(source in setOf("synthetic-997","synthetic-english","synthetic-chirp"))
         val selection = args.getString("micRate") ?: "auto"
         check(selection in setOf("auto","48000","44100"))
         val rate = selection.toIntOrNull()
         val seconds = args.getString("micSeconds")?.toLong() ?: error("Missing duration")
+        val pressure = if (source == "synthetic-chirp") {
+            check(seconds == 120L)
+            PressureSession(ctx,checkNotNull(args.getString("micTrial")))
+        } else null
         if (source == "synthetic-english") {
             val period = checkNotNull(args.getString("micWindow")).toInt()
             speech = LockedInference(ctx,seconds,period,args.getString("micReview") == "true",
@@ -382,6 +387,7 @@ class MicrophoneTest {
         try {
             check(InputFactory.requiredRate == null)
             InputFactory.requiredRate = rate
+            pressure?.prepare()
             ready()
             speech?.let { analysis ->
                 analysis.prepare()
@@ -410,6 +416,7 @@ class MicrophoneTest {
             began = now()
             lastProgress = now()
             val target = seconds*1000
+            pressure?.signal(id)
             speech?.let { analyzer ->
                 analyzer.signal()
                 if (analyzer.captions) exerciseCaptions(id,analyzer)
@@ -445,7 +452,10 @@ class MicrophoneTest {
                 .put("frameGaps",audit.getInt("gaps")).put("bytes",segments.sumOf { it.file.length() })
                 .put("signalWarnings",audit.optInt("signalWarnings"))
             val analyzer = speech
-            if (analyzer == null) {
+            if (pressure != null) {
+                report("sealed",JSONObject(values.toString()))
+                pressure.measure(segments,values)
+            } else if (analyzer == null) {
                 val full = segments.filter { it.durationMs >= 6_000 }
                 check(full.size >= 3)
                 val probes = when (seconds) {
@@ -462,9 +472,14 @@ class MicrophoneTest {
             }
             report("verified",values)
             check(recreated == locks.size+1 && lockedMs >= target*6/10 && mediaWhileLocked >= lockedMs*9/10)
-            check(abs(duration-wall) <= 1000 + wall/40) { "Excessive media clock drift" }
-            if (analyzer == null) check(nonzero >= previews*9/10) { "Insufficient signal continuity" }
-            else {
+            if (pressure != null) {
+                pressure.verify(values)
+                check(nonzero >= previews*6/10) { "Insufficient numbered signal" }
+            } else {
+                check(abs(duration-wall) <= 1000 + wall/40) { "Excessive media clock drift" }
+                if (analyzer == null) check(nonzero >= previews*9/10) { "Insufficient signal continuity" }
+            }
+            if (analyzer != null) {
                 check(values.getInt("lockedCompletions") > 0 && values.getInt("lockedEvidenceRows") > 0)
                 check(values.getInt("signalPairsMatched") == values.getInt("signalPairs"))
                 val scores = values.getJSONObject("scores")
@@ -483,6 +498,7 @@ class MicrophoneTest {
             if (!power.isInteractive || guard.isKeyguardLocked) runCatching { wake() }
             Capture.command("stop")
             until("cleanup") { Capture.status == "idle" }
+            pressure?.close()
             InputFactory.requiredRate = null
             speech?.close()
             session?.let { if (Archive.dir(ctx,it).exists()) Archive.delete(ctx,it) }
