@@ -6,9 +6,27 @@ test "${GITHUB_ACTIONS:-}" = true
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 test ! -e /dev/snd && test ! -e /dev/dsp && test ! -e /dev/audio || exit 1
 sudo apt-get -o Acquire::Retries=3 update -qq
-sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends pulseaudio pulseaudio-utils
+sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+    pulseaudio pulseaudio-utils libpulse-dev xvfb xauth x11-utils libxkbcommon-x11-0 \
+    libxcb-xinerama0 libxcb-keysyms1 libxcb-image0 libxcb-shape0 libxcb-xinput0 \
+    libxcb-randr0 libxcb-render-util0 libxcb-cursor0 libopengl0 libglu1-mesa libnss3 \
+    libxcomposite1 libxcursor1 libxi6 libxrandr2 libxtst6
 export PULSE_RUNTIME_PATH="$RUNNER_TEMP/atlas-audio"
 mkdir -m 700 "$PULSE_RUNTIME_PATH"
+# The emulator's headless binary may compile out PulseAudio. Run the full emulator on a
+# private virtual screen, inaccessible over TCP, without changing the runner's normal display.
+export DISPLAY=:89
+export XAUTHORITY="$PULSE_RUNTIME_PATH/xauthority"
+touch "$XAUTHORITY"
+chmod 600 "$XAUTHORITY"
+xauth add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$(openssl rand -hex 16)"
+Xvfb "$DISPLAY" -screen 0 1440x1080x24 -nolisten tcp -auth "$XAUTHORITY" \
+    > "$PULSE_RUNTIME_PATH/xvfb.log" 2>&1 &
+for attempt in {1..30}; do
+  if xdpyinfo >/dev/null 2>&1; then break; fi
+  sleep 0.25
+done
+xdpyinfo >/dev/null
 export PULSE_STATE_PATH="$PULSE_RUNTIME_PATH/state"
 export PULSE_COOKIE="$PULSE_RUNTIME_PATH/cookie"
 pulseaudio -n --daemonize=yes --exit-idle-time=-1 --fail=yes \
@@ -21,6 +39,8 @@ pactl set-default-source atlas_tone
 test "$(pactl get-default-source)" = atlas_tone
 pactl list short sources | awk '$2 != "atlas_silent.monitor" && $2 != "atlas_tone" {exit 1}'
 {
+  echo "DISPLAY=$DISPLAY"
+  echo "XAUTHORITY=$XAUTHORITY"
   echo "PULSE_RUNTIME_PATH=$PULSE_RUNTIME_PATH"
   echo "PULSE_COOKIE=$PULSE_COOKIE"
   echo "PULSE_SERVER=$PULSE_SERVER"

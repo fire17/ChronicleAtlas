@@ -8,6 +8,9 @@ test "$PULSE_SERVER" = "unix:$RUNNER_TEMP/atlas-audio/native"
 test "$(pactl get-default-source)" = atlas_tone
 pactl list short sources | awk '$2 != "atlas_silent.monitor" && $2 != "atlas_tone" {exit 1}'
 case "$DURATION" in 120|3600) ;; *) exit 1 ;; esac
+xdpyinfo >/dev/null
+echo "Isolated sound server clients at boot"
+pactl list short clients | awk '{print $2,$3}'
 timeout -k 3 60 adb install -t android/app/build/outputs/apk/debug/app-debug.apk
 timeout -k 3 60 adb install -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell locksettings set-disabled false
