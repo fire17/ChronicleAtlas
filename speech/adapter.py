@@ -15,17 +15,24 @@ FORMATS = {".aac": "aac", ".wav": "wav", ".flac": "flac", ".mp3": "mp3",
 
 def windows(path, seconds=24):
     """Decode progressively. Prefer a low-energy cut near the end of each window."""
-    import av
-    import numpy as np
-
-    if not 10 <= seconds <= 30:
-        raise ValueError("Use a 10 to 30 second window.")
     path = Path(path)
     kind = FORMATS.get(path.suffix.lower())
     if not kind or not path.is_file():
         raise ValueError("Expected a local audio file with a supported extension")
     # An open file object and a fixed demuxer keep playlist inputs out.
-    with path.open("rb") as f, av.open(f, format=kind, options={"protocol_whitelist": "file"}) as media:
+    with path.open("rb") as stream:
+        yield from decode(stream, kind, seconds)
+
+
+def decode(stream, kind, seconds, timeline=None):
+    import av
+    import numpy as np
+
+    if not 10 <= seconds <= 30:
+        raise ValueError("Use a 10 to 30 second window.")
+    edges = iter(ms * 16 for ms in timeline.cuts) if timeline else iter(())
+    edge_at = next(edges, None)
+    with av.open(stream, format=kind, options={"protocol_whitelist": "file"}) as media:
         resampler = av.AudioResampler(format="fltp", layout="mono", rate=RATE)
         size = seconds * RATE
         buf = np.empty(size, dtype=np.float32)
@@ -41,11 +48,16 @@ def windows(path, seconds=24):
         for frame in resampled():
             block = frame.to_ndarray().reshape(-1)
             while len(block):
-                count = min(size - used, len(block))
+                limit = size if edge_at is None else min(size, edge_at - elapsed)
+                count = min(limit - used, len(block))
                 buf[used:used + count] = block[:count]
                 block = block[count:]
                 used += count
-                if used == size:
+                if elapsed + used == edge_at:
+                    yield elapsed // 16, buf[:used].copy()
+                    elapsed, used = edge_at, 0
+                    edge_at = next(edges, None)
+                elif used == size:
                     # Search two seconds of 80 ms bins. Never pad or duplicate samples.
                     edge = buf[-2 * RATE:].reshape(25, -1)
                     energy = np.mean(edge * edge, axis=1)
@@ -55,6 +67,8 @@ def windows(path, seconds=24):
                     elapsed += cut
                     used = size - cut
                     buf[:used] = buf[cut:]
+        if timeline and abs((elapsed + used) // 16 - timeline.duration) > 1:
+            raise ValueError("Decoded duration differs from timeline")
         if used:
             yield elapsed // 16, buf[:used].copy()
 

@@ -1,0 +1,84 @@
+"""Round trip synthetic Android-like segmented ADTS, pause, checkpoint and replay."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from subprocess import run
+import sys
+import tempfile
+from zipfile import ZipFile, ZIP_DEFLATED
+
+from .smoke import SCRIPT, synthesize
+
+
+def adts(pcm, aac):
+    run(["ffmpeg", "-v", "error", "-i", str(pcm), "-ar", "24000", "-ac", "1", "-b:a", "48k",
+         "-c:a", "aac", "-f", "adts", str(aac)], check=True)
+    data = aac.read_bytes()
+    frames = pos = 0
+    while pos < len(data):
+        header = data[pos:pos+7]
+        assert len(header) == 7 and header[0] == 255 and header[1] & 240 == 240
+        size = (header[3] & 3) * 2048 + header[4] * 8 + (header[5] >> 5)
+        assert size >= 8
+        frames += 1
+        pos += size
+    assert pos == len(data)
+    return data, frames
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--allow-download", required=True, action="store_true")
+    p.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        path = root / "archive.zip"
+        state = root / "test.state"
+        timeline = dict(schema="chronicle.timeline.v1", sampleRate=24000, samplesPerFrame=1024,
+                        audio="recording.aac", sessionId="example", segments=[])
+        audio = bytearray()
+        frames = media = 0
+        for i in range(2):
+            wav = root / f"{i}.wav"
+            synthesize(wav, SCRIPT if i == 0 else SCRIPT[::-1])
+            data, count = adts(wav, root / f"{i}.aac")
+            end = (frames + count) * 1024 * 1000 // 24000
+            timeline["segments"].append(dict(startFrame=frames, frames=count, offsetMs=media,
+                                              durationMs=end - media, startedAt=100000 + i * 90000,
+                                              byteOffset=len(audio), bytes=len(data)))
+            frames += count
+            media = end
+            audio.extend(data)
+        timeline.update(durationMs=media, bytes=len(audio))
+        with ZipFile(path, "w", compression=ZIP_DEFLATED, compresslevel=0) as archive:
+            archive.writestr("recording.aac", audio)
+            archive.writestr("timeline.json", json.dumps(timeline))
+        cmd = [sys.executable, "-m", "speech", "transcribe", str(path), "--cache", str(root / "models"),
+               "--model", "tiny", "--language", "en", "--language-mode", "split", "--beam", "1",
+               "--state", str(state)]
+        turns = root / "turns.jsonl"
+        output = run(cmd + ["--turns", str(turns), "--allow-download"],
+                     check=True, stdout=-1, text=True)
+        rows = [json.loads(line) for line in output.stdout.splitlines()]
+        parts = [json.loads(line) for line in turns.read_text().splitlines()]
+        cut = timeline["segments"][1]["offsetMs"]
+        assert rows and parts and any(r["start_ms"] >= cut for r in rows)
+        assert any(r["start_ms"] < cut for r in rows)
+        for row in rows + parts:
+            assert row["session"] == "example"
+            assert not (row["start_ms"] < cut < row["end_ms"])
+            for item in [row] + row.get("words", []):
+                expected = 100000 if item["start_ms"] < cut else 190000 - cut
+                assert item["wall_start_ms"] - item["start_ms"] == expected
+        assert state.stat().st_mode & 0o077 == 0
+        assert not run(cmd, check=True, stdout=-1).stdout
+        print(f"archive_rows: {len(rows)}")
+        print(f"archive_turns: {len(parts)}")
+        print("replayed_duplicate_rows: 0")
+        print("media_wall_disagreements: 0")
+
+
+if __name__ == "__main__":
+    main()

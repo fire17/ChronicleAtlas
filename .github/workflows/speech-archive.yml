@@ -1,0 +1,22 @@
+name: Speech archive round trip
+on:
+  push:
+    paths: ['speech/archive_smoke.py', 'speech/timeline.py', 'speech/__main__.py', '.github/workflows/speech-archive.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  export-import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: '3.11'}
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg espeak-ng &
+          packages=$!
+          python -m pip install -r speech/requirements.txt
+          wait "$packages"
+      - run: python -m speech.archive_smoke --allow-download | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash

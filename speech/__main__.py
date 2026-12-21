@@ -10,7 +10,9 @@ import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 
-from .adapter import Worker, windows
+from .adapter import Worker, decode, FORMATS
+from .timeline import source
+from zipfile import BadZipFile
 from .core import Registry
 from .models import EMBED_HASH, prepare
 from .versions import WHISPER
@@ -27,6 +29,7 @@ def parser():
         cmd.add_argument("--model", choices=list(WHISPER), default="small")
         cmd.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
     run.add_argument("input", type=Path)
+    run.add_argument("--timeline", type=Path, help="Android timeline.json accompanying an extracted AAC")
     run.add_argument("--session", help="Required except for Chronicle-<session>.aac exports")
     run.add_argument("--offset-ms", type=int, default=0, help="Media time of first sample")
     run.add_argument("--state", type=Path, help="Opt in to persistent voice embeddings and cursor")
@@ -76,8 +79,21 @@ def run(args):
     if args.command == "fetch":
         prepare(args.cache, args.model, True)
         return
-    session = args.session or args.input.stem.removeprefix("Chronicle-")
-    if not args.session and not args.input.stem.startswith("Chronicle-"):
+    files = [item.resolve() for item in (args.input, args.timeline, args.state, args.turns) if item]
+    if len(files) != len(set(files)):
+        raise ValueError("Input, timeline, state and turn paths must differ")
+    with source(args.input, args.timeline) as (stream, timeline):
+        transcribe(args, stream, timeline)
+
+
+def transcribe(args, stream, timeline):
+    kind = "aac" if timeline else FORMATS.get(args.input.suffix.lower())
+    if not kind:
+        raise ValueError("Unsupported input format")
+    if timeline and (args.offset_ms or (args.session and args.session != timeline.session)):
+        raise ValueError("Do not override the archive session or media origin")
+    session = timeline.session if timeline else args.session or args.input.stem.removeprefix("Chronicle-")
+    if not timeline and not args.session and not args.input.stem.startswith("Chronicle-"):
         raise ValueError("Pass --session for non-Atlas audio")
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", session):
         raise ValueError("Use a short session ID with only letters, digits, '_' or '-'")
@@ -98,7 +114,7 @@ def run(args):
                            opener=lambda name, flags: os.open(name, flags, 0o600))
             if args.turns else nullcontext())
     with sink as turns:
-        for relative, audio in windows(args.input, args.window):
+        for relative, audio in decode(stream, kind, args.window, timeline):
             start = args.offset_ms + relative
             end = start + len(audio) // 16
             if next_ms is not None and start < next_ms:
@@ -106,6 +122,9 @@ def run(args):
                     continue
                 raise ValueError("Checkpoint falls inside a window. Use the original audio and settings")
             rows, intervals = model.block(audio, session, start, registry)
+            if timeline:
+                for item in rows + intervals:
+                    timeline.stamp(item)
             if turns:
                 for turn in intervals:
                     print(json.dumps(turn), file=turns)
@@ -121,5 +140,5 @@ if __name__ == "__main__":
     p = parser()
     try:
         run(p.parse_args())
-    except (ValueError, OSError) as err:
+    except (ValueError, OSError, BadZipFile) as err:
         p.error(str(err))
