@@ -84,7 +84,6 @@ def collect(snapshot,other,seconds=24):
     groups={}
     session=None
     count=0
-    clock=None
     labels=[]
     def put(k,a,b,text,anchor=None,flags=None):
         tick=(a+b)//(2*width)
@@ -104,7 +103,6 @@ def collect(snapshot,other,seconds=24):
             a=row["offsetMs"]
             b=a+row["endAt"]-row["startedAt"]
             need(type(a) is int and type(b) is int and 0<=a<=b<2**50)
-            if clock is None:clock=row["startedAt"]-a
             put(0,a,b,row["text"],count,dict(speaker=row.get("speaker") or "unknown",
                 overlap=bool(row.get("overlap")),verified=bool(row.get("verified"))))
     need(count>0)

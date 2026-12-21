@@ -27,10 +27,10 @@ button[aria-pressed=true],button[aria-current=true]{background:var(--jade);color
 #queue{position:sticky;top:1rem}
 .total{font-size:.83rem;color:var(--dim);font-weight:650}
 #slider{padding:0;min-height:30px;width:100%;margin:7px 0;accent-color:var(--jade)}
-.rail{display:grid;gap:5px}
+.rail{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
 .rail button{display:flex;gap:9px;justify-content:space-between;align-items:center;font-size:.87rem;text-align:start;min-width:0}
 .rail bdi,.line bdi,.row h2{font-variant-numeric:tabular-nums}
-.meter{display:flex;flex:1;align-items:center}
+.meter{display:flex;min-width:0;flex:1;align-items:center}
 progress{width:100%;height:6px;border:0;appearance:none;background:#dae3da;border-radius:8px;overflow:hidden}
 progress::-webkit-progress-bar{background:#dae3da}
 progress::-webkit-progress-value{background:#ad6f3b}
@@ -56,8 +56,8 @@ article:first-child{border-top:3px solid var(--jade)}
 mark{background:#ffebbb;border-bottom:1px solid #e7ba68;color:inherit}
 .quiet{color:var(--dim);font-size:.87rem}
 @media(max-width:920px){
-  #layout{grid-template-columns:1fr;gap:1rem;padding-top:.8rem}
-  #queue{position:static}
+  #layout{grid-template-columns:minmax(0,1fr);gap:1rem;padding-top:.8rem}
+  #queue{position:static;min-width:0}
   .rail{display:flex;overflow:auto;padding-block:3px}
   .rail button{flex:none;min-width:126px;padding-inline:10px;min-height:38px}
   .meter{display:none}
