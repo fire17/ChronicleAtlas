@@ -1,0 +1,26 @@
+name: Speaker attribution inside interruptions
+on:
+  push:
+    paths: ['acoustics/target*.py', 'acoustics/test_target.py', '.github/workflows/interruption.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        split: [initial, held, more, fourth]
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: '3.11'}
+      - run: python -m pip install -r speech/requirements.txt onnxruntime==1.22.1
+      - run: python -m unittest acoustics.test_target -v
+      - shell: bash
+        run: python -m acoustics.target_trial --allow-download --split "${{ matrix.split }}" | tee -a "$GITHUB_STEP_SUMMARY"
