@@ -74,9 +74,15 @@ def prepare(cache, model="small", allow_download=False):
                 with tempfile.NamedTemporaryFile(dir=cache, delete=False) as out:
                     out.write(data)
                 os.replace(out.name, target)
+    directory = prepare_asr(cache, model, allow_download)
+    return str(cache / f"{SEGMENT}-model.onnx"), str(embedding), directory
+
+
+def prepare_asr(cache, model, allow_download=False):
+    cache = Path(cache).expanduser()
     revision, files = WHISPER[model]
     directory = cache / f"whisper-{model}-{revision[:10]}"
     for name, (size, oid) in files.items():
         url = f"https://huggingface.co/Systran/faster-whisper-{model}/resolve/{revision}/{name}"
         fetch(directory / name, url, size, oid, allow_download)
-    return str(cache / f"{SEGMENT}-model.onnx"), str(embedding), str(directory)
+    return str(directory)
