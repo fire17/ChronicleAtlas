@@ -39,3 +39,29 @@ The repository provides only the integration source. Dependencies are fetched on
 - [llama.cpp and ggml](https://github.com/ggml-org/llama.cpp/tree/bd4f514db14d87fded667787a7a963bfbaa98e89), ggml authors, [MIT](https://github.com/ggml-org/llama.cpp/blob/bd4f514db14d87fded667787a7a963bfbaa98e89/LICENSE). The upstream NeMo patch series is applied to a temporary checkout at the exact submodule commit. A shipping build needs the applicable copyright and license notices, including linked runtime components.
 - [NVIDIA Nemotron 3 Diarization Q8](https://huggingface.co/nvidia/Nemotron-3-Diarization/tree/52a432672732425e4c19765b9fec9b5810e6f4ba), 107,012,128 bytes, [OpenMDW 1.1](https://openmdw.ai/license/1-1/). The model is retrieved separately. Model distribution requires the agreement and applicable notices of origin. Its hash is pinned in the constructor and provisioner.
 - [Kotlin compiler 2.1.20](https://github.com/JetBrains/kotlin/releases/tag/v2.1.20) is verified by SHA-256. Separate [eSpeak NG](https://github.com/espeak-ng/espeak-ng) and [FFmpeg](https://ffmpeg.org/) host commands synthesize and convert the temporary English fixture. See the [speech notices](../NOTICES.md).
+
+## Android integration plan
+
+Use [WindowReview.kt](WindowReview.kt) when the input already exists as one immutable AAC segment. The caller owns capture, decoding and the source clock. The prototype accepts a 16 kHz mono float array between 100 ms and 10 minutes. For long input, prefer the streaming API to avoid an extra full-window float array. A 120 s input occupies 7.68 MB before any acoustic inference. Run this on a worker thread.
+
+```kotlin
+val review = reviewWindow(privateModelPath, decodedMono16k, mediaStartMs)
+when (review) {
+    is WindowReview.Ready -> appendCandidate(review)
+    is WindowReview.Unavailable -> recordFailureCode(review.reason)
+}
+```
+
+Each successful call gets an independent anonymous epoch ID. Store it alongside the source session, segment ID, media offset and model version. A slot can be compared only within its own epoch. Record the whole window as a new evidence revision. Use the source segment and analysis version as the retry key. The clock is media-relative and half-open, with a 10 ms raw time grid, millisecond edge padding, and the end clipped to whole milliseconds of captured audio. Silence is omitted. A slot with concurrent or uncertain speech has no `suggestedSlot`. A suspected overlap with no primary activity has an empty slot list and `overlapRisk=true`. A positive suggestion is an anonymous acoustic hypothesis.
+
+The adapter uses the primary activity thresholds from the pinned model runtime and an independent lower-threshold overlap check on the same scores. See [the meeting evidence](../RESEARCH.md#25--suppress-risky-single-speaker-claims-using-the-same-probabilities). It never rewrites speaker labels, verbatim text or prior annotations. The caller decides whether to present a review suggestion.
+
+For an optional app implementation:
+
+1. Keep the baseline analysis available. User opt-in and a verified app-private model path precede native startup. Package the production Kotlin files and matched libraries, excluding `Probe.kt`. Retain the [JNI method and class names during shrinking](https://developer.android.com/topic/performance/app-optimization/keep-rule-examples) and run an installed release-mode check.
+2. Use a [nonexported Android service in a private process](https://developer.android.com/guide/topics/manifest/service-element) such as `android:process=":review"`. Keep the recorder, app UI and other native inference runtimes out of this worker. The [NDK runtime guidance](https://developer.android.com/ndk/guides/cpp-support) cautions against mixing multiple static C++ runtimes. A separate process still shares app permissions and does not establish a separate security principal.
+3. Send compact internal session and segment references or a read-only [file descriptor](https://developer.android.com/reference/android/os/ParcelFileDescriptor). Decode in that process. The [shared Binder transaction buffer](https://developer.android.com/reference/android/os/TransactionTooLargeException) is limited. Thirty seconds of raw float PCM already occupy 1.92 MB. Persist results privately and return a compact completion ID for large responses.
+4. Recheck consent, retention, segment revision and session status before starting and before committing. Discard a result if its source was deleted or replaced. Keep a bounded queue with one active inference. Defer optional work during thermal pressure and leave recording independent of queue capacity.
+5. A model failure, missing library or invalid input returns a generic status. Cancellation propagates. Handle native process death, timeout, low memory and retries in the caller. Preserve the baseline and unresolved status on failure. A native abort cannot be made safe by Kotlin exception handling alone.
+
+The [first API 33 run](https://github.com/fire17/ChronicleAtlas/actions/runs/50732553759) observed 1,201 frames on 12 seconds of generated speech, including a final 10 ms beyond the input. The 150 pushes took 4,486 ms in total, the longest took 4,458 ms, opening took 1,202 ms and finalization took 1,829 ms. The first frame arrived after 8.16 s of input and 12.62 s of wall clock from the start of paced playback, excluding initialization. Large inference bursts reinforce the need for asynchronous execution.

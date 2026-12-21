@@ -17,6 +17,8 @@ jobs:
         with: {persist-credentials: false}
       - name: Cross-compile and inspect Android JNI
         run: bash speech/android-native/build.sh "${{ matrix.abi }}"
+      - name: Stage pinned native dependency notices
+        run: bash speech/android-native/notices.sh "${{ matrix.abi }}"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         if: matrix.abi == 'x86_64'
         with: {distribution: temurin, java-version: '17'}

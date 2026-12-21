@@ -23,9 +23,11 @@ ggml_runtime::Params cpu() {
     return params;
 }
 
-DiarGeometry geometry(int center) {
+DiarGeometry geometry(int center, int right, int cache) {
     auto plan = DiarGeometry::v3_offline();
     plan.chunk_len = center;
+    plan.chunk_right_context = right;
+    plan.spkcache_len = cache;
     return plan;
 }
 
@@ -37,8 +39,8 @@ struct Engine {
     size_t written = 0;
     bool finished = false;
 
-    Engine(const std::string& path, int center, int epoch_ms)
-        : backend(cpu()), model(backend, path), stream(model, geometry(center)),
+    Engine(const std::string& path, int center, int epoch_ms, int right, int cache)
+        : backend(cpu()), model(backend, path), stream(model, geometry(center, right, cache)),
           remaining(16LL * epoch_ms) {
         if (model.cfg().num_speakers != kSpeakers ||
             std::abs(stream.seconds_per_frame() - 0.010) > 1.e-7)
@@ -87,11 +89,17 @@ void fail(JNIEnv* env, const char* message) {
 }
 }  // namespace
 
+extern "C" JNIEXPORT jint JNICALL
+Java_org_chronicleatlas_speech_NativeDiarizer_bridgeVersionNative(JNIEnv*, jobject) {
+    return 2;
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_chronicleatlas_speech_NativeDiarizer_openNative(
-        JNIEnv* env, jobject, jbyteArray path, jint center, jint epoch_ms) {
+        JNIEnv* env, jobject, jbyteArray path, jint center, jint epoch_ms, jint right, jint cache) {
     try {
-        if (!path || center < 1 || center > 264 || epoch_ms < 1 || epoch_ms > 600000)
+        if (!path || center < 1 || center > 264 || epoch_ms < 1 || epoch_ms > 600000 ||
+            right < 1 || right > 4 || (cache != 128 && cache != 264))
             throw std::invalid_argument("Invalid epoch");
         const auto n = env->GetArrayLength(path);
         if (n <= 0 || n >= 4096) throw std::invalid_argument("Invalid path");
@@ -99,7 +107,7 @@ Java_org_chronicleatlas_speech_NativeDiarizer_openNative(
         env->GetByteArrayRegion(path, 0, n, reinterpret_cast<jbyte*>(filename.data()));
         if (env->ExceptionCheck()) return 0;
         if (filename.find('\0') != std::string::npos) throw std::invalid_argument("Invalid path");
-        return reinterpret_cast<jlong>(new Engine(filename, center, epoch_ms));
+        return reinterpret_cast<jlong>(new Engine(filename, center, epoch_ms, right, cache));
     } catch (...) {
         fail(env, "Cannot initialize the local diarizer");
         return 0;

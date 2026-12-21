@@ -29,6 +29,17 @@ while IFS= read -r patch || test -n "$patch"; do
   git -C "$llama" apply --whitespace=nowarn "$source_dir/patches/$patch"
 done < "$source_dir/patches/series"
 echo "Pinned NeMo-Speech.cpp $nemo_ref and llama.cpp $llama_ref with upstream patch series"
+# Upstream logs a 64-bit tensor count with a 32-bit printf conversion. Keep the
+# correction in the ephemeral checkout and fail if the pinned source changes.
+python3 - "$source_dir/src/runtime/ggml/loader.cpp" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+body = path.read_text()
+old = r'"GGUF has %d tensors\n", n_tensors'
+new = r'"GGUF has %lld tensors\n", static_cast<long long>(n_tensors)'
+assert body.count(old) == 1
+path.write_text("// Modified by ChronicleAtlas for 64-bit tensor count logging.\n" + body.replace(old, new))
+PY
 cmake -S "$script_dir" -B "$root/build" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
   -DCMAKE_BUILD_TYPE=Release -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-26 \

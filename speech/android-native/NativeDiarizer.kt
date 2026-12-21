@@ -22,6 +22,8 @@ class NativeDiarizer @JvmOverloads constructor(
     modelPath: String,
     centerFrames: Int = 100,
     epochMs: Int = 120_000,
+    rightFrames: Int = 1,
+    cacheFrames: Int = 264,
 ) : Closeable {
     companion object {
         const val SPEAKERS = 8
@@ -36,6 +38,7 @@ class NativeDiarizer @JvmOverloads constructor(
 
     init {
         require(centerFrames in 1..264 && epochMs in 1..600_000)
+        require(rightFrames in 1..4 && cacheFrames in setOf(128, 264))
         val file = File(modelPath).canonicalFile
         require(file.isFile && file.length() == 107_012_128L) { "Unexpected model file" }
         val hash = MessageDigest.getInstance("SHA-256")
@@ -50,8 +53,10 @@ class NativeDiarizer @JvmOverloads constructor(
         val actual = hash.digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
         require(actual == MODEL_SHA256) { "Model verification failed" }
         loadLibrary
+        if (bridgeVersionNative() != 2) throw UnsatisfiedLinkError("Unsupported native bridge")
         remaining = epochMs * 16
-        handle = openNative(file.path.toByteArray(Charsets.UTF_8), centerFrames, epochMs)
+        handle = openNative(file.path.toByteArray(Charsets.UTF_8), centerFrames, epochMs,
+            rightFrames, cacheFrames)
         check(handle != 0L) { "No native handle" }
     }
 
@@ -93,7 +98,8 @@ class NativeDiarizer @JvmOverloads constructor(
         if (current != 0L) destroyNative(current)
     }
 
-    private external fun openNative(path: ByteArray, center: Int, epochMs: Int): Long
+    private external fun bridgeVersionNative(): Int
+    private external fun openNative(path: ByteArray, center: Int, epochMs: Int, right: Int, cache: Int): Long
     private external fun feedNative(handle: Long, samples: FloatArray?): FloatArray
     private external fun destroyNative(handle: Long)
 }
