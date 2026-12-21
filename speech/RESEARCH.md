@@ -272,3 +272,17 @@ The 4 s CAM++ path used 114.2 ms at p95 for a full block with the 234-frame roll
 | 10 s / 6 s | 27.62% | 91.05% | 2.06% | 0.7022 | 0.0297 | 70.1 ms |
 
 Additional segmentation history alone provided little benefit. The six-second clean cap improved coverage and DER while increasing the observed wrong fraction, reducing overlap recall and consuming over twice the processing time. The default live probe retains the short history. Combining rolling local segmentation with incremental clustering has precedent in [Coria et al.](https://arxiv.org/abs/2109.06483). Here the model receives concatenated solo speech interiors without changing its pooling layer.
+
+### 23 · Independent native evidence on difficult excerpts
+
+[Matched native comparison](https://github.com/fire17/ChronicleAtlas/actions/runs/50730223257) reused the first three AMI excerpts. Both [NeMo-Speech.cpp v0.3.1 presets](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/v0.3.1/src/asr/diar/aosc_state.h) run a stateful stream. The larger preset uses 264 center frames and one right-context frame on an 80 ms grid. Its nominal input buffer is 21.2 s. The smaller preset uses 13 center frames and one right-context frame, or 1.12 s. The [Python model card](https://huggingface.co/nvidia/Nemotron-3-Diarization) lists a different set of recommended options. These numbers exclude compute time.
+
+| Method | DER | Solo coverage | Wrong among assigned | Overlap exposed as solo | RTF |
+|---|---:|---:|---:|---:|---:|
+| Direct CAM++ 2 s, revised | 58.39% | 62.25% | 12.70% | 16.06% | 0.0251 |
+| Same, with native large-buffer agreement | 58.39% | 43.58% | 0.01% | 7.08% | 0.0875 |
+| Native small buffer | 27.88% | 80.43% | 1.77% | 40.55% | 0.7482 |
+| Same, with native large-buffer agreement | 27.88% | 78.90% | 0.92% | 27.66% | 0.8106 |
+| Native large buffer | 25.53% | 82.50% | 0.79% | 35.74% | 0.0624 |
+
+Agreement masks suppress solo claims only. DER and the original anonymous speaker mapping stay fixed. Native timing includes a fresh CLI and model load per excerpt. Thread use differs. The large buffer reduced wrong assignments to 0.29% on the difficult third excerpt, but reported one speaker during 62.39% of concurrent speech there. Its main aggregate error was missed speech, 94.56 seconds. Combining reliable native IDs with better overlap evidence warrants a separate trial. None of the measured timings came from a phone.
