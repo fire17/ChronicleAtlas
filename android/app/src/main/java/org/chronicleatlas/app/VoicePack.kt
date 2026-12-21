@@ -9,10 +9,21 @@ import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
 /** Model supply is one way. No recordings, device identifiers or model outputs in requests. */
-internal class VoicePack(private val context: Context, private val review:Boolean=false) {
-    val dir = File(context.noBackupFilesDir, if (review) "review-v1" else "voices-v1")
+internal class VoicePack(private val context: Context, private val review:Boolean=false,
+                         private val hebrew:Boolean=false) {
+    init { require(!hebrew || !review) }
+    val dir = File(context.noBackupFilesDir, when {
+        hebrew -> "hebrew-v1"
+        review -> "review-v1"
+        else -> "voices-v1"
+    })
     private val manifest by lazy {
-        JSONArray(context.assets.open(if (review) "reviewpack.json" else "voicepack.json").bufferedReader().use { it.readText() })
+        val name=when {
+            hebrew -> "hebrew.json"
+            review -> "reviewpack.json"
+            else -> "voicepack.json"
+        }
+        JSONArray(context.assets.open(name).bufferedReader().use { it.readText() })
     }
     fun ready() = File(dir, "ready").isFile
     fun install(keepGoing: () -> Boolean) {

@@ -429,6 +429,8 @@ class MainActivity : Activity() {
 class ExpiryWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
         Archive.maintain(applicationContext)
+        // Reuse the existing retention check as a recovery point after an unclean process exit.
+        if (Integration.enabled(applicationContext)) Integration.schedule(applicationContext)
         return Result.success()
     }
 }

@@ -81,7 +81,7 @@ internal fun pcm16k(file: File): FloatArray {
     }
 }
 
-internal class Inference(dir: File): AutoCloseable {
+internal class Inference(dir: File,val hebrewDir:File?=null): AutoCloseable {
     private fun File.pathOf(name: String) = File(this,name).absolutePath
     private val speakerConfig = SpeakerEmbeddingExtractorConfig(model=dir.pathOf("speaker.onnx"))
     private val diar = OfflineSpeakerDiarization(config=OfflineSpeakerDiarizationConfig(
@@ -89,8 +89,9 @@ internal class Inference(dir: File): AutoCloseable {
             pyannote=OfflineSpeakerSegmentationPyannoteModelConfig(model=dir.pathOf("segments.onnx"))),
         embedding=speakerConfig, clustering=FastClusteringConfig(threshold=.5f)))
     private val embed = SpeakerEmbeddingExtractor(config=speakerConfig)
-    private val timing=DecoderTiming.prepare(dir)
-    private val asr = OfflineRecognizer(config=OfflineRecognizerConfig(
+    private val hebrew=hebrewDir?.let { HebrewRecognizer(it) }
+    private val timing=hebrew==null && DecoderTiming.prepare(dir)
+    private val asr = if (hebrew!=null) null else OfflineRecognizer(config=OfflineRecognizerConfig(
         modelConfig=OfflineModelConfig(whisper=OfflineWhisperModelConfig(
             encoder=dir.pathOf("encoder.onnx"),decoder=dir.pathOf("decoder.onnx"),language="",task="transcribe",
             enableTokenTimestamps=timing),
@@ -104,11 +105,12 @@ internal class Inference(dir: File): AutoCloseable {
         } finally { stream.release() }
     }
     private fun decode(audio: FloatArray): OfflineRecognizerResult {
-        val stream = asr.createStream()
+        val engine=checkNotNull(asr)
+        val stream = engine.createStream()
         return try {
             stream.acceptWaveform(audio,16000)
-            asr.decode(stream)
-            asr.getResult(stream)
+            engine.decode(stream)
+            engine.getResult(stream)
         } finally { stream.release() }
     }
 
@@ -121,8 +123,9 @@ internal class Inference(dir: File): AutoCloseable {
         }
         val baseline=disjoint(turns)
         val spans=if (review==null) baseline else reviewSpans(baseline,review,samples.size)
-        val model=if (review==null) "whisper-base-int8/pyannote3/wespeaker-v1"
-            else "whisper-base-int8/nemotron-3-q8/pyannote3/wespeaker-v1"
+        val recognizer=if (hebrew!=null) "zipformer2-he-66m-int8" else "whisper-base-int8"
+        val model=recognizer+if (review==null) "/pyannote3/wespeaker-v1"
+            else "/nemotron-3-q8/pyannote3/wespeaker-v1"
         val identities = mutableMapOf<Int,Int>()
         // Estimate session continuity only from clean, long, non-overlapping speech.
         for ((key,group) in spans.filter { !it.risk && it.labels.size==1 }.groupBy { it.labels.first() }
@@ -146,11 +149,14 @@ internal class Inference(dir: File): AutoCloseable {
             .put("candidates",JSONArray(voice.options.map { label(it) }))
         for (window in utterances(spans,samples.size)) {
             val duration=window.end-window.start
-            val result=if (duration>=4800) decode(samples.copyOfRange(window.start,window.end)) else null
-            val timed=if (result==null || !timing) null else
-                alignWords(result.text,result.tokens,result.timestamps,result.durations,window)?.takeIf {
-                    it.last().end/16L<=chunk.duration
-                }
+            val audio=if (duration>=4800) samples.copyOfRange(window.start,window.end) else null
+            val result=if (audio!=null && hebrew==null) decode(audio) else null
+            val he=audio?.let { hebrew?.decode(it) }
+            val timed=when {
+                he!=null -> emissionWords(he.text,he.tokens,he.timestamps,window)
+                result!=null && timing -> alignWords(result.text,result.tokens,result.timestamps,result.durations,window)
+                else -> null
+            }?.takeIf { it.last().end/16L<=chunk.duration }
             fun add(a:Int,b:Int,text:String,voice:Attribution,words:JSONArray?) {
                 val begin=a/16L
                 val end=min(b/16L,chunk.duration)
@@ -160,19 +166,25 @@ internal class Inference(dir: File): AutoCloseable {
                 describe(row,voice)
                     .put("reviewFallback",fallback)
                     .put("acousticReview",review!=null)
-                    .put("language",result?.lang.orEmpty())
+                    .put("language",if (he!=null) "he" else result?.lang.orEmpty())
                     .put("overlap",voice.overlap>0)
-                    .put("timing",if (words!=null) "whisper-dtw-base-v1" else "window")
+                    .put("timing",when {
+                        words==null -> "window"
+                        he!=null -> "zipformer-emission-estimate-v1"
+                        else -> "whisper-dtw-base-v1"
+                    })
                 if (words!=null) row.put("words",words)
                 out.add(row)
             }
             if (timed==null) {
                 // Never backfill uniformly spaced times. Mixed or unaligned speech stays together.
                 val voice=who(window.start,window.end,spans,identities)
-                add(window.start,window.end,result?.text.orEmpty(),voice,null)
+                add(window.start,window.end,he?.text ?: result?.text.orEmpty(),voice,null)
                 continue
             }
-            val matched=timed.map { who(it.start,it.end,spans,identities) }
+            val matched=timed.map {
+                if (he!=null) guardedAttribution(it,spans,identities) else who(it.start,it.end,spans,identities)
+            }
             var at=0
             while (at<timed.size) {
                 val start=at
@@ -198,5 +210,5 @@ internal class Inference(dir: File): AutoCloseable {
         }
         return out
     }
-    override fun close() { asr.release(); embed.release(); diar.release() }
+    override fun close() { hebrew?.close(); asr?.release(); embed.release(); diar.release() }
 }

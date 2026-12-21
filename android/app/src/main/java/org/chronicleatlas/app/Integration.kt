@@ -20,6 +20,7 @@ internal object Integration {
     fun enabled(ctx: Context) = prefs(ctx).getBoolean("enabled",false)
     fun onStartup(context:Context) {
         ReviewPack.ensure(context)
+        HebrewPack.ensure(context)
         if (enabled(context)) {
             if (!VoicePack(context).ready()) install(context) else {
                 val array = Archive.list(context)
@@ -40,10 +41,7 @@ internal object Integration {
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
         WorkManager.getInstance(ctx).enqueueUniqueWork("voicepack",ExistingWorkPolicy.KEEP,request)
     }
-    fun schedule(ctx:Context) {
-        WorkManager.getInstance(ctx).enqueueUniqueWork("inference",ExistingWorkPolicy.APPEND_OR_REPLACE,
-            OneTimeWorkRequest.Builder(SegmentWorker::class.java).build())
-    }
+    fun schedule(ctx:Context) = InferenceSchedule.request(ctx)
     fun onSegment(context:Context,id:String,file:File,offsetMs:Long,durationMs:Long,startedAt:Long) {
         if (!enabled(context)) return
         io.execute {
@@ -72,7 +70,9 @@ internal object Integration {
                     VoicePack(ctx).ready() -> "ready"
                     else -> "loading"
                 }
-                return ReviewPack.decorate(ctx,ok.put("state",state).put("pending",db(ctx).pending()).put("message",error))
+                ReviewPack.decorate(ctx,ok)
+                HebrewPack.decorate(ctx,ok)
+                return ok.put("state",state).put("pending",db(ctx).pending()).put("message",error)
             }
             "installEngine" -> {
                 val edit = prefs.edit().putBoolean("enabled",true).remove("failure")
@@ -82,12 +82,16 @@ internal object Integration {
             }
             "installReview" -> ReviewPack.install(ctx,request.opt("consent")==true)
             "removeReview" -> ReviewPack.remove(ctx)
+            "installHebrew" -> HebrewPack.install(ctx,request.opt("consent")==true)
+            "selectHebrew" -> HebrewPack.select(ctx,request.get("enabled") as Boolean)
+            "removeHebrew" -> HebrewPack.remove(ctx)
             "removeEngine" -> {
                 ReviewPack.remove(ctx)
+                HebrewPack.remove(ctx)
                 prefs.edit().putBoolean("enabled",false).remove("failure").apply()
                 val wm = WorkManager.getInstance(ctx)
                 wm.cancelUniqueWork("voicepack")
-                wm.cancelUniqueWork("inference")
+                InferenceSchedule.disable(ctx)
                 io.execute {
                     synchronized(PackWorker.lock) {
                         if (!enabled(ctx)) {
@@ -211,7 +215,9 @@ class PackWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,parameters
 }
 
 class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,parameters) {
-    override fun doWork():Result {
+    override fun doWork():Result = InferenceSchedule.work(applicationContext) { drain() }
+
+    private fun drain():Result {
         val ctx=applicationContext
         val store=Integration.db(ctx)
         val pack=VoicePack(ctx)
@@ -222,8 +228,9 @@ class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,paramet
                 if (isStopped || !Integration.enabled(ctx)) return Result.success()
                 val review=if (ReviewPack.available(ctx)) AcousticClient(ctx) else null
                 review.use { client ->
-                  Inference(pack.dir).use { engine ->
+                  Inference(pack.dir,HebrewPack.activeDir(ctx)).use { engine ->
                     while (!isStopped && Integration.enabled(ctx) && android.os.SystemClock.elapsedRealtime()<until) {
+                        if (!HebrewPack.sameSelection(ctx, engine.hebrewDir)) break
                         val c=store.next() ?: break
                         val index=store.load(c.session)
                         try {
@@ -233,11 +240,14 @@ class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,paramet
                             } else null
                             if (isStopped || !Integration.enabled(ctx)) break
                             if (requested && !ReviewPack.requested(ctx)) continue
-                            val fallback=requested && additional.isNullOrEmpty()
-                            if (fallback) Integration.prefs(ctx).edit().putBoolean("reviewFallback",true).apply()
-                            val rows=engine.infer(c,index,additional?.takeIf { it.isNotEmpty() },fallback)
+                            val decision=AcousticDecision(requested,additional)
+                            val rows=engine.infer(c,index,decision.review,decision.fallback)
                             if (requested && !ReviewPack.requested(ctx)) continue
-                            if (!isStopped && Integration.enabled(ctx)) store.complete(c,rows,index)
+                            if (!isStopped && Integration.enabled(ctx)) {
+                                store.complete(c,rows,index)
+                                if (decision.warn(rows.isNotEmpty()) && ReviewPack.requested(ctx))
+                                    Integration.prefs(ctx).edit().putBoolean("reviewFallback",true).apply()
+                            }
                         } catch (_: Exception) {
                             store.complete(c,emptyList(),store.load(c.session),2)
                             Capture.error("Audio saved. Retry the skipped segment in Library.")
