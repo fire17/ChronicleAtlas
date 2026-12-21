@@ -84,7 +84,7 @@ def main():
             if mode == "asr-only":
                 command.extend(["--route", "en=tiny", "--language-mode", "rapid"])
             else:
-                command.append("--short-voice-guard")
+                command.extend(["--short-voice-guard", "--speaker-model", "wespeaker+campplus"])
             records = [json.loads(line) for line in run(command, check=True, text=True,
                                                        stdout=-1).stdout.splitlines()]
             assert records
@@ -94,6 +94,7 @@ def main():
                 assert not list(cache.glob("*.onnx"))
             else:
                 assert all("text" not in r and "words" not in r for r in records)
+                assert all(r["speaker_model"] == "wespeaker+campplus" for r in records)
                 assert not list(cache.glob("whisper-*"))
             print(f"{mode}_rows: {len(records)}")
         print(f"archive_rows: {len(rows)}")

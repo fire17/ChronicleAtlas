@@ -16,6 +16,7 @@ from zipfile import BadZipFile
 from .core import Registry
 from .models import EMBED_HASH, MODES, prepare, prepare_asr
 from .routing import routing_map
+from .embeddings import OPTIONS, fetch_encoder, profile_key
 from .versions import WHISPER
 
 DEFAULT_CACHE = Path(os.environ.get("XDG_CACHE_HOME", "~/.cache")) / "chronicle-atlas"
@@ -32,6 +33,8 @@ def parser():
         cmd.add_argument("--mode", choices=MODES, default="combined",
                          help="Load only requested speech components")
         cmd.add_argument("--model", choices=list(WHISPER), default="small")
+        cmd.add_argument("--speaker-model", choices=OPTIONS, default="wespeaker",
+                         help="Select a speaker encoder or an opt-in multi-encoder set")
         cmd.add_argument("--route", action="append", default=[], metavar="LANG=MODEL",
                          help="Opt in to a language-specific decoder, e.g. he=ivrit-turbo")
         cmd.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
@@ -60,11 +63,11 @@ def parser():
     return p
 
 
-def load(path, session, mode="combined", settings=None):
+def load(path, session, mode="combined", settings=None, embed=EMBED_HASH):
     if path is None or not path.exists():
         return Registry(), None
     state = json.loads(path.read_text(encoding="utf8"))
-    if (state["session"], state["embed"]) != (session, EMBED_HASH):
+    if (state["session"], state["embed"]) != (session, embed):
         raise ValueError("State belongs to a different session or embedding model")
     if state.get("mode", "combined") != mode:
         raise ValueError("Use a different checkpoint for a different speech mode")
@@ -73,11 +76,11 @@ def load(path, session, mode="combined", settings=None):
     return Registry(state["profiles"]), state["next_ms"]
 
 
-def checkpoint(path, session, registry, next_ms, mode="combined", settings=None):
+def checkpoint(path, session, registry, next_ms, mode="combined", settings=None, embed=EMBED_HASH):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
         temp = Path(stream.name)
         try:
-            json.dump(dict(session=session, embed=EMBED_HASH, profiles=registry.profiles,
+            json.dump(dict(session=session, embed=embed, profiles=registry.profiles,
                            next_ms=next_ms, mode=mode, settings=settings), stream, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
@@ -97,12 +100,17 @@ def private_sink(path):
 
 def run(args):
     args.routes = routing_map(args.route)
+    if args.mode == "asr-only" and args.speaker_model != "wespeaker":
+        raise ValueError("A speaker model requires speaker processing")
     if args.routes and (args.mode == "diarization-only" or args.model == "ivrit-turbo"):
         raise ValueError("Routes require a multilingual base ASR model")
     if args.command == "fetch":
         if args.with_separation and args.mode != "combined":
             raise ValueError("Separation requires combined mode")
-        prepare(args.cache, args.model, True, mode=args.mode)
+        primary, *secondary = args.speaker_model.split("+")
+        prepare(args.cache, args.model, True, mode=args.mode, speaker_model=primary)
+        for name in secondary:
+            fetch_encoder(args.cache, name, True)
         for name in sorted(set(args.routes.values()) - {args.model}):
             prepare_asr(args.cache, name, True)
         if args.with_separation:
@@ -155,12 +163,14 @@ def transcribe(args, stream, timeline):
                     language=args.language, mode=args.language_mode, expected=expected,
                     language_score=args.min_language_score, short_guard=args.short_voice_guard,
                     routes={k: [v, WHISPER[v][0]] for k, v in args.routes.items()})
-    registry, next_ms = load(args.state, session, args.mode, settings)
+    embed = profile_key(args.speaker_model)
+    registry, next_ms = load(args.state, session, args.mode, settings, embed)
     model = Worker(args.cache, model=args.model, language=args.language, device=args.device,
                    allow_download=args.allow_download, cluster_threshold=args.cluster_threshold,
                    threads=args.threads, beam=args.beam, language_mode=args.language_mode,
                    expected=expected, min_language_score=args.min_language_score, mode=args.mode,
-                   routes=args.routes, short_voice_guard=args.short_voice_guard)
+                   routes=args.routes, short_voice_guard=args.short_voice_guard,
+                   speaker_model=args.speaker_model)
     separator = None
     if args.overlap_candidates:
         from .overlap import Separator
@@ -191,7 +201,7 @@ def transcribe(args, stream, timeline):
                 print(json.dumps(row, ensure_ascii=False, allow_nan=False))
             sys.stdout.flush()
             if args.state:
-                checkpoint(args.state, session, registry, end, args.mode, settings)
+                checkpoint(args.state, session, registry, end, args.mode, settings, embed)
 
 
 if __name__ == "__main__":

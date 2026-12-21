@@ -16,6 +16,13 @@ BACKENDS = {
     "titanet": ("nemo_en_titanet_small.onnx", ALT, 40257283,
                 "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e"),
 }
+OPTIONS = (*BACKENDS, "wespeaker+campplus", "wespeaker+campplus+titanet")
+
+
+def profile_key(choice):
+    if choice not in OPTIONS:
+        raise ValueError("Unsupported speaker model")
+    return "+".join(BACKENDS[name][3] for name in choice.split("+"))
 
 
 def fetch_encoder(cache, name, allow_download):

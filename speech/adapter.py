@@ -7,6 +7,7 @@ from .core import Registry, Turn, UNKNOWN, solo_ranges, spans, window_rows
 from .models import prepare, prepare_asr
 from .versions import WHISPER
 from .language import annotate, ranges
+from .embeddings import encoder, extract, fetch_encoder, fuse, profile_key
 
 RATE = 16000
 FORMATS = {".aac": "aac", ".wav": "wav", ".flac": "flac", ".mp3": "mp3",
@@ -80,14 +81,18 @@ class Worker:
     def __init__(self, cache, *, model="small", language=None, device="cpu",
                  allow_download=False, cluster_threshold=.5, threads=2, beam=3,
                  language_mode="whole", expected=(), min_language_score=.65, mode="combined",
-                 routes=None, short_voice_guard=False):
+                 routes=None, short_voice_guard=False, speaker_model="wespeaker"):
         if routes and (mode == "diarization-only" or language):
             raise ValueError("Language routing requires automatic transcription")
         if short_voice_guard and mode == "asr-only":
             raise ValueError("Short-voice review requires speaker processing")
         if model == "ivrit-turbo" and mode != "diarization-only" and language != "he":
             raise ValueError("The Hebrew specialist requires --language he")
-        segment, embed, whisper = prepare(cache, model, allow_download, mode=mode)
+        self.speaker_model = speaker_model
+        self.profile_key = profile_key(speaker_model)
+        primary, *secondary = speaker_model.split("+")
+        segment, embed, whisper = prepare(cache, model, allow_download, mode=mode,
+                                          speaker_model=primary)
         self.mode = mode
         self.routes = routes or {}
         self.short_voice_guard = short_voice_guard
@@ -124,12 +129,18 @@ class Worker:
         self.config = config
         self.diarizer = sherpa.OfflineSpeakerDiarization(config)
         self.extractor = sherpa.SpeakerEmbeddingExtractor(extractor)
+        self.extractors = [self.extractor] + [
+            encoder(fetch_encoder(cache, name, allow_download), threads) for name in secondary]
         if self.diarizer.sample_rate != RATE:
             raise ValueError("Unexpected diarizer sample rate")
 
     def set_threshold(self, threshold):
         self.config.clustering.threshold = threshold
         self.diarizer.set_config(self.config)
+
+    def vector(self, signal):
+        vectors = [extract(model, signal) for model in self.extractors]
+        return vectors[0] if len(vectors) == 1 else fuse(vectors)
 
     def observe(self, audio):
         import numpy as np
@@ -149,13 +160,9 @@ class Worker:
             clean = np.concatenate([audio[a * 16:b * 16] for a, b in ranges])[:8 * RATE]
             if len(clean) < 650 * 16:
                 continue
-            stream = self.extractor.create_stream()
-            stream.accept_waveform(sample_rate=RATE, waveform=clean)
-            stream.input_finished()
-            if self.extractor.is_ready(stream):
-                vector = self.extractor.compute(stream)
-                if np.all(np.isfinite(vector)) and np.linalg.norm(vector) > 1e-9:
-                    observations[track] = (vector, len(clean) // 16)
+            vector = self.vector(clean)
+            if vector is not None:
+                observations[track] = (vector, len(clean) // 16)
         return turns, timeline, observations
 
     def block(self, audio, session, offset_ms, registry, *, probe=None,
@@ -180,6 +187,8 @@ class Worker:
             guarded = apply(timeline, cues, .30)
             intervals = review_intervals(timeline, guarded, labels, session, offset_ms)
             timeline = guarded
+        for interval in intervals:
+            interval["speaker_model"] = self.speaker_model
         if self.mode == "diarization-only":
             return [], intervals
         if separator is not None:
@@ -222,6 +231,8 @@ class Worker:
                     flag(row, intervals)
                 row["asr_revision"] = WHISPER[model][0]
                 row["mode"] = self.mode
+                if self.mode != "asr-only":
+                    row["speaker_model"] = self.speaker_model
                 rows.append(row)
         return rows, intervals
 

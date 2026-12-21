@@ -26,3 +26,22 @@ class EmbeddingTests(unittest.TestCase):
         result = measures(cases, .50, .10)
         self.assertEqual(result["correct"], 0)
         self.assertEqual(result["false_link"], 1)
+
+    def test_checkpoint_key_tracks_every_component(self):
+        from speech.embeddings import OPTIONS, profile_key
+        from speech.models import EMBED_HASH
+        self.assertEqual(profile_key("wespeaker"), EMBED_HASH)
+        self.assertEqual(len({profile_key(name) for name in OPTIONS}), len(OPTIONS))
+        with self.assertRaises(ValueError):
+            profile_key("fake")
+
+    def test_window_local_indices_do_not_merge_in_benchmark(self):
+        from speech.cluster_bench import assess
+        from speech.core import Turn
+        observed = [(i*2000, ([Turn(0, 2000, 0)], [(0, 2000, (0,))], {0: (v, 2000)}))
+                    for i, v in enumerate(([1, 0], [0, 1]))]
+        reference = [(0, 2000, "A"), (2000, 4000, "B")]
+        words = [dict(start_ms=500, end_ms=1100), dict(start_ms=2500, end_ms=3200)]
+        result = assess(observed, reference, words)
+        self.assertEqual(result["correct"], 2)
+        self.assertEqual(result["profiles"], 2)

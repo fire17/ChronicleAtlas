@@ -27,12 +27,7 @@ def pauses(audio):
 
 
 def embedding(worker, signal):
-    stream = worker.extractor.create_stream()
-    stream.accept_waveform(sample_rate=RATE, waveform=signal)
-    stream.input_finished()
-    if worker.extractor.is_ready(stream):
-        return unit(worker.extractor.compute(stream))
-    return None
+    return worker.vector(signal)
 
 
 def speaker_probe(worker, audio, reference):

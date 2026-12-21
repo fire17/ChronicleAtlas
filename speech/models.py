@@ -58,22 +58,23 @@ def fetch(path, url, size, oid, allow_download):
 MODES = ("combined", "asr-only", "diarization-only")
 
 
-def prepare(cache, model="small", allow_download=False, *, mode="combined"):
+def prepare(cache, model="small", allow_download=False, *, mode="combined",
+            speaker_model="wespeaker"):
     if mode not in MODES:
         raise ValueError("Invalid speech mode")
-    segment, embedding = (prepare_speakers(cache, allow_download)
+    segment, embedding = (prepare_speakers(cache, allow_download, speaker_model=speaker_model)
                           if mode != "asr-only" else (None, None))
     asr = prepare_asr(cache, model, allow_download) if mode != "diarization-only" else None
     return segment, embedding, asr
 
 
-def prepare_speakers(cache, allow_download=False):
+def prepare_speakers(cache, allow_download=False, *, speaker_model="wespeaker"):
+    from .embeddings import fetch_encoder
     cache = Path(cache).expanduser()
     archive = fetch(cache / f"{SEGMENT}.tar.bz2",
                     f"{RELEASE}/speaker-segmentation-models/{SEGMENT}.tar.bz2",
                     6958444, SEG_HASH, allow_download)
-    embedding = fetch(cache / EMBED, f"{RELEASE}/speaker-recongition-models/{EMBED}",
-                      26534404, EMBED_HASH, allow_download)
+    embedding = fetch_encoder(cache, speaker_model, allow_download)
     # Fixed members only. Never extract paths, links or directories from a tar file.
     with tarfile.open(archive, "r:bz2") as tf:
         for name in ("model.onnx", "LICENSE"):
