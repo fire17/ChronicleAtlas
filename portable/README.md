@@ -122,3 +122,21 @@ Each JSON array item has a unique integer `number`, hierarchical `topics`, `kind
 Citations use unique source row IDs. Prior references use existing lower card numbers. Explicit references and links based solely on a shared topic are labeled separately. The initial date has the most cited notes, using the latest date for ties. One note can appear on more than one day or hour according to its source starts. The selected zone governs this view. The linked Atlas reader uses the browser's zone.
 
 Only cited excerpts, proposed notes and aggregate coverage are embedded. Coverage counts non-overlapping excerpt time per recording. Missing end times contribute no duration. The briefing preserves raw source wording and labels interpretations independently. It does not verify, execute or schedule a proposal.
+
+## Transcript variants and word-level checks
+
+Open these private files beside a single-session Atlas export. They never modify its transcript.
+
+```sh
+python3 -m portable.variants /private/Atlas.html /private/passes.jsonl /private/Compare.html
+python3 -m portable.voice_map /private/Atlas.html /private/checks.jsonl.gz /private/VoiceMap.html
+python3 -m portable.review_server /private/Atlas.html /private/parts.json /private/originals \
+  --voice-checks /private/checks.jsonl.gz --start-voices --open-browser
+```
+
+- Alternative transcripts use one JSON object per segment, with `sessionId`, a descriptive `model` string, `start_ms`, `end_ms` in cumulative recording time and exact `text`. Midpoint grouping can shift words across windows. Number and negation differences flag places to listen.
+- The voice map needs a snapshot exported with `--include-words`. It checks a separate UTF-8 JSONL stream, optionally gzip-compressed. The first record is `{"schema":"atlas-voice-map/1","sessionId":"example","voices":["A","B"]}`. Supply one record per excerpt in snapshot order, with `signature` from [voice_map.signature](voice_map.py) and a `checks` list in word order. This is an alignment check. It gives a caller with both inputs no proof of who generated them.
+- Each check is `[proposed, reason, shared, risk, bins, candidates]`. Indices are zero-based into the session voices. Use -1 for unavailable and -2 for potential overlap. Counts use ten-millisecond bins. The [comparison module](../acoustics/corroborate.py) returns one possible set of fields. A hypothesis does not certify identity. Prepare both inputs on a trusted host. The [synthetic browser fixture](../ci/ui/voice-map.cjs) includes a small writer example.
+- The ordinary offline page displays text only. Starting the loopback reader with matching checks also enables word playback with short context, plus excerpt playback. Switching selection stops playback. End the server to close the temporary local capability.
+
+In the comparison views, J and K move forward and back. Canvas width represents media time. A voice lane scales its own token counts for visibility. The height of a mark cannot be compared across different voices.

@@ -1,0 +1,155 @@
+{
+  "fixture": "ci/memory_scale.py",
+  "limits": [
+    "Generated text and topic links, no audio or voice embeddings",
+    "Runner CPU and IO differ between jobs",
+    "First invocation and median of three repeated calls after ingest",
+    "Different runners, no paired speedup guarantee"
+  ],
+  "runs": [
+    {
+      "id": 50730648503,
+      "commit": "4c1988f83a3c319735cb562d3ce22ba03401fcb9",
+      "capacity": {
+        "days": 365,
+        "observations": 1156320,
+        "sources": 1051200,
+        "database_bytes": 1860182016,
+        "bytes_per_hour": 212350,
+        "elapsed_s": 759.56,
+        "peak_rss_kib": 27236,
+        "sqlite": "3.46.1"
+      },
+      "queries": [
+        {
+          "days": 365,
+          "operation": "latest",
+          "bytes": 4284,
+          "first_ms": 0.8,
+          "repeat_median_ms": 0.248
+        },
+        {
+          "days": 365,
+          "operation": "branch",
+          "bytes": 4243,
+          "first_ms": 0.423,
+          "repeat_median_ms": 0.223
+        },
+        {
+          "days": 365,
+          "operation": "priority",
+          "bytes": 4116,
+          "first_ms": 123.663,
+          "repeat_median_ms": 125.973
+        },
+        {
+          "days": 365,
+          "operation": "recent_sources",
+          "bytes": 3872,
+          "first_ms": 0.566,
+          "repeat_median_ms": 0.175
+        },
+        {
+          "days": 365,
+          "operation": "specific",
+          "bytes": 366,
+          "first_ms": 0.437,
+          "repeat_median_ms": 0.069
+        },
+        {
+          "days": 365,
+          "operation": "date_and_topic",
+          "bytes": 11962,
+          "first_ms": 1311.399,
+          "repeat_median_ms": 1309.408
+        },
+        {
+          "days": 365,
+          "operation": "current_state",
+          "bytes": 11488,
+          "first_ms": 177.357,
+          "repeat_median_ms": 174.687
+        },
+        {
+          "days": 365,
+          "operation": "changes",
+          "bytes": 1482,
+          "first_ms": 0.193,
+          "repeat_median_ms": 0.083
+        }
+      ]
+    },
+    {
+      "id": 50732997310,
+      "commit": "4a69e8eb33973d7c5a60c8ee289323eb69bd3dc5",
+      "capacity": {
+        "days": 365,
+        "observations": 1156320,
+        "sources": 1051200,
+        "database_bytes": 1862656000,
+        "bytes_per_hour": 212632,
+        "elapsed_s": 631.36,
+        "peak_rss_kib": 27088,
+        "sqlite": "3.46.1"
+      },
+      "queries": [
+        {
+          "days": 365,
+          "operation": "latest",
+          "bytes": 4284,
+          "first_ms": 0.663,
+          "repeat_median_ms": 0.263
+        },
+        {
+          "days": 365,
+          "operation": "branch",
+          "bytes": 4243,
+          "first_ms": 0.341,
+          "repeat_median_ms": 0.225
+        },
+        {
+          "days": 365,
+          "operation": "priority",
+          "bytes": 4116,
+          "first_ms": 0.591,
+          "repeat_median_ms": 0.249
+        },
+        {
+          "days": 365,
+          "operation": "recent_sources",
+          "bytes": 3872,
+          "first_ms": 0.413,
+          "repeat_median_ms": 0.192
+        },
+        {
+          "days": 365,
+          "operation": "specific",
+          "bytes": 366,
+          "first_ms": 0.424,
+          "repeat_median_ms": 0.071
+        },
+        {
+          "days": 365,
+          "operation": "date_and_topic",
+          "bytes": 11962,
+          "first_ms": 15.584,
+          "repeat_median_ms": 14.198
+        },
+        {
+          "days": 365,
+          "operation": "current_state",
+          "bytes": 11488,
+          "first_ms": 1.519,
+          "repeat_median_ms": 0.764
+        },
+        {
+          "days": 365,
+          "operation": "changes",
+          "bytes": 1482,
+          "first_ms": 0.143,
+          "repeat_median_ms": 0.043
+        }
+      ]
+    }
+  ]
+}

@@ -58,3 +58,15 @@ Configure a trusted local MCP client with the Python executable, arguments `["-m
 ## Speaker decisions
 
 Run `python -m memory --db /private/atlas.sqlite speaker-patch /private/decisions.json` to preview a downloaded reader patch. Inspect that file before using the same command with `--apply`. Both commands check session, source ID, capture time, original speaker, exported revision and any intervening local review. A single mismatch rejects the whole patch. Applying records an attributed speaker review, leaves the original text and voice label available and marks affected interpretations stale. A speaker decision cannot mark the spoken words as verified. This operation changes the local graph only. Rebuild your private reader separately to distribute a new snapshot.
+
+## Incremental wiki pages
+
+Each topic and each of its ancestors has a local index of citation pointers. The writer updates these pointers, counts and rankings during ingestion. Opening an older v1 database with the writer upgrades existing references once. Revising a cited sentence retires its cards from current pages until they are written again against the new revision. This projection can link two branches without copying the quotation.
+
+```sh
+python3 -m memory --db "$db" query topics '{"parent":["Life"]}'
+python3 -m memory --db "$db" query wiki '{"topic":["Life","Garden"],"order":"latest","limit":5}'
+python3 -m memory --db "$db" query wiki '{"topic":["Life"],"kind":"action","order":"priority","budget":6000}'
+```
+
+The same tool is available as `atlas_wiki`. Topic pages use the **last** cited event to place each card on the calendar. Use `browse` to find any cited event within a window, or to reconstruct an earlier observation sequence. Topic counts cover all dates. Pages include proposals as well as accepted cards. Read each status explicitly. A current cursor expires at the next write. Pass both `after` and `known` for further pages, and restart if the index changed. [Research and measured costs](../docs/research.md) include how disjoint citations are handled.
