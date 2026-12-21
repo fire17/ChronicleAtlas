@@ -1,6 +1,6 @@
 'use strict';
 // Exercise a single topic across dates and distinguish evidence verification
-// from accepting a suggested decision, using only the scripted demo.
+// from accepting a suggested decision. Inputs are fictional.
 const assert=require('node:assert/strict');
 module.exports=async(browser,pageFor,dir)=>{
   const page=await pageFor(browser,390,844);
@@ -8,6 +8,14 @@ module.exports=async(browser,pageFor,dir)=>{
   const click=k=>act(k).click();
   const pick=i=>el('.scale[data-value="'+i+'"]').click();
   const label=()=>act('calendar').textContent();
+  const inside=async selector=>{
+    const measurements=await el(selector).evaluate(item=>{
+      const frame=item.parentElement.getBoundingClientRect(),box=item.getBoundingClientRect();
+      return {overflow:item.parentElement.scrollWidth>frame.width+2,
+        visible:box.left>=frame.left-1&&box.right<=frame.right+1&&box.left>=0&&box.right<=innerWidth};
+    });
+    assert.deepEqual(measurements,{overflow:true,visible:true},selector+' fully visible within horizontal strip');
+  };
   const count=async(mode,n)=>assert.equal(await el('.daily-stat.'+mode+' bdi').textContent(),String(n));
   for(const lang of ['he','en']){
     const en=lang==='en';
@@ -23,6 +31,7 @@ module.exports=async(browser,pageFor,dir)=>{
     assert.equal(await el('.excerpt .original blockquote').textContent(),'רגע, איזו גרסה?');
     await el('.daily-stat.accepted').click();
     await el('[data-act=kind][data-value=decision]').click();
+    await inside('.filter-choices [data-act=kind].active');
     assert.equal(await el('.excerpt').count(),1);
     assert.equal(await el('.day-kind bdi').textContent(),'1 / 2');
     assert.match(await el('.revision-tools .tag').textContent(),en?/Accepted proposal/:/הצעה אושרה/);
@@ -61,18 +70,43 @@ module.exports=async(browser,pageFor,dir)=>{
     assert.match(await el('dialog .modal-status').textContent(),/does not exist/);
     await el('dialog .dialog-head [data-act=close]').click();
   }
-  await click('today');
-  // A cancelled touch restores the original instant and graph.
-  await el('#dial').evaluate(e=>e.addEventListener('pointerdown',p=>window.gesture=p.pointerId,{once:true}));
-  const box=await el('#dial').boundingBox(),at=await label();
-  await page.mouse.move(box.x+box.width*.5,box.y+box.height*.12);
-  await page.mouse.down();
-  await page.mouse.move(box.x+box.width*.88,box.y+box.height*.5,{steps:6});
-  await page.waitForFunction(name=>document.querySelector('.date').textContent!==name,at);
-  await page.evaluate(()=>document.querySelector('#dial').dispatchEvent(new PointerEvent('pointercancel',{pointerId:window.gesture,bubbles:true})));
-  await page.mouse.up();
-  assert.equal(await label(),at);
-  assert.equal(await el('.total').textContent(),'20');
+  const cancelDial=async total=>{
+    await page.evaluate(()=>scrollTo(0,0));
+    await el('#dial').evaluate(e=>e.addEventListener('pointerdown',p=>window.gesture=p.pointerId,{once:true}));
+    const box=await el('#dial').boundingBox(),at=await label();
+    await page.mouse.move(box.x+box.width*.5,box.y+box.height*.12);
+    await page.mouse.down();
+    await page.mouse.move(box.x+box.width*.88,box.y+box.height*.5,{steps:6});
+    await page.waitForFunction(name=>document.querySelector('.date').textContent!==name,at);
+    await page.evaluate(()=>document.querySelector('#dial').dispatchEvent(new PointerEvent('pointercancel',{pointerId:window.gesture,bubbles:true})));
+    await page.mouse.up();
+    assert.equal(await label(),at);
+    assert.equal(await el('.total').textContent(),String(total));
+  };
+  await click('today');await cancelDial(20);
+  // Six levels exceed a small screen in both directions. Deep links must
+  // reveal the selected label and cancelled gestures must preserve page 2.
+  await page.setViewportSize({width:320,height:844});
+  const branch=['Community garden','Neighborhood exchange','תכנון לפי עונות','חלוקה לקבוצות קטנות','Evening tasks','תורנות השקיה בקיץ'];
+  const lines=Array.from({length:105},(_,i)=>JSON.stringify({id:'demo-'+i,sessionId:'fixture',
+    text:'Generated sample '+i,speaker:'S001',startedAt:Date.UTC(2026,5,18,8,0,i),topics:[branch],kind:'decision'}));
+  await el('nav [data-act="library"]').click();
+  const choose=page.waitForEvent('filechooser');await click('import');
+  await (await choose).setFiles({name:'sample.jsonl',mimeType:'application/jsonl',buffer:Buffer.from(lines.join('\n'))});
+  await page.waitForSelector('.source.file');
+  await el('.excerpt .tags [data-act=branch]').first().click();
+  for(const lang of ['en','he']){
+    if(lang==='he')await click('language');
+    await inside('.crumbs .last');
+    assert.equal(await el('.crumbs .last').getAttribute('aria-label'),branch.at(-1));
+    assert.equal(await el('.crumbs [aria-current=location]').count(),1);
+    await click('older');
+    assert.equal(await el('.paging bdi').textContent(),'101–105');
+    await cancelDial(105);
+    assert.equal(await el('.paging bdi').textContent(),'101–105');
+    await inside('.crumbs .last');
+    await page.screenshot({path:dir+'/deep-branch-'+lang+'.png'});
+  }
   await page.close();
   console.log('Day, nested topic, visible category totals, picker precision, source marks and cancelled dial checks passed.');
 };

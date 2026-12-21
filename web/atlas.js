@@ -500,6 +500,7 @@ function paintCursor(keepPage=false){
   for(const node of document.querySelectorAll('.node[data-path]'))if(!before.has(node.dataset.path))node.classList.add('appearing');
   $('#readings').innerHTML=readings();
   syncReplay();
+  revealSelection();
 }
 function runReplay(){
   if(!replay)return;
@@ -637,6 +638,19 @@ function focusSection(target){
   target.focus({preventScroll:true});
   if(!target.closest('#header,#nav'))target.scrollIntoView({block:'nearest'});
 }
+// Move only the horizontal strip. Navigating a deep branch must not pull the
+// user away from the dial or cause a page jump while replay is running.
+function revealSelection(){
+  function reveal(item){
+    if(!item)return;
+    const strip=item.parentElement;
+    const area=strip.getBoundingClientRect(),box=item.getBoundingClientRect();
+    if(box.left<area.left+5)strip.scrollLeft+=box.left-area.left-5;
+    else if(box.right>area.right-5)strip.scrollLeft+=box.right-area.right+5;
+  }
+  if(topic.length)reveal($('.crumbs button:last-child'));
+  if(pickedKind)reveal($('.filter-choices [data-act="kind"].active'));
+}
 function afterKeyboardRender(previous){
   if(!previous||previous.isConnected||modal.open)return;
   const action=previous.dataset.act;
@@ -677,6 +691,7 @@ function render(){
   }
   syncReplay();
   refreshRealtime();
+  revealSelection();
   afterKeyboardRender(focused);
 }
 function archiveCounters(){
@@ -879,9 +894,12 @@ function chart(){
 }
 function graphPanel(){
   const paths=assignments&&(assignmentMore||assignmentOffset);
-  return '<section class="chart"><div class="chart-tools"><div class="crumbs">'+
-    (topic.length?button('rootTopic',t('הכול','All'),'link')+topic.map((part,i)=>'<span>·</span>'+button('branch',esc(short(part)),i===topic.length-1?'last':'link',attrPath(topic.slice(0,i+1)))).join('')+
-    (related.length?button('clearRelated','+ '+esc(short(related.at(-1)))+icon('close'),'link'):''):
+  return '<section class="chart"><div class="chart-tools"><div class="crumbs'+(related.length?' paired':'')+'">'+
+    (topic.length?button('rootTopic',t('הכול','All'),'link')+topic.map((part,i)=>'<span>·</span>'+
+      button('branch','<bdi>'+esc(short(part))+'</bdi>',i===topic.length-1?'last':'link',attrPath(topic.slice(0,i+1))+
+        ' aria-label="'+esc(part)+'" title="'+esc(part)+'"'+(i===topic.length-1?' aria-current="location"':''))).join('')+
+    (related.length?button('clearRelated','+ <bdi>'+esc(short(related.at(-1)))+'</bdi>'+icon('close'),'link',
+      'aria-label="'+esc(t('הסרת נושא קשור','Remove related topic')+' · '+related.at(-1))+'" title="'+esc(related.at(-1))+'"'):''):
     '<span class="subtle">'+(assignments?t('במרכז קטעים, בענפים שיוכי נושא','Excerpts in center, topic links on branches'):t('בחירת נושא מציגה מקורות','Select a topic to trace its sources'))+'</span>')+'</div>'+
     tool('tree',treeView?'map':'list',treeView?t('מפה','Map'):t('היררכיית נושאים','Topic hierarchy'),'thin')+'</div>'+
     '<div class="sky">'+chart()+'</div><div class="chart-foot"><span>'+icon('layers')+topicTotal()+' '+t('נושאים','topics')+'</span>'+
@@ -1074,9 +1092,9 @@ function filterTags(day){
 }
 function filters(){
   return '<div class="filters">'+tool('filters','prefs',t('מסננים','Filters'),'filter-button'+active(!!(relevance||project||speaker)))+
-    (page==='daily'?'':filterTags(false))+
+    '<div class="filter-choices">'+(page==='daily'?'':filterTags(false))+
     Object.entries({'':t('הכול','All'),...kinds()}).map(([key,label])=>
-      button('kind',label,'chip'+active(pickedKind===key),'data-value="'+key+'" '+flag(pickedKind===key))).join('')+'</div>';
+      button('kind',label,'chip'+active(pickedKind===key),'data-value="'+key+'" '+flag(pickedKind===key))).join('')+'</div></div>';
 }
 function emptyReadings(){
   if(bridgeError)return '<div class="empty">'+icon('transcript')+'<p>'+esc(bridgeError)+'</p></div>';
@@ -2747,7 +2765,8 @@ document.addEventListener('pointerdown',e=>{
   if(!dial||e.button!==0||drag)return;
   pauseReplay();
   const rect=dial.getBoundingClientRect();
-  drag={id:e.pointerId,rect,angle:angle(e,rect),turn:0,steps:0,initial:focus,divisions:dialInfo()[2],whole,liveFollow,changed:false};
+  drag={id:e.pointerId,rect,angle:angle(e,rect),turn:0,steps:0,initial:focus,divisions:dialInfo()[2],
+    whole,liveFollow,windowKey,offset,assignmentOffset,changed:false};
   dial.setPointerCapture(e.pointerId);
 });
 function updateDial(){
@@ -2755,6 +2774,7 @@ function updateDial(){
   if(source==='device'||replay){$('.period').outerHTML=periodHeader();return}
   loadItems();
   $('.chart').outerHTML=graphPanel();$('.period').outerHTML=periodHeader();
+  if(topic.length)revealSelection();
 }
 document.addEventListener('pointermove',e=>{
   if(scrub&&e.pointerId===scrub.id){
@@ -2801,7 +2821,10 @@ for(const type of ['pointerup','pointercancel','lostpointercapture'])document.ad
   }
   if(!drag||e.pointerId!==drag.id)return;
   const changed=drag.changed;
-  if(type!=='pointerup'||!drag.steps){focus=drag.initial;whole=drag.whole;liveFollow=drag.liveFollow}
+  if(type!=='pointerup'||!drag.steps){
+    focus=drag.initial;
+    ({whole,liveFollow,windowKey,offset,assignmentOffset}=drag);
+  }
   drag=null;cancelAnimationFrame(nextFrame);
   if(changed||deferredData)render();
 });

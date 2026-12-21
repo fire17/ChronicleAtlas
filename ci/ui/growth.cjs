@@ -79,6 +79,17 @@ module.exports=async function growth(browser,pageFor,dir){
   for(const width of [768,390,320]){
     await page.setViewportSize({width,height:926});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'replay overflow '+width);
+    if(width<600){
+      const inside=await locator('.replay-controls').evaluate(group=>{
+        const area=group.getBoundingClientRect();
+        return [...group.querySelectorAll('button')].every(button=>{
+          const box=button.getBoundingClientRect();
+          return box.left>=area.left-1&&box.right<=area.right+1&&box.height>=40&&
+            box.width>=(innerWidth>=390||button.id==='play-replay'?44:32)&&button.scrollWidth<=button.clientWidth+1;
+        });
+      });
+      assert.equal(inside,true,'replay control clipping at '+width);
+    }
     if(width===390){await page.evaluate(()=>scrollTo(0,0));await shot('mobile-he')}
   }
   await click('endReplay');
