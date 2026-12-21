@@ -1,7 +1,14 @@
 name: Acoustic attribution
 on:
   push:
-    paths: ['acoustics/**', '!acoustics/separate*.py', '!acoustics/test_separate.py', '!acoustics/corroborate.py', '!acoustics/test_corroborate.py','.github/workflows/acoustics.yml']
+    paths:
+      - 'acoustics/gate*.py'
+      - 'acoustics/projection.py'
+      - 'acoustics/test_projection.py'
+      - 'acoustics/trial.py'
+      - 'acoustics/pair_score.py'
+      - 'speech/reader*.py'
+      - '.github/workflows/acoustics.yml'
   workflow_dispatch:
 permissions: {contents: read}
 jobs:
