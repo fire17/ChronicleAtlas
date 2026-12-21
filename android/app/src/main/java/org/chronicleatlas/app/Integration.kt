@@ -143,6 +143,7 @@ internal object Integration {
                 io.execute { runCatching { queue(ctx,id,grant,0,retryFailed=true) }.onFailure { Capture.error("Cannot process recording") } }
             }
             "sessionSpeakers","speakerRows","labelSpeaker" -> return db(ctx).speakerReview(request)
+            "archiveSearch" -> return ArchiveSearch(ctx,db(ctx).readableDatabase).run(request)
             "rollup" -> return db(ctx).query(request,rollup=true)
             "query","replayIndex" -> return db(ctx).query(request)
             "review" -> return db(ctx).review(request)
