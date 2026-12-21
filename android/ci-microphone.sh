@@ -5,8 +5,8 @@ test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 test ! -e /dev/snd && test ! -e /dev/dsp && test ! -e /dev/audio || exit 1
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 test "$PULSE_SERVER" = "unix:$RUNNER_TEMP/atlas-audio/native"
-test "$(pactl get-default-source)" = atlas_tone
-pactl list short sources | awk '$2 != "atlas_silent.monitor" && $2 != "atlas_tone" {exit 1}'
+test "$(pactl get-default-source)" = atlas_tone.monitor
+pactl list short sources | awk '$2 != "atlas_silent.monitor" && $2 != "atlas_tone.monitor" {exit 1}'
 case "$DURATION" in 120|3600) ;; *) exit 1 ;; esac
 xdpyinfo >/dev/null
 echo "Isolated sound server clients at boot"

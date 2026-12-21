@@ -29,25 +29,28 @@ done
 xdpyinfo >/dev/null
 export PULSE_STATE_PATH="$PULSE_RUNTIME_PATH/state"
 export PULSE_COOKIE="$PULSE_RUNTIME_PATH/cookie"
+# PulseAudio 16's module-sine-source pushes fixed two-second blocks. The emulator needs
+# ~10 ms chunks. Use a dynamic-latency null-sink monitor with an isolated generated source.
 pulseaudio -n --daemonize=yes --exit-idle-time=-1 --fail=yes \
     --load="module-native-protocol-unix socket=$PULSE_RUNTIME_PATH/native" \
     --load="module-null-sink sink_name=atlas_silent rate=48000" \
-    --load="module-sine-source source_name=atlas_tone rate=48000 frequency=997"
+    --load="module-null-sink sink_name=atlas_tone rate=48000 channels=1 norewinds=yes" \
+    --load="module-sine sink=atlas_tone rate=48000 frequency=997"
 export PULSE_SERVER="unix:$PULSE_RUNTIME_PATH/native"
 pactl set-default-sink atlas_silent
-pactl set-default-source atlas_tone
-test "$(pactl get-default-source)" = atlas_tone
-pactl list short sources | awk '$2 != "atlas_silent.monitor" && $2 != "atlas_tone" {exit 1}'
+pactl set-default-source atlas_tone.monitor
+test "$(pactl get-default-source)" = atlas_tone.monitor
+pactl list short sources | awk '$2 != "atlas_silent.monitor" && $2 != "atlas_tone.monitor" {exit 1}'
 {
   echo "DISPLAY=$DISPLAY"
   echo "XAUTHORITY=$XAUTHORITY"
   echo "PULSE_RUNTIME_PATH=$PULSE_RUNTIME_PATH"
   echo "PULSE_COOKIE=$PULSE_COOKIE"
   echo "PULSE_SERVER=$PULSE_SERVER"
-  echo 'PULSE_SOURCE=atlas_tone'
+  echo 'PULSE_SOURCE=atlas_tone.monitor'
   echo 'PULSE_SINK=atlas_silent'
   echo 'QEMU_AUDIO_DRV=pa'
   echo "QEMU_PA_SERVER=$PULSE_SERVER"
-  echo 'QEMU_PA_SOURCE=atlas_tone'
+  echo 'QEMU_PA_SOURCE=atlas_tone.monitor'
   echo 'QEMU_PA_SINK=atlas_silent'
 } >> "$GITHUB_ENV"
