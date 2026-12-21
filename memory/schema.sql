@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS revisions(
     speaker TEXT NOT NULL, replaced INTEGER REFERENCES revisions(seq) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS reviews ON revisions(source,seq DESC);
+CREATE TABLE IF NOT EXISTS turn_labels(
+    revision INTEGER NOT NULL REFERENCES revisions(seq) ON DELETE CASCADE,
+    start_utf16 INTEGER NOT NULL, speaker TEXT NOT NULL,
+    PRIMARY KEY(revision,start_utf16)
+) WITHOUT ROWID;
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(content,uid UNINDEXED,prefix='2 3',tokenize='unicode61 remove_diacritics 2');
 CREATE TABLE IF NOT EXISTS paths(
     id TEXT PRIMARY KEY, label TEXT NOT NULL, parent TEXT REFERENCES paths(id), lineage TEXT NOT NULL UNIQUE

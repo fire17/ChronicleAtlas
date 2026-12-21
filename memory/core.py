@@ -152,8 +152,11 @@ class Atlas:
                             (seq, uid, body, "capture", 0, speaker, None))
             self.db.execute("INSERT INTO search(rowid,content,uid) VALUES(?,?,?)", (seq, body, uid))
             # Device edits are carried as attributed imports. An incoming file cannot verify itself.
-            if body != row["text"] or speaker != (row.get("speaker") or "unknown"):
-                self.review(uid, actor="import", text=row["text"], speaker=row.get("speaker") or "unknown", base=seq)
+            from .turns import device
+            turns=device(row)
+            if body != row["text"] or speaker != (row.get("speaker") or "unknown") or turns:
+                self.review(uid, actor="import", text=row["text"], speaker=row.get("speaker") or "unknown",
+                            speaker_turns=turns,base=seq)
         return uid
 
     def source(self, uid, *, known=MAX, full=False):
@@ -177,7 +180,7 @@ class Atlas:
         JOIN changes c USING(seq) WHERE source=? AND seq<? ORDER BY seq DESC LIMIT ?""",
             (uid, before, min(max(limit, 1), 100)))]
 
-    def review(self, uid, *, actor, base, text=None, speaker=None, verified=False):
+    def review(self, uid, *, actor, base, text=None, speaker=None, verified=False,speaker_turns=None):
         with self.atomic():
             current = self.source(uid)
             if type(base) is not int or current["revision"] != base:
@@ -186,9 +189,17 @@ class Atlas:
                 raise ValueError("Verification must be explicit")
             body = current["text"] if text is None else string(text, 32768)
             voice = current["speaker"] if speaker is None else string(speaker, 128)
+            from .turns import labels,record
+            if speaker_turns is None:
+                speaker_turns=labels(self.db,base)
+                if speaker_turns and (body!=current["text"] or voice!=current["speaker"]):
+                    raise ValueError("Replace or explicitly clear existing speaker turns")
+            elif speaker_turns and speaker is None:
+                voice="unknown"
             seq = self._event("review", uid, current["session"])
             self.db.execute("INSERT INTO revisions VALUES(?,?,?,?,?,?,?)",
                             (seq, uid, body, string(actor, 128), verified, voice, base))
+            record(self.db,seq,body,voice,speaker_turns)
             self.db.execute("INSERT INTO search(rowid,content,uid) VALUES(?,?,?)", (seq, body, uid))
             self.db.execute("""INSERT OR REPLACE INTO dirty SELECT DISTINCT t.path,?
                   FROM topics t JOIN citations c ON c.entry=t.entry WHERE c.source=?""", (seq, uid))

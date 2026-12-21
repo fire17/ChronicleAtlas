@@ -56,7 +56,8 @@ def device_row(graph, row, *, epoch=None):
             or record["start_ms"]!=ms(row["start_ms"]) or record["end_ms"]!=ms(row["end_ms"])
             or record["wall"]!=ms(row["startedAt"])):
             raise ValueError("Resolve local changes or source mismatch before importing")
-        graph.review(uid,actor="device-import",base=base,text=row["text"],
+        from .turns import device
+        graph.review(uid,actor="device-import",base=base,text=row["text"],speaker_turns=device(row),
                      speaker=row.get("speaker") or "unknown",verified=False)
         current=graph.source(uid)
     db.execute("INSERT OR REPLACE INTO device_heads VALUES(?,?,?,?)",
