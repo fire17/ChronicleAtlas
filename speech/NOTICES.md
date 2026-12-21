@@ -1,0 +1,14 @@
+# Speech components and attribution
+
+The worker fetches these model files only on an explicit request. The source repository contains no model binaries, speaker recordings, voice profiles or output transcripts.
+
+| Component | Origin | Terms and notices |
+|---|---|---|
+| Whisper multilingual model weights | [OpenAI Whisper](https://github.com/openai/whisper), CTranslate2 conversion from [SYSTRAN](https://huggingface.co/Systran) | [MIT, OpenAI](licenses/Whisper-MIT.txt) |
+| faster-whisper | [SYSTRAN](https://github.com/SYSTRAN/faster-whisper) | [MIT, SYSTRAN](licenses/Faster-Whisper-MIT.txt) |
+| pyannote segmentation 3.0 | [Upstream model](https://huggingface.co/pyannote/segmentation-3.0), ONNX conversion distributed by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models) | [MIT, CNRS](licenses/Segmentation-MIT.txt) as packaged with the ONNX conversion |
+| WeSpeaker VoxCeleb ResNet34 | [WeSpeaker](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34), ONNX export from [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) | [Apache 2.0](licenses/Apache-2.0.txt) |
+| sherpa-onnx | [k2-fsa](https://github.com/k2-fsa/sherpa-onnx) | [Apache 2.0](licenses/Apache-2.0.txt) |
+| eSpeak NG in CI | [eSpeak NG project](https://github.com/espeak-ng/espeak-ng) | [GPL 3 or later](https://github.com/espeak-ng/espeak-ng/blob/master/COPYING). A separate test command generates synthetic speech on the runner. Its voices and recordings are not distributed. |
+
+The GitHub release paths above are the public conversion releases. The original Hugging Face repositories may have additional access steps for their own downloads. The Python ASR adapter uses the public, immutable converted model revisions in [versions.py](versions.py). Its model set differs from the mobile model pack. The retained segmentation license is from the [upstream conversion script](https://github.com/k2-fsa/sherpa-onnx/blob/master/scripts/pyannote/segmentation/run.sh).

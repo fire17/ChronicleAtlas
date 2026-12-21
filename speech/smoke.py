@@ -13,7 +13,7 @@ from pathlib import Path
 from .adapter import Worker, windows
 from .core import Registry
 from .metrics import attributed_words, diarization, word_error_rate
-from .probes import pause_probe, speaker_probe
+from .probes import pause_probe, speaker_probe, register_probe, pauses, pitch
 
 SCRIPT = [
     ("en-us+m3", "The train arrives at the station in twenty minutes."),
@@ -92,11 +92,12 @@ def main():
             reference = synthesize(path, script)
             audio = np.concatenate([block for _, block in windows(path)])
             report(f"{case}_oracle_separation", speaker_probe(worker, audio, reference))
+            report(f"{case}_pause_pitch", {str(i): pitch(audio[a * 16:b * 16])
+                                          for i, (a, b) in enumerate(pauses(audio))})
             for name, window, threshold, probe in (
                 ("baseline", 12, .50, None),
                 ("long", 24, .50, None),
-                ("strict", 24, .32, None),
-                ("very_strict", 24, .17, None),
+                ("register", 24, .50, register_probe),
                 ("pause", 24, .50, pause_probe),
             ):
                 stats = trial(worker, path, reference, script, window, threshold, probe)
