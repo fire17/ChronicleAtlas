@@ -32,3 +32,11 @@ The [Mobius Labs conversion of multilingual Whisper large-v3-turbo](https://hugg
 ### Two-voice separation
 
 [Alibaba Speech Lab, MossFormer2 SS 16K](https://huggingface.co/alibabasglab/MossFormer2_SS_16K), [ClearerVoice-Studio](https://github.com/modelscope/ClearerVoice-Studio). The optional experiment loads [iazShadow’s dynamic-length ONNX conversion](https://huggingface.co/iazShadow/mossformer2-ss-16k-onnx/tree/291614c7539242b840e9662f18f8b2d551255461), under [Apache 2.0](licenses/Apache-2.0.txt). This is a converted model, with dynamic audio length and adjusted position embedding handling. The worker does not change or distribute its weights.
+
+### Alternative encoders and activity evidence
+
+The optional [encoder comparison](embedding_bench.py) loads the following unmodified ONNX exports into the local runner. No model binaries are redistributed.
+
+- [3D-Speaker CAM++ zh_en common advanced](https://modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced), iic and [3D-Speaker](https://github.com/modelscope/3D-Speaker) contributors. The [publisher metadata](https://www.modelscope.cn/api/v1/models/iic/speech_campplus_sv_zh_en_16k-common_advanced) lists [Apache License 2.0](licenses/Apache-2.0.txt). Conversion from the [sherpa-onnx model release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
+- [TitaNet-S](https://catalog.ngc.nvidia.com/orgs/nvidia/nemo/models/titanet_small/1.19.0), NVIDIA. The NGC model card specifies the [NeMo Toolkit license](https://github.com/NVIDIA/NeMo/blob/v1.19.0/LICENSE), [Apache License 2.0](licenses/Apache-2.0.txt). The [pinned ONNX conversion](https://huggingface.co/csukuangfj/speaker-embedding-models/blob/7829dca2f727a909e19d85983779c16db91a8f98/nemo_en_titanet_small.onnx) supplies a published LFS SHA-256. Its source model version is unspecified by the conversion repository.
+- [Silero VAD](https://github.com/snakers4/silero-vad) from Silero Team, [MIT](https://github.com/snakers4/silero-vad/blob/master/LICENSE), used through the installed [faster-whisper VAD adapter](https://github.com/SYSTRAN/faster-whisper/blob/v1.2.1/faster_whisper/vad.py).
