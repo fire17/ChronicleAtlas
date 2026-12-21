@@ -70,3 +70,16 @@ python3 -m memory --db "$db" query wiki '{"topic":["Life"],"kind":"action","orde
 ```
 
 The same tool is available as `atlas_wiki`. Topic pages use the **last** cited event to place each card on the calendar. Use `browse` to find any cited event within a window, or to reconstruct an earlier observation sequence. Topic counts cover all dates. Pages include proposals as well as accepted cards. Read each status explicitly. A current cursor expires at the next write. Pass both `after` and `known` for further pages, and restart if the index changed. [Research and measured costs](../docs/research.md) include how disjoint citations are handled.
+
+## Ranked discovery and simultaneous speech
+
+Use `query recall` for a lexical shortlist, including selected prefixed forms in Hebrew and Arabic. Set `scope` to `evidence` for transcript matches or `cards` for interpretations, topic labels and projects. The transcript lane suppresses additional starts within 12 seconds of a higher-ranked hit in that session. The card lane excludes stale citations. A successor flag invites checking state at a specific valid time with `browse`. The two lanes search separate indexes. On upgrade, open the database once with the writer to create the card index.
+
+```sh
+python3 -m memory --db "$db" query recall '{"scope":"evidence","query":"garden watering","limit":5}'
+python3 -m memory --db "$db" query recall '{"scope":"cards","query":"irrigation","limit":4}'
+```
+
+The ranked response is a shortlist and can omit relevant results even when it fits the budget. Use `search` for chronological paging and `source` or `entry` to expand the returned pointers.
+
+A database can include `overlap_hypotheses` keyed to original audio digests, cumulative media intervals and model passes. The optional `atlas_overlaps` tool takes a source UID and a local pass name as `model`. It returns only the two tentative channel texts and candidate indices, or abstention reasons. The candidate indices have meaning within their session and extraction run only. The tool never returns separation waveforms or voiceprint vectors. A draft remains outside the evidence text. All generated text is untrusted.

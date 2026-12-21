@@ -12,6 +12,35 @@ class TestWordEvidence(unittest.TestCase):
                                              probabilities=[0],secret="do not return"),dict(text="  Two")])
         self.uid=self.g.ingest(self.row)
 
+    def test_overlap_scope(self):
+        def get(**fields):
+            return query(self.g,"overlaps",dict(uid=self.uid,model="split",**fields))
+        self.assertFalse(get()["available"])
+        self.g.db.executescript("""
+            CREATE TABLE audio_parts(segment TEXT,part INTEGER,digest TEXT);
+            CREATE TABLE overlap_hypotheses(part_source TEXT,pass TEXT,start_ms INTEGER,end_ms INTEGER,
+                draft INTEGER,details TEXT);
+        """)
+        two=self.g.ingest(dict(self.row,session="other"))
+        for uid in [two,self.uid]:
+            self.g.db.execute("INSERT INTO audio_parts VALUES(?,1,'test')",(uid,))
+            for i,mode in enumerate(["abstain","draft","draft"]):
+                data=dict(sha256="test",part=1,startMs=500*i,endMs=500*i+500,status=mode,
+                          channels=[dict(voice=-1,text="speech",feature="hidden"),dict(voice=1,text="talk")])
+                self.g.db.execute("INSERT INTO overlap_hypotheses VALUES(?,?,?,?,?,?)",
+                    (uid,"split",500*i,500*i+500,int(i>0),canonical(data)))
+        page=get(limit=1)
+        self.assertEqual(page["cursor"],1)
+        self.assertNotIn("channels",page["items"][0])
+        answer=get(offset=1)
+        self.assertEqual(len(answer["items"]),1)
+        self.assertIsNone(answer["items"][0]["channels"][0]["candidate"])
+        self.assertFalse(answer["verified"])
+        self.assertNotIn("hidden",canonical(answer))
+        self.g.db.execute("UPDATE audio_parts SET digest='mismatch'")
+        with self.assertRaises(ValueError):
+            get()
+
     def test_slices(self):
         p=query(self.g,"words",dict(uid=self.uid,limit=1))
         self.assertEqual(p["cursor"],1)

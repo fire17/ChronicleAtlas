@@ -121,3 +121,57 @@ def drafts(g,uid,*,model,offset=0,limit=10,budget=12000):
             left-=size
             result["items"].append(item)
         return result
+
+
+def overlaps(g,uid,*,model,offset=0,limit=8,budget=8000):
+    """Read optional two-voice hypotheses overlapping a source, without exposing audio or embeddings."""
+    from contextlib import nullcontext
+    with nullcontext() if g.db.in_transaction else read_frame(g.db):
+        string(model,64)
+        offset=ms(offset)
+        source=g.source(string(uid,128))
+        result=dict(uid=uid,session=source["session"],model=model,type="separated_channel_hypotheses",
+                    verified=False,voice_ids="session_local_candidates",items=[],cursor=None)
+        if not has_table(g.db,"overlap_hypotheses"):
+            result["available"]=False
+            return result
+        result["available"]=True
+        left=max(2048,min(48000,budget))-len(canonical(result).encode())-80
+        limit=max(1,min(32,limit))
+        rows=g.db.execute("""SELECT a.part,a.digest,h.start_ms,h.end_ms,h.draft,h.details
+            FROM overlap_hypotheses h JOIN audio_parts a ON a.segment=h.part_source
+            JOIN sources s ON s.uid=a.segment
+            WHERE s.session=? AND h.pass=? AND h.start_ms<? AND h.end_ms>?
+            ORDER BY h.start_ms,a.part LIMIT ? OFFSET ?""",
+            (source["session"],model,source["end_ms"],source["start_ms"],limit+1,offset))
+        for part,digest,start,end,draft,details in rows:
+            if len(details)>524288:
+                raise ValueError("Invalid separation hypothesis")
+            data=json.loads(details)
+            status="draft" if draft else "abstain"
+            if (data["sha256"]!=digest or data["part"]!=part or data["status"]!=status or
+                not ms(start)<ms(end) or ms(data["endMs"])-ms(data["startMs"])!=end-start):
+                raise ValueError("Invalid media pointer")
+            flags=data.get("flags",[])
+            if type(flags) is not list or len(flags)>32:
+                raise ValueError("Invalid flags")
+            item=dict(part=part,start_ms=start,end_ms=end,status=status,flags=[string(f,128) for f in flags])
+            if draft:
+                a,b=data["channels"]
+                item["channels"]=[]
+                for channel in (a,b):
+                    voice=channel["voice"]
+                    if type(voice) is not int or not -1<=voice<128:
+                        raise ValueError("Invalid voice hypothesis")
+                    text=string(channel["text"],32768,blank=True)
+                    item["channels"].append(dict(candidate=voice if voice>=0 else None,text=text))
+            size=len(canonical(item).encode())+2
+            if len(result["items"])>=limit or (size>left and result["items"]):
+                result["cursor"]=offset+len(result["items"])
+                break
+            if size>left:
+                item=dict(part=part,start_ms=start,end_ms=end,status=status,omitted_for_budget=True)
+                size=len(canonical(item).encode())+2
+            result["items"].append(item)
+            left-=size
+        return result
