@@ -1,0 +1,259 @@
+// Exercise bundled assets, with and without a simulated Android bridge.
+// No microphone, audio, personal data, public network or cloud account used.
+const { chromium }=require('playwright');
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const fs=require('node:fs');
+const { pathToFileURL }=require('node:url');
+
+const home=pathToFileURL(path.resolve('web/index.html')).href;
+const dir='web-previews';
+const problems=[];
+const date18=()=>new Date(2026,5,18,9,4,0).getTime();
+const act=(page,key)=>page.locator('[data-act="'+key+'"]').first();
+const click=(page,key)=>act(page,key).click();
+const nav=(page,key)=>page.locator('nav [data-act="'+key+'"]').click();
+const dialogClick=(page,key)=>page.locator('dialog [data-act="'+key+'"]').click();
+const assertText=async(page,selector,regex)=>assert.match((await page.locator(selector).first().textContent())||'',regex);
+
+async function pageFor(browser,width,height=890,bridge=false) {
+  const page=await browser.newPage({viewport:{width,height},timezoneId:'Asia/Jerusalem',reducedMotion:'reduce'});
+  page.setDefaultTimeout(6000);
+  page.on('pageerror',e=>problems.push(e.message));
+  page.on('console',m=>{ if(m.type()==='error')problems.push(m.text()) });
+  page.on('request',r=>{if(!r.url().startsWith('file:'))problems.push('Unexpected request to '+r.url())});
+  page.on('requestfailed',r=>problems.push('Failed to load '+r.url()));
+  if(bridge)await page.addInitScript(fakeNative);
+  await page.goto(home);
+  await page.waitForSelector('#dial');
+  return page;
+}
+async function checkGeometry(page,name){
+  const metrics=await page.evaluate(()=>{
+    const box=selector=>document.querySelector(selector).getBoundingClientRect();
+    const headerHeight=box('header').height;
+    const nav=box('nav');
+    const overlap=(a,b)=>Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*
+      Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
+    const colliding=[...document.querySelectorAll('header button')].filter(b=>overlap(nav,b.getBoundingClientRect())>1).map(el=>el.textContent);
+    const onScreen=[...document.querySelectorAll('header button, nav button, #dial, .steps, .date, .scales')].every(el=>{
+      const b=el.getBoundingClientRect();
+      return b.left>=-1&&b.right<=window.innerWidth+1;
+    });
+    return {
+      width:innerWidth,content:document.documentElement.scrollWidth,colliding,
+      onScreen,headerHeight,dialWidth:box('#dial').width,
+      activeNav:document.querySelector('nav .active')?.textContent,
+      heading:document.querySelector('.date')?.textContent
+    };
+  });
+  console.log(name,JSON.stringify(metrics));
+  assert.ok(metrics.content<=metrics.width+1,name+' horizontal overflow');
+  assert.ok(metrics.onScreen,name+' offscreen controls');
+  assert.equal(metrics.colliding.length,0,name+' nav overlaps '+metrics.colliding.join('/'));
+  assert.ok(metrics.dialWidth>=142,name+' undersized dial');
+  await page.screenshot({path:path.join(dir,name+'.png'),animations:'disabled'});
+}
+async function responsive(browser){
+  const page=await pageFor(browser,390,844);
+  for (const [width,height] of [[320,672],[390,844],[760,1024],[768,1024],[1051,840],[1440,960]]){
+    await page.setViewportSize({width,height});
+    await checkGeometry(page,'he-'+width);
+    await click(page,'language');
+    assert.equal(await page.locator('html').getAttribute('dir'),'ltr');
+    await checkGeometry(page,'en-'+width);
+    await click(page,'language');
+  }
+  await page.close();
+}
+
+async function demo(browser){
+  const page=await pageFor(browser,390,844);
+  assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
+  assert.equal(await page.locator('.total').textContent(),'20');
+  await assertText(page,'.source-label',/בדיונית/);
+  const source=await page.locator('blockquote').first().textContent();
+  await click(page,'language');
+  assert.equal(await page.locator('blockquote').first().textContent(),source);
+  await assertText(page,'.source-label',/Fictional/);
+  await assertText(page,'.synthesis',/Derived summary/);
+  const anchor=await act(page,'calendar').textContent();
+  await click(page,'prev');
+  assert.notEqual(await act(page,'calendar').textContent(),anchor);
+  await click(page,'next');
+  assert.equal(await act(page,'calendar').textContent(),anchor);
+  await click(page,'cumulative');
+  assert.ok(Number(await page.locator('.total').textContent())>20);
+  await click(page,'cumulative');
+  const box=await page.locator('#dial').boundingBox();
+  const cx=box.x+box.width/2,cy=box.y+box.height/2,r=box.width*.40;
+  await page.mouse.move(cx,cy-r);
+  await page.mouse.down();
+  for(let i=1;i<=12;i++){
+    const a=i*Math.PI/24;await page.mouse.move(cx+r*Math.sin(a),cy-r*Math.cos(a));
+  }
+  await page.mouse.up();
+  assert.notEqual(await act(page,'calendar').textContent(),anchor,'dial drag changed day');
+  await click(page,'today');
+  await page.locator('#dial').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.notEqual(await act(page,'calendar').textContent(),anchor,'dial keys changed day');
+  await click(page,'today');
+  for (let i of [4,3,2,1,0]){
+    await page.locator('[data-act="scale"][data-value="'+i+'"]').click();
+    assert.equal(await page.locator('.scale.active').getAttribute('data-value'),String(i));
+  }
+  assert.equal(await page.locator('.total').textContent(),'2');
+  await assertText(page,'.meta',/Overlap/);
+  await click(page,'today');
+  await page.locator('.node[aria-label^="Studio"]').click();
+  assert.ok(Number(await page.locator('.total').textContent())<20);
+  await assertText(page,'.crumbs',/Studio/);
+  await click(page,'tree');
+  await assertText(page,'.tree',/Concept/);
+  await page.locator('.tree-link').filter({hasText:'Concept'}).first().click();
+  await assertText(page,'.crumbs',/Concept/);
+  await click(page,'rootTopic');
+  await click(page,'tree');
+  await click(page,'calendar');
+  await page.fill('#date','2026-06-17');
+  await page.locator('#picker button').click();
+  await assertText(page,'.date',/17/);
+  await click(page,'today');
+  await nav(page,'transcript');
+  await click(page,'search');
+  await page.fill('#search-input','gold');
+  await page.locator('#search button').click();
+  assert.equal(await page.locator('.excerpt').count(),1);
+  await assertText(page,'blockquote',/gold/);
+  await click(page,'inspect');
+  await assertText(page,'dialog',/sample-/);
+  await dialogClick(page,'focusMinute');
+  assert.equal(await page.locator('.scale.active').getAttribute('data-value'),'0');
+  await click(page,'today');
+  await page.locator('[data-act="kind"][data-value="action"]').click();
+  await assertText(page,'.synthesis',/Proposed action/);
+  await click(page,'filters');
+  await page.selectOption('#relevance','0.9');
+  await page.locator('#filter button.primary').click();
+  assert.ok(await page.locator('.filter-button.active').isVisible());
+  await page.screenshot({path:path.join(dir,'transcript-filter.png')});
+  await nav(page,'record');await assertText(page,'dialog',/never uses your microphone/);
+  await dialogClick(page,'close');
+  await nav(page,'library');
+  const chooser=page.waitForEvent('filechooser');await click(page,'import');
+  const text='<img src=x onerror=alert("x")>\n  Exact   text.  ';
+  const row={id:'fixture',sessionId:'fake-session',startedAt:date18(),text,verified:false,
+    summary:'A proposal',speaker:'S001',kind:'action',topics:[['Imported','Detail']],overlap:true};
+  await (await chooser).setFiles({name:'demo.jsonl',mimeType:'application/jsonl',buffer:Buffer.from(JSON.stringify(row)+'\n')});
+  await page.waitForSelector('.source.file');
+  assert.equal(await page.locator('blockquote').first().textContent(),text,'verbatim line preserved including whitespace');
+  assert.equal(await page.locator('img').count(),0,'HTML escaped literally');
+  await assertText(page,'.source-label',/unverified/);
+  await assertText(page,'.synthesis',/Proposed action/);
+  await click(page,'source');await dialogClick(page,'forget');
+  assert.equal(await page.locator('.total').textContent(),'20');
+  await page.close();
+}
+
+function fakeNative(){
+  const now=new Date();now.setHours(9,0,0,0);
+  const id='native-test',start=+now;
+  const rows=Array.from({length:208},(_,i)=>({
+    id:'r'+i,sessionId:id,startedAt:start+i*1000,endAt:start+i*1000+700,offsetMs:i*900,
+    kind:'action',speaker:'S001',text:i===207?'':'Example '+i,verified:false,
+    model:'test-model',topics:[['Local','Review']],overlap:i===207
+  })).reverse();
+  let recordings=[{id,startedAt:start,durationMs:210000,endedAt:start+211000,segments:9,bytes:400000,status:'completed'}];
+  let state={status:'idle',retentionDays:0,savedMs:0,freeBytes:1e9,level:.4};
+  let engine={state:'absent',pending:0};
+  const notify=()=>setTimeout(()=>window.atlasEvent({type:'changed'}),25);
+  window.calls=[];
+  window.AtlasNative={call(raw){
+    const r=JSON.parse(raw),res={ok:true};
+    if(r.action!=='state')window.calls.push(r);
+    switch(r.action){
+      case 'state':return JSON.stringify({...res,...state});
+      case 'list':res.sessions=recordings;break;
+      case 'query':{
+        const subset=rows.filter(i=>i.startedAt>=r.from&&i.startedAt<r.to&&(!r.q||i.text.includes(r.q)));
+        res.items=subset.slice(r.offset,r.offset+r.limit);res.more=r.offset+r.limit<subset.length;break;
+      }
+      case 'engine':Object.assign(res,engine);break;
+      case 'installEngine':engine.state='ready';break;
+      case 'removeEngine':engine.state='absent';break;
+      case 'settings':state.retentionDays=r.retentionDays;break;
+      case 'start':
+        if(!r.consent)throw Error('No consent');
+        setTimeout(()=>{state={...state,status:'recording',id:'new',elapsedMs:13000,savedMs:10000,muted:true};notify()},50);
+        break;
+      case 'pause':state.status='paused';notify();break;
+      case 'resume':state.status='recording';notify();break;
+      case 'stop':state.status='idle';state.id=null;notify();break;
+      case 'play':state.playback={id:r.id,offsetMs:r.offsetMs,playing:true};break;
+      case 'pausePlayback':if(state.playback)state.playback.playing=false;break;
+      case 'export':case 'exportEvidence':case 'importEvidence':case 'process':break;
+      case 'delete':recordings=[];break;
+      default:throw Error('Unexpected action '+r.action);
+    }
+    return JSON.stringify(res);
+  }};
+}
+async function nativeBridge(browser){
+  const page=await pageFor(browser,390,844,true);
+  await click(page,'language');
+  await assertText(page,'.source',/On device/);
+  assert.equal(await page.locator('.total').textContent(),'100');
+  await click(page,'older');await click(page,'older');
+  assert.equal(await page.locator('.total').textContent(),'8');
+  assert.equal(await page.locator('.paging [data-act="older"]').first().isDisabled(),true);
+  await click(page,'newer');await click(page,'newer');
+  assert.equal(await page.locator('.total').textContent(),'100');
+  await click(page,'showAll');
+  await assertText(page,'.excerpt:last-child',/Speech detected without a transcript/);
+  await assertText(page,'.excerpt:last-child',/Overlap/);
+  await click(page,'listen');
+  assert.equal(await page.evaluate(()=>window.calls.find(c=>c.action==='play').offsetMs),108*900);
+  assert.equal(await page.evaluate(()=>window.atlasBack()),true);
+  await nav(page,'record');
+  assert.equal(await page.evaluate(()=>window.calls.some(c=>c.action==='start')),false);
+  await dialogClick(page,'start');
+  await page.waitForSelector('#saved');
+  await assertText(page,'#saved',/00:00:10/);
+  await assertText(page,'#silence',/No microphone signal/);
+  await page.screenshot({path:path.join(dir,'simulated-recording.png')});
+  await dialogClick(page,'pause');await dialogClick(page,'resume');await dialogClick(page,'stop');
+  await page.waitForSelector('.session');
+  await nav(page,'prefs');
+  await page.locator('[data-act="retention"][data-value="7"]').click();
+  await dialogClick(page,'retain7');
+  assert.equal(await page.locator('[data-act="retention"].active').getAttribute('data-value'),'7');
+  await click(page,'install');await dialogClick(page,'installEngine');
+  await assertText(page,'#engine',/Ready/);
+  await nav(page,'library');
+  await click(page,'sessionTranscript');await assertText(page,'.filters',/One recording/);
+  await nav(page,'library');
+  for(const key of ['process','export','exportEvidence','importEvidence']){
+    await click(page,'sessionTools');await dialogClick(page,key);
+  }
+  await click(page,'sessionTools');await dialogClick(page,'removeSession');
+  assert.equal(await page.evaluate(()=>window.calls.some(c=>c.action==='delete')),false);
+  await dialogClick(page,'delete');
+  assert.equal(await page.locator('.session').count(),0);
+  const calls=await page.evaluate(()=>window.calls.map(c=>c.action));
+  for(const key of ['settings','installEngine','pause','resume','stop','delete','export','process','importEvidence','exportEvidence','pausePlayback'])
+    assert.ok(calls.includes(key),key);
+  await page.close();
+}
+
+(async()=>{
+  fs.mkdirSync(dir,{recursive:true});
+  const browser=await chromium.launch();
+  try {
+    await Promise.allSettled([responsive(browser),demo(browser),nativeBridge(browser)]).then(results=>{
+      for(const r of results)if(r.status==='rejected')problems.push(r.reason.stack);
+    });
+    assert.deepEqual(problems,[]);
+    console.log('All layout, interaction and simulated bridge checks passed.');
+  }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
