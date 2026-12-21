@@ -7,8 +7,8 @@ on:
       study:
         description: Study to run
         type: choice
-        default: epochs
-        options: [epochs, integrated, handoff, packets, budget, overlap, streaming, baseline]
+        default: brief
+        options: [brief, epochs, integrated, handoff, packets, budget, overlap, streaming, baseline]
 permissions: {contents: read}
 jobs:
   identity:
@@ -41,8 +41,10 @@ jobs:
           else
             abi="$(find "$dir" -type f -name 'libnemo_speech_asr_c.so*' -print -quit)"
             test -f "$abi"
-            module="speech.room_epochs"
-            if [[ "$STUDY" == "integrated" ]]; then
+            module="speech.room_brief"
+            if [[ "$STUDY" == "epochs" ]]; then
+              module="speech.room_epochs"
+            elif [[ "$STUDY" == "integrated" ]]; then
               module="speech.app_trial"
             elif [[ "$STUDY" == "handoff" ]]; then
               module="speech.room_handoff"
