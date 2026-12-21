@@ -56,6 +56,11 @@ class MicrophoneTest {
     private var recreated = 0
     private var previews = 0
     private var nonzero = 0
+    private var mutedAt = -1L
+    private var mutedEntries = 0
+    private var mutedClears = 0
+    private var mutedChecks = 0
+    private var longestMuteMs = 0L
     private var largestSyncLag = 0L
     private var lastProgress = 0L
     private var lastCursor = 0L
@@ -72,6 +77,9 @@ class MicrophoneTest {
             .put("lockedMediaMs",mediaWhileLocked+sleepingAudio).put("recreated",recreated)
             .put("elapsedMs",Capture.elapsedMs).put("savedMs",Capture.savedMs)
             .put("signalChecks",previews).put("signalDetected",nonzero)
+            .put("mutedEntries",mutedEntries).put("mutedClears",mutedClears)
+            .put("mutedChecks",mutedChecks).put("longestObservedMuteMs",longestMuteMs)
+            .put("mutedInLastPoll",mutedAt >= 0L)
             .put("maxSyncLagMs",largestSyncLag).put("cpuMs",Process.getElapsedCpuTime()-cpu)
             .put("heapBytes",runtime.totalMemory()-runtime.freeMemory())
             .put("nativeHeapBytes",Debug.getNativeHeapAllocatedSize()).put("freeBytes",ctx.filesDir.usableSpace)
@@ -173,7 +181,16 @@ class MicrophoneTest {
             check(now()-lastProgress < 15_000) { "No durable recording progress" }
             speech?.poll(id,locked)
             previews++
-            if (Capture.level > 0.06 && !Capture.muted) nonzero++
+            val muted = Capture.muted
+            if (muted) {
+                mutedChecks++
+                if (mutedAt < 0L) { mutedAt = elapsed(); mutedEntries++ }
+                longestMuteMs = maxOf(longestMuteMs,elapsed()-mutedAt)
+            } else if (mutedAt >= 0L) {
+                mutedClears++
+                mutedAt = -1L
+            }
+            if (Capture.level > 0.06 && !muted) nonzero++
             largestSyncLag = maxOf(largestSyncLag,Capture.elapsedMs-saved)
             if (elapsed() >= nextReport) {
                 check(foreground()) { "Foreground notification missing" }
@@ -279,7 +296,7 @@ class MicrophoneTest {
         val seconds = args.getString("micSeconds")?.toLong() ?: error("Missing duration")
         if (source == "synthetic-english") {
             val period = checkNotNull(args.getString("micWindow")).toInt()
-            speech = LockedInference(ctx,seconds,period)
+            speech = LockedInference(ctx,seconds,period,args.getString("micReview") == "true")
         } else check(seconds in setOf(120L,3600L,14_400L))
         check(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
         check(!guard.isDeviceSecure && InputFactory.synthetic == null && Archive.list(ctx).length() == 0)
@@ -294,6 +311,10 @@ class MicrophoneTest {
             speech?.let { analysis ->
                 analysis.prepare()
                 until("model installation",480_000) { analysis.ready() }
+                if (analysis.review) {
+                    analysis.prepareReview()
+                    until("acoustic model installation",420_000) { analysis.reviewReady() }
+                }
                 report("installed")
             }
             check(evaluate("JSON.parse(AtlasNative.call(JSON.stringify({action:'start'}))).ok") == "false")
@@ -363,7 +384,9 @@ class MicrophoneTest {
             else {
                 check(values.getInt("lockedCompletions") > 0 && values.getInt("lockedEvidenceRows") > 0)
                 check(values.getInt("signalPairsMatched") == values.getInt("signalPairs"))
-                check(values.getJSONObject("scores").getInt("matchedTokens") > 0)
+                val scores = values.getJSONObject("scores")
+                check(scores.getInt("matchedTokens") > 0)
+                if (analyzer.review) check(scores.getInt("reviewedRows") > 0)
             }
             report("passed",values)
         } finally {

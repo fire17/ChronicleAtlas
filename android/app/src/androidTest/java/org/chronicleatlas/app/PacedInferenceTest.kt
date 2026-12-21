@@ -183,7 +183,8 @@ class PacedInferenceTest {
 
     /** Score across rows and rollovers, checking exact word provenance where available. */
     private fun compare(id: String, pcm: PacedPcm, parts: List<Segment>): JSONObject {
-        val score = PacedScores(pcm.windows,pcm.stride,pcm.lead,pcm.split,cadence == "fixed30")
+        val score = PacedScores(pcm.windows,pcm.stride,pcm.lead,pcm.split,cadence == "fixed30",
+            fixtureSamples=pcm.length,windows=parts.map { it.offsetMs until it.offsetMs+it.durationMs })
         db.rawQuery("SELECT payload FROM evidence WHERE s=? ORDER BY pos",arrayOf(id)).use { cursor ->
             while (cursor.moveToNext()) {
                 val item = JSONObject(cursor.getString(0))

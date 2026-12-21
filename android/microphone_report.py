@@ -75,6 +75,8 @@ def reduce_rows(events, device):
         "maxObservedIntervalMs": max((wall for wall, _ in intervals), default=None),
         "decodedHz": span(frequencies),
         "signalWarnings": final.get("signalWarnings"),
+        "observedMuteWarning": {key: final.get(key) for key in (
+            "mutedEntries", "mutedClears", "mutedChecks", "longestObservedMuteMs", "mutedInLastPoll")},
         "signalChecks": checks,
         "signalDetectedFraction": ratio(final.get("signalDetected"), checks),
         "zeroPacketFraction": ratio(signal.get("zeroPacketSamples"), signal.get("inputSamples")),
@@ -84,6 +86,7 @@ def reduce_rows(events, device):
                                                 signal.get("policyObservedSamples")),
         "activeProcessCpuFraction": None,
         "appPssKiB": span(pss),
+        "acousticProcessPssKiB": span(nonempty(device, "acousticPssKiB")),
         "appPssMedianByQuarterKiB": quarters(pss),
         "javaHeapBytes": span(nonempty(active, "heapBytes")),
         "nativeHeapBytes": span(nonempty(active, "nativeHeapBytes")),
@@ -95,7 +98,7 @@ def reduce_rows(events, device):
     }
     if "windowSeconds" in final:
         overview["lockedSpeech"] = {key: final.get(key) for key in (
-            "windowSeconds", "completedLive", "completedSegments", "doneThroughMs",
+            "reviewRequested", "reviewFallback", "windowSeconds", "completedLive", "completedSegments", "doneThroughMs",
             "lockedCompletions", "lockedEvidenceRows", "maxPending", "maxPendingMediaMs",
             "completionP50Ms", "completionP95Ms", "observedPollGapMaxMs", "drainMs",
             "peakNativeHeapBytes", "signalPairs", "signalPairsMatched", "firstPairStartMs",
@@ -124,6 +127,7 @@ if __name__ == "__main__":
     print("The Android app and instrumentation share a process. PSS includes shared memory proportionally.")
     if "lockedSpeech" in summary:
         print("Each pair repeats the same synthetic English speech every 30 seconds through the emulator.")
+        print("Process CPU is measured only for the main app. The optional acoustic service is separate.")
         print("Silence between pairs is intentional. Saved audio is compared in 20 ms RMS envelopes.")
         print("The observed queue counters and synthetic token scores do not measure real conversation accuracy.")
     else:

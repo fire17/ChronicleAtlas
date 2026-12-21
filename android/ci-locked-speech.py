@@ -31,7 +31,7 @@ def main():
 
     # The instrumentation publishes this empty request only once AudioRecord is running.
     # A line-oriented log reader could miss the event if one of the pipes buffers status lines.
-    deadline = time.monotonic() + 600
+    deadline = time.monotonic() + 1020
     while time.monotonic() < deadline:
         ready = subprocess.run(["adb", "shell", "run-as", "org.chronicleatlas.app",
                                 "ls", "cache/atlas-voice-request"],

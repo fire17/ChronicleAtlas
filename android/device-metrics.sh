@@ -70,6 +70,10 @@ def collect(stage):
         pss = re.search(r"TOTAL PSS:\s*(\d+)", proc)
         rss = re.search(r"TOTAL RSS:\s*(\d+)", proc)
         row.update(appPssKiB=int(pss[1]) if pss else None, appRssKiB=int(rss[1]) if rss else None)
+    if os.getenv("MIC_REVIEW") == "true":
+        proc = shell("dumpsys meminfo org.chronicleatlas.app:acoustics")
+        pss = re.search(r"TOTAL PSS:\s*(\d+)", proc)
+        row["acousticPssKiB"] = int(pss[1]) if pss else None
     print(json.dumps(row, separators=(",", ":")), flush=True)
 
 collect("start")

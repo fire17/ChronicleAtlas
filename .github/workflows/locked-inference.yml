@@ -1,5 +1,5 @@
 name: Android locked speech inference
-run-name: Capture ${{ inputs.seconds }} seconds of locked synthetic speech at ${{ inputs.rate }} Hz and ${{ inputs.window }} second windows
+run-name: Capture ${{ inputs.seconds }} seconds of locked synthetic speech at ${{ inputs.rate }} Hz and ${{ inputs.window }} second windows (review ${{ inputs.review }})
 on:
   workflow_dispatch:
     inputs:
@@ -21,16 +21,21 @@ on:
         options: ['auto','48000','44100']
         required: true
         default: 'auto'
+      review:
+        description: Include the optional acoustic service and its separate model
+        type: boolean
+        default: false
 permissions: {contents: read}
 concurrency:
-  group: locked-speech-api33-${{ inputs.window }}-${{ inputs.rate }}-${{ github.ref }}
+  group: locked-speech-api33-${{ inputs.review }}-${{ inputs.window }}-${{ inputs.rate }}-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   device:
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 125
     env:
       MIC_SOURCE_KIND: synthetic-english
+      MIC_REVIEW: ${{ inputs.review }}
       WINDOW: ${{ inputs.window }}
       MIC_RATE: ${{ inputs.rate }}
       DURATION: ${{ inputs.seconds }}
@@ -48,6 +53,9 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Generate the fixed English clip pair in the CI debug variant
         run: bash android/ci-voice-fixture.sh
+      - name: Stage the acoustic runtime for the emulator ABI
+        if: inputs.review == true
+        run: bash ci/review-runtime.sh x86_64
       - name: Build debug and test APKs before starting the emulator
         run: |
           set -eo pipefail

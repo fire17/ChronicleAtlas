@@ -70,6 +70,41 @@ class PacedScoresTest {
         check(result.getInt("matchedClipStarts") == 4 && result.getInt("clipStartDeltaP95Ms") == 0)
     }
 
+    @Test fun omissionInsertionAndAdjacentRepeatAreDistinguished() {
+        val score = PacedScores(1,720000L,6000,96000L,true)
+        score.add(item("We $first",480,3500),0)
+        score.add(item("I will bring some water for",3900,7000,"S002"),0)
+        val result = score.summary()
+        val edits = result.getJSONObject("edits")
+        check(result.getInt("tokenEdits") == 2 && edits.getInt("insertions") == 1)
+        check(edits.getInt("omissions") == 1 && edits.getInt("substitutions") == 0)
+        check(edits.getInt("adjacentDuplicateInsertions") == 1 && edits.getInt("closingOmissions") == 1)
+        check(result.getInt("clipStartsEarly200Ms") == 1)
+    }
+
+    @Test fun lateOpeningAndSubstitutionDoNotCreateOmissions() {
+        val score = PacedScores(1,720000L,6000,96000L,true)
+        score.add(item("They should meet in the park on Saturday morning.",250,3400),0)
+        score.add(item(second,4900,7250,"S002").put("acousticReview",true),0)
+        val result = score.summary()
+        val edits = result.getJSONObject("edits")
+        check(edits.getInt("openingSubstitutions") == 1 && edits.getInt("omissions") == 0)
+        check(result.getInt("clipStartsLate200Ms") == 1 && result.getInt("reviewedRows") == 1)
+    }
+
+    @Test fun duplicatesDetectedOnlyInEntirelyInactiveWindows() {
+        val score = PacedScores(1,720000L,6000,96000L,true,fixtureSamples=180000,
+            windows=listOf(0L until 10000L,10000L until 20000L,20000L until 30000L))
+        score.add(item(first,250,3400),0)
+        score.add(item(second,4250,7000,"S002"),0)
+        score.add(item("We should meet",12999,13800,"unknown").put("reviewFallback",true),1)
+        val result = score.summary()
+        val silence = result.getJSONObject("silence")
+        check(silence.getInt("silentWindows") == 2 && silence.getInt("silentWindowsWithWords") == 1)
+        check(silence.getInt("silentWindowTokens") == 3 && silence.getInt("silentWindowsRepeatingPriorTrigram") == 1)
+        check(result.getInt("fallbackRows") == 1)
+    }
+
     @Test fun labelSwapCostsOneRepeatedPairUnderSingleSessionAssignment() {
         val score = PacedScores(2,720000L,6000,96000L,false)
         score.add(item(first,250,3300),0)

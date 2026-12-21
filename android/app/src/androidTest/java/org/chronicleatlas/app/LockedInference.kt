@@ -15,12 +15,14 @@ import kotlin.math.sqrt
  * Observes the production analysis queue on a disposable emulator. The empty marker tells
  * the isolated PulseAudio controller when to start generating speech. No microphone replacement.
  */
-internal class LockedInference(private val ctx: Context, private val seconds: Long, val period: Int) {
+internal class LockedInference(private val ctx: Context, private val seconds: Long, val period: Int,
+                               val review: Boolean) {
     private val request = File(ctx.cacheDir,"atlas-voice-request")
     private val database get() = Integration.db(ctx).readableDatabase
     private val pending = mutableMapOf<Long,Long>()
     private val latencies = mutableListOf<Long>()
     private var through = 0L
+    private var reviewFallback = false
     private var peakPending = 0
     private var peakPendingMs = 0L
     private var pollGap = 0L
@@ -47,6 +49,20 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
         val status = call("engine").getString("state")
         check(status != "error")
         return status == "ready"
+    }
+
+    fun prepareReview() {
+        check(review && ReviewPack.supported(ctx))
+        val request = JSONObject().put("action","installReview").put("consent",true)
+        check(Integration.call(checkNotNull(Capture.screen.get()),request)?.getBoolean("ok") == true)
+    }
+
+    fun reviewReady(): Boolean {
+        val status = call("engine")
+        val state = status.getString("reviewState")
+        check(state != "error" && state != "absent")
+        reviewFallback = reviewFallback || status.optBoolean("reviewFallback")
+        return state == "ready"
     }
 
     fun signal() { check(request.createNewFile()) }
@@ -101,7 +117,7 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
 
     fun drained(id: String, parts: List<Segment>, totalMs: Long): Boolean {
         poll(id,false)
-        check(ready())
+        check(ready() && (!review || reviewReady()))
         if (latencies.size != parts.size || through != totalMs || pending.isNotEmpty()) return false
         drainMs = now()-stopped
         return true
@@ -109,6 +125,7 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
 
     fun status(target: JSONObject) {
         fun p(q: Double) = if (latencies.isEmpty()) -1L else latencies.sorted()[ceil(q*latencies.size).toInt()-1]
+        target.put("reviewRequested",review).put("reviewFallback",reviewFallback)
         target.put("windowSeconds",period).put("doneThroughMs",through).put("completedSegments",latencies.size)
             .put("completedLive",if (stopped == 0L) latencies.size else liveCompletions)
             .put("lockedCompletions",lockedCompletions).put("lockedEvidenceRows",lockedEvidence)
@@ -180,7 +197,9 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
         val offsets = anchors(parts,target)
         if (target.getInt("signalPairsMatched") < offsets.size) return
         val split = ctx.assets.open("pace.split").bufferedReader().use { it.readText().trim().toLong() }
-        val scores = PacedScores(offsets.size,30L*Adts.RATE,0,split,true,offsets)
+        val samples = ctx.assets.open("pace.pcm").use { it.readBytes().size/2 }
+        val scores = PacedScores(offsets.size,30L*Adts.RATE,0,split,true,offsets,samples,
+            parts.map { it.offsetMs until it.offsetMs+it.durationMs })
         database.rawQuery("SELECT payload FROM evidence WHERE s=? ORDER BY pos",arrayOf(id)).use { rows ->
             while (rows.moveToNext()) {
                 val item = JSONObject(rows.getString(0))
