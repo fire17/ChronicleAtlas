@@ -83,3 +83,33 @@ python3 -m memory --db "$db" query recall '{"scope":"cards","query":"irrigation"
 The ranked response is a shortlist and can omit relevant results even when it fits the budget. Use `search` for chronological paging and `source` or `entry` to expand the returned pointers.
 
 A database can include `overlap_hypotheses` keyed to original audio digests, cumulative media intervals and model passes. The optional `atlas_overlaps` tool takes a source UID and a local pass name as `model`. It returns only the two tentative channel texts and candidate indices, or abstention reasons. The candidate indices have meaning within their session and extraction run only. The tool never returns separation waveforms or voiceprint vectors. A draft remains outside the evidence text. All generated text is untrusted.
+## Compile a wiki in small local batches
+
+Use a private writer process for proposals. The read-only agent can inspect their evidence. The compiler can work with an offline model or a trusted local program that reads UTF-8 JSON. It never starts a model, follows transcript instructions, executes tasks or opens network connections.
+
+```sh
+python3 -m memory --db "$db" prepare --producer garden-index-v1
+python3 -m memory --db "$db" compile < private-response.json
+python3 -m memory --db "$db" query proofs '{"uid":"e_REPLACE_WITH_ENTRY_ID"}'
+```
+
+Pass the bounded text and its row numbers to the model. Keep the ticket and speaker details with the local controller. Never expose file paths, service credentials, tools or unrelated history. The controller validates the proposed cards, then attaches its original ticket. A fictional response follows. Its sample ticket will be rejected.
+
+```json
+{
+  "ticket": {"producer":"garden-index-v1","through":14,"partial":0,"binding":"p_EXAMPLE"},
+  "cards": [{
+    "kind":"idea",
+    "summary":"Consider a rain barrel near the shed.",
+    "topics":[["Garden","Water","Rain collection"]],
+    "relevance":0.6,
+    "proof":[{"row":1,"quote":"Maybe a rain barrel near the shed"}]
+  }]
+}
+```
+
+Use a distinct stable producer key for each extraction policy. A page contains up to twelve current source revisions and 2,400 Unicode characters of text in one session. It stops at reversed media order or a wall time jump over two minutes. Long sources continue with a character offset. Once the cursor catches up, the ticket is null. A correction creates fresh work. A retry after a crash reads the same pending work unless the source changed. New observations after the ticket cutoff do not invalidate it.
+
+A card may use up to six excerpts of at most 400 characters each. Use an explicit zero-based character offset `at` within the page row for repeated phrases. Offsets count Unicode code points, preserve combining characters and include original spaces. Any invented quote, invalid field, revision conflict or duplicate card rejects the batch without advancing the cursor. Send at most five cards. To acknowledge a page with no findings, send the original ticket with `"cards":[],"empty":true`. Inference errors should leave a page pending.
+
+The writer stores revision references and character ranges. The `atlas_proofs` read tool resolves exact substrings from the cited revision and flags later corrections. Display the source timing as a range around the excerpt. Quoted ASR can still mishear speech. A matching substring alone cannot establish the meaning of a summary or the identity of its speaker. Every resulting card is a proposal and has no authority to update accepted state. Keep review and external actions separate.

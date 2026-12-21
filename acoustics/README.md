@@ -25,3 +25,20 @@ Per-set median SI-SDR gain ranged from 15.53 to 17.17 dB for the calibrated clea
 The trials fetch only the explicitly selected, byte-pinned exports into runner scratch storage. [Clean export](https://huggingface.co/welcomyou/convtasnet-libri2mix-16k-onnx) and [noisy export](https://huggingface.co/iamdgarcia/ConvTasNet_Libri2Mix_sepnoisy_16k-onnx) use Joris Cosentino's Libri2Mix Conv-TasNet models and list CC BY-SA 4.0 for their weights. The larger candidate is an [ONNX export](https://huggingface.co/iazShadow/mossformer2-ss-16k-onnx) of [ClearerVoice MossFormer2](https://github.com/modelscope/ClearerVoice-Studio). The repository and phone package do not include these weights.
 
 The next test must use room acoustics, near-silence, short interjections and mismatched speaker counts. A local [overlap reader](../portable/overlaps.md) exposes provisional channel text alongside links to the original mixture. It has no access to separated waveforms.
+## What happens during a short interruption
+
+[Eight target conditions](https://github.com/fire17/ChronicleAtlas/actions/runs/50747079218) vary the target source inside a longer speech context. Four reader sets provide 40 mixtures per condition with simulated early reflections and added noise. The labels below are channel assignments on 80 opportunities per condition. Late, long, filtered, short and replacement contain two target speakers. Alternating, gap and single are separate negative controls. Neither generated reverberation nor a fixed test roster represents a real meeting.
+
+In the replacement condition an enrolled speaker talks before and after the target but another speaker takes over inside it. The full-window method made 30 wrong calls in 31 assignments. Comparing energy and leakage locally still yielded 28 wrong calls in 29 assignments. Do not attach a name to an overlapping word based only on the context.
+
+[Rechecking identity **inside** the target](https://github.com/fire17/ChronicleAtlas/actions/runs/50748052098) compares both CAM++ and TitaNet over two aligned views. The strict crop requires the same 0.43 cosine and 0.105 margin as the longer window. The relaxed crop uses 0.32 and 0.06. Both require the long-window result and the local acoustic checks to agree. The same examples informed the change.
+
+| Condition | Context alone, correct / wrong | Strict crop, correct / wrong | Relaxed crop, correct / wrong |
+| --- | ---: | ---: | ---: |
+| Later speaker enters | 44 / 0 | 4 / 0 | 15 / 0 |
+| Continuous mixture | 40 / 0 | 9 / 0 | 24 / 0 |
+| Quieter filtered 600 ms | 33 / 1 | 1 / 0 | 6 / 0 |
+| Short 400 ms | 29 / 5 | 0 / 0 | 1 / 0 |
+| Replacement 1.1 s | 1 / 30 | 1 / 0 | 1 / 0 |
+
+This leaves only 15 or 47 assignments among 400 opportunities. The relaxed crop still gave a simultaneous pair to one of 40 alternating controls. Neither crop claimed the missing identity during the 40 gap controls, compared with 13 such errors before the local checks. Report misses together with false links. Keep experimental identities out of quotations.

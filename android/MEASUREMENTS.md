@@ -75,6 +75,28 @@ A [new 10-second review run](https://github.com/fire17/ChronicleAtlas/actions/ru
 **Speaker merging is unresolved.** The recognizer used one anonymous label across both synthetic voices. Consistency is the maximum number of exactly matched tokens explained by one fixed one-to-one assignment of anonymous labels to the two source voices. It is a diagnostic for this source. It cannot establish identity, diarization error on human speech or accuracy across languages. Exact text also coexisted with large onset errors. Evidence should remain unverified until a person checks the source.
 
 
+## Fixed and quiet-boundary experiments
+
+The [eight-cell phase study](https://github.com/fire17/ChronicleAtlas/actions/runs/50748270905) encoded one 344.064-second synthetic stream, split it into equal cells of 1,008 packets, then re-used identical AAC bytes for each policy. Each cell contained the same two English phrases at a different position. Forced resets in silence kept the phase comparisons separate. Each condition had 128 reference tokens. The early policy searched for a quiet boundary in the final part of the window. Activity counts use the continuous AAC decode and require activity on both flanks. Each flank must have at least one 20 ms block at or above 184 PCM16 RMS units within the stated margin.
+
+| Policy | Segments | Cuts inside pair | Active within 20 / 100 ms | Insert / omit / substitute | Edits | Elapsed / process CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| Fixed 10 s | 40 | 4 | 2 / 3 | 2 / 5 / 5 | 12 | 84.70 / 56.18 s |
+| Early 10 s | 48 | 4 | 0 / 0 | 0 / 0 / 0 | 0 | 46.41 / 42.49 s |
+| Fixed 30 s | 16 | 3 | 2 / 2 | 1 / 5 / 4 | 10 | 46.49 / 56.63 s |
+| Early 30 s | 16 | 3 | 0 / 0 | 0 / 0 / 0 | 0 | 45.57 / 55.37 s |
+
+All 22 token edits occurred in the five cells with a cut crossing decoded activity within 100 ms. No condition produced words in fully silent windows or matching word sequences repeated across a cut. Some clip opening errors still exceeded 1.1 seconds. Each policy ran once in the listed order on one host. The first test can include cold-start overhead. This single repeated pair cannot establish a general speed or quality gain.
+
+The [decoder-only study](https://github.com/fire17/ChronicleAtlas/actions/runs/50748874008) compared independent AAC decoder starts to continuous decoding at the same media positions. It discarded exactly 1,024 decoded 24 kHz samples per prior packet. Relative RMS error below covers the first 100 ms on the right of cuts with decoded energy in that interval. These waveform values measure startup mismatch before resampling or inference.
+
+| Profile | Right-active / measured | Zero prior packets | One prior packet | Two prior packets |
+|---|---:|---:|---:|---:|
+| Fixed 10 s | 3 / 32 | 19.974% | 1.646% | 1.725% |
+| Fixed 30 s | 2 / 8 | 69.138% | 0.385% | 0.372% |
+
+All 48 early-policy cuts in this study were inactive on the right. Each matched the continuous reference exactly in the first 100 ms. The two independent experiments both observed a 2,048-sample delay (85.33 ms) between submitted PCM and continuous AAC decode, with normalized correlation of 0.997 or higher in all eight copies. Each produced 8,064 output packets from 8,064 submitted PCM frames. The fixture ends in deliberate silence, so separate non-silent end markers are needed to determine whether speech can be lost at stop.
+
 ## Inference queue
 
 The [initial WorkManager handoff test](https://github.com/fire17/ChronicleAtlas/actions/runs/50745607520) delivered 20,000 wake requests from eight threads in 54 ms while the first worker was held. The largest sampled number of unfinished workers and the largest observed history length for the unique job were both one. A single insert after a worker released the app queue, while WorkManager still reported the worker as running, drained without another input event. A committed row without a wake drained after a force-stop and relaunch. A fourth pending row stayed unprocessed after disabling the engine. This revision covered rows already committed to the ledger. Subsequent tests also hold the SQLite writer during recording and interrupt before that step.

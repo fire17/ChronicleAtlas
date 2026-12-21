@@ -13,6 +13,7 @@ Record long conversations on Android. Browse the day by turning a time dial, fol
 | Task | Where to begin |
 | --- | --- |
 | Record and recover audio | [Phone guide](android/README.md) including retention, checkpoints and limitations |
+| Preview live Hebrew words | Install the optional [Hebrew pack](speech/NOTICES.md#optional-hebrew-language-pack) in a preview with the review runtime. Open the live words screen and enable temporary captions. Switching language models is manual. |
 | Analyze a local file or recording archive | [Desktop speech worker](speech/README.md) with model options and an offline path |
 | Review a timeline without a server | [Portable viewer](portable/README.md) with local media lookup and graph replay |
 | Retain corrections, browse branches and ask an agent for changes | [SQLite memory, JSON and read-only MCP](memory/README.md) |
