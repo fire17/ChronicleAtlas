@@ -23,6 +23,10 @@ Use the same labeled reference audio, placement and level for all candidate comp
 | Force-stop | Interrupt while the timer advances between seals, then reopen | Recording silently restarts, closed segments disappear or an unfinished row looks complete |
 | Low storage | Use a disposable test profile near the reserve threshold | Start succeeds below the reserve or the library loses older sessions |
 | Retention | Choose one day, record, change to unlimited and wait for the next maintenance after expiry | A later setting silently changes an older recording, or analysis remains queryable after deletion |
+| Folder consent | Cancel the picker. Then accept a new, private, empty folder with existing recordings unchecked | A cancelled grant initiates copying, or a prior inactive recording appears |
+| Folder copy and retrieval | Pause, resume and stop a synthetic recording. Copy the provider session folder to a separate device. Compare the reconstructed ZIP's audio and both clocks with the manual timeline export | Receipt and byte counts disagree, checksums fail, the pause is lost or media changes |
+| Interrupted provider | Disconnect using a test volume after audio creation and interrupt the app. Restore access, reopen and retry | A partial write shows as verified or an earlier external file is removed or overwritten |
+| Folder revocation | Revoke the persisted folder permission, then disable backup. Check that no further writes begin. Delete the local session | Background copying continues after disable or the app removes an existing external copy |
 | Sustained load | Compare identical microphone sessions with analysis enabled and disabled | Analysis starves the writer, memory grows without bound or queue progress is misreported |
 
 ## Metrics
