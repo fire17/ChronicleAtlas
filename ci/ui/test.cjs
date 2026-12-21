@@ -340,6 +340,12 @@ function fakeNative(){
   let recordings=[{id,startedAt:start,durationMs:210000,endedAt:start+211000,segments:9,bytes:400000,status:'interrupted',recovered:true,stopReason:'process_loss',signalWarnings:2,routeChanges:1}];
   let state={status:'idle',retentionDays:0,segmentSeconds:30,bitrateKbps:48,savedMs:0,freeBytes:1e9,level:.4};
   let engine={state:'absent',pending:0};
+  window.reviewPack=(status,fallback=false,base=engine.state)=>{
+    Object.assign(engine,{state:base,reviewAvailable:true,reviewState:status,reviewFallback:fallback});
+    if(fallback)rows.find(r=>r.id==='r108').reviewFallback=true;
+    if(status==='ready')rows.find(r=>r.id==='r109').acousticReview=true;
+    window.atlasEvent({type:'engine'});
+  };
   let backup={state:'off'};
   let restore={state:'idle'};
   window.restoreTransition=(fields,emit=true)=>{
@@ -487,6 +493,10 @@ function fakeNative(){
       }
       case 'installEngine':engine.state='ready';break;
       case 'removeEngine':engine.state='absent';break;
+      case 'installReview':
+        if(!engine.reviewAvailable||engine.state!=='ready'||r.consent!==true)throw Error('Review consent required');
+        engine.reviewState='loading';engine.reviewFallback=false;break;
+      case 'removeReview':engine.reviewState='absent';engine.reviewFallback=false;break;
       case 'settings':
         for(const k of ['retentionDays','segmentSeconds','bitrateKbps'])if(Object.hasOwn(r,k))state[k]=r[k];
         break;
@@ -505,6 +515,7 @@ function fakeNative(){
         setTimeout(()=>window.atlasEvent({type:'integrity',id:r.id,report:{
           state:first?'partial':'structure_only',segments:9,checkedDigests:0,bytes:400000,durationMs:210000,gaps:1,
           inputSignal:{sampleRate:24000,inputSamples:240000,zeroPacketSamples:24000,longestZeroSamples:18000,
+            ...(!first?{sourceRatesHz:[48000,44100],convertedSamples:216000}:{}),
             policyObservedSamples:first?0:120000,policySilencedSamples:first?0:30000,runs:2,checkpointOnly:first},
           corruptSegments:0,preservedFragments:1,routeChanges:1,signalWarnings:2,stopReason:'process_loss'
         }}),40);
@@ -746,6 +757,52 @@ async function replayBridge(browser){
   console.log('Native history projection passed with simultaneous rows, shared topics, scoped voices, paging, cancellation and fallback.');
 }
 
+async function reviewBridge(browser){
+  const page=await pageFor(browser,360,800,true);
+  const update=(...args)=>page.evaluate(args=>window.reviewPack(...args),args);
+  const calls=action=>page.evaluate(action=>window.calls.filter(r=>r.action===action),action);
+  await nav(page,'prefs');
+  assert.equal(await page.locator('#review-engine').count(),0,'unsupported hosts hide the optional experiment');
+  await update('absent');
+  await assertText(page,'#review-engine',/תחילה יש להתקין את מנוע התמלול/);
+  assert.equal(await act(page,'offerReview').count(),0);
+  await click(page,'install');await dialogClick(page,'installEngine');
+  await click(page,'offerReview');
+  await assertText(page,'dialog',/NVIDIA Nemotron-3-Diarization Q8.*107 MB.*Hugging Face/);
+  await page.screenshot({path:dir+'/review-opt-in-he.png'});
+  await dialogClick(page,'close');
+  assert.deepEqual(await calls('installReview'),[]);
+  await click(page,'language');
+  await click(page,'offerReview');
+  await update('absent',false,'absent');
+  await dialogClick(page,'installReview');
+  assert.deepEqual(await calls('installReview'),[],'stale offer does not start a download');
+  await update('absent',false,'ready');
+  await click(page,'offerReview');
+  await assertText(page,'dialog',/locally on new segments.*cannot prove identity.*memory.*heat.*delay transcription.*Standard analysis/);
+  await dialogClick(page,'installReview');
+  assert.deepEqual(await calls('installReview'),[{action:'installReview',consent:true}]);
+  await assertText(page,'#review-engine',/Preparing.*Cancel and remove/);
+  await click(page,'stopReview');await dialogClick(page,'removeReview');
+  await assertText(page,'#review-engine',/Not installed/);
+  await update('error',true);await assertText(page,'#review-engine',/Error.*Review failed.*Standard analysis/);
+  await click(page,'offerReview');await dialogClick(page,'installReview');
+  await update('ready');await assertText(page,'#review-engine',/Ready.*Remove speaker review/);
+  await click(page,'remove');await assertText(page,'dialog',/speaker review pack will also be removed/);
+  await dialogClick(page,'close');
+  await click(page,'stopReview');await dialogClick(page,'removeReview');
+  assert.equal((await calls('removeReview')).length,2);
+  await nav(page,'map');
+  await assertText(page,'.excerpt .review-fallback',/Standard voice analysis only/);
+  await click(page,'inspect');
+  await assertText(page,'dialog .review-fallback',/unavailable for this excerpt.*cannot prove identity/);
+  await dialogClick(page,'close');
+  await page.locator('.excerpt [data-act=inspect]').nth(1).click();
+  await assertText(page,'dialog',/Experimental speaker review ran.*hypothesis/);
+  await page.close();
+  console.log('Optional speaker review opt-in, cancellation, error, fallback and source labels passed.');
+}
+
 async function nativeBridge(browser){
   const page=await pageFor(browser,390,844,true);
   await click(page,'language');
@@ -882,6 +939,7 @@ async function nativeBridge(browser){
   await dialogClick(page,'audit');
   await page.waitForFunction(()=>document.querySelector('dialog .audit')?.textContent.includes('structure checked only'));
   await assertText(page,'dialog .input-signal',/observed samples25\.0%/);
+  await assertText(page,'dialog .input-signal',/AudioRecord output rates48 · 44\.1 kHz.*Samples converted to 24 kHz216000.*hardware rate is unknown/);
   assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.action==='auditRecording').length),2);
   await dialogClick(page,'close');
   await require('./names.cjs')(page,dir);
@@ -902,7 +960,7 @@ async function nativeBridge(browser){
   fs.mkdirSync(dir,{recursive:true});
   const browser=await chromium.launch();
   try {
-    await Promise.allSettled([responsive(browser),demo(browser),keyboardUI(browser),nativeBridge(browser),restoreBridge(browser),replayBridge(browser),
+    await Promise.allSettled([responsive(browser),demo(browser),keyboardUI(browser),nativeBridge(browser),restoreBridge(browser),replayBridge(browser),reviewBridge(browser),
       require('./growth.cjs')(browser,pageFor,dir)]).then(results=>{
       for(const r of results)if(r.status==='rejected')problems.push(r.reason.stack);
     });

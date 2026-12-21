@@ -134,7 +134,7 @@ const validItem=item=>item&&typeof item.text==='string'&&Number.isFinite(item.st
    ['speaker','summary','language','project','kind','model','classification','originalText','decision','originalSpeaker','attribution'].every(k=>item[k]==null||typeof item[k]==='string')&&
    (item.revision==null||Number.isSafeInteger(item.revision))&&
    ['offsetMs','endAt','confidence','relevance'].every(k=>item[k]==null||Number.isFinite(item[k]))&&
-   ['verified','overlap'].every(k=>item[k]==null||typeof item[k]==='boolean')&&
+   ['verified','overlap','reviewFallback','acousticReview'].every(k=>item[k]==null||typeof item[k]==='boolean')&&
    Array.isArray(item.topics)&&item.topics.every(path=>Array.isArray(path)&&path.every(label=>typeof label==='string'));
 const voiceKey=i=>source==='demo'?i.speaker:JSON.stringify([i.sessionId,i.speaker||'unknown']);
 function voiceName(i){
@@ -988,6 +988,14 @@ function decisionTag(row){
   if(row.decision==='rejected')return '<span class="tag warn">'+t('נדחה','Rejected')+'</span>';
   return '';
 }
+function fallbackLabel(row,details=false){
+  if(details&&row.acousticReview===true&&row.reviewFallback!==true)
+    return '<p>'+t('בוצעה בדיקת קולות ניסיונית נוספת. השיוך נשאר השערה.','Experimental speaker review ran. Attribution remains a hypothesis.')+'</p>';
+  if(row.reviewFallback!==true)return '';
+  return details?'<p class="review-fallback">'+t('הבדיקה הנוספת לא הייתה זמינה לקטע זה. שיוך הקול מבוסס על הניתוח הרגיל בלבד ואינו מוכיח זהות.',
+    'Speaker review was unavailable for this excerpt. Standard analysis was used. It cannot prove identity.')+'</p>':
+    '<span class="tag warn review-fallback">'+t('ניתוח קולי רגיל בלבד','Standard voice analysis only')+'</span>';
+}
 function reviewButtons(row,index){
   if(archive)return '<div class="revision-tools"><a href="#e-'+row.anchor+'" dir="ltr" class="anchor">#e-'+row.anchor+'</a>'+
     decisionTag(row)+(row.part!=null?'<small>'+t('חלק','Part')+' <bdi>'+esc(row.part)+'</bdi></small>':'')+
@@ -1007,6 +1015,7 @@ function evidence(row,index){
     '<strong><bdi>'+esc(voiceName(row))+'</bdi></strong>'+
     (row.attribution==='user_label'?'<span class="tag">'+t('כינוי ידני','User label')+'</span>':uncertain?'<span class="tag warn">'+t('שיוך משוער','Voice hypothesis')+'</span>':'')+
     (row.overlap?'<span class="tag warn">'+t('חפיפה','Overlap')+'</span>':'')+
+    fallbackLabel(row)+
     (source==='device'&&session&&!recording()?tool('listen','play',t('האזנה למקור','Play source'),'tiny','data-index="'+index+'"'):'')+'</div>'+
     sourceLine(row)+
     (typeof row.originalText==='string'&&row.originalText!==row.text?
@@ -1055,15 +1064,20 @@ function inputSignalPanel(info){
   const line=(name,value)=>'<div><dt>'+name+'</dt><dd><bdi>'+value+'</bdi></dd></div>';
   const reported=positive(info.policyObservedSamples)&&info.policyObservedSamples<=info.inputSamples&&
     portion(info.policySilencedSamples,info.policyObservedSamples);
+  const rates=Array.isArray(info.sourceRatesHz)?[...new Set(info.sourceRatesHz.filter(positive))].slice(0,6):[];
+  const converted=Number.isSafeInteger(info.convertedSamples)&&info.convertedSamples>=0;
   const sec=info.longestZeroSamples/info.sampleRate;
   return '<details class="input-signal"><summary>'+t('אות מהמיקרופון','Microphone input')+'</summary><dl>'+
     line(t('דגימות במנות שכולן אפס','Samples in all-zero packets'),pct(info.zeroPacketSamples,info.inputSamples))+
     line(t('רצף האפסים הארוך ביותר','Longest zero run'),(sec>0&&sec<.01?'&lt;0.01':sec.toFixed(2))+' s')+
     line(t('השתקה לפי Android, מתוך הדגימות שנצפו','Android silencing among observed samples'),
       reported?pct(info.policySilencedSamples,info.policyObservedSamples):t('לא נמדד','Unavailable'))+
-    (positive(info.runs)?line(t('רצפי הקלטה','Capture runs'),info.runs):'')+'</dl>'+
+    (positive(info.runs)?line(t('רצפי הקלטה','Capture runs'),info.runs):'')+
+    (rates.length?line(t('קצבי הפלט של AudioRecord','AudioRecord output rates'),rates.map(r=>r/1000).join(' · ')+' kHz'):'')+
+    (converted?line(t('דגימות שהומרו ל־24 kHz','Samples converted to 24 kHz'),info.convertedSamples):'')+'</dl>'+
     '<small>'+(info.checkpointOnly?t('הנתונים עד נקודת השמירה האחרונה בלבד. ','Data through the last checkpoint only. '):'')+
-    t('שקט דיגיטלי עשוי להיות מכוון. המדידה מתייחסת לקלט שהתקבל במכשיר.','Digital silence may be intentional. These measurements describe the received microphone input.')+'</small></details>';
+    t('שקט דיגיטלי עשוי להיות מכוון. המדידה מתייחסת לקלט שהתקבל במכשיר.','Digital silence may be intentional. These measurements describe the received microphone input.')+
+    (rates.length?' '+t('הקצבים מדווחים על ידי Android. קצב החומרה בפועל אינו ידוע.', 'Android reports these rates. The physical hardware rate is unknown.'):'')+'</small></details>';
 }
 function auditPanel(id){
   const report=audits.get(id);
@@ -1162,7 +1176,35 @@ function enginePanel(){
   return '<div id="engine"><p role="status">'+esc(names[engine.state]||engine.state)+' · '+(engine.pending||0)+' '+t('בהמתנה','queued')+
     (engine.message?' · '+esc(engine.message):'')+'</p><div class="actions">'+
     (engine.state==='absent'||engine.state==='error'?button('install',t('הורדה למכשיר','Download to phone'),'soft'):'')+
-    (engine.state==='ready'||engine.state==='error'?button('remove',t('הסרת המודלים','Remove models'),'soft danger'):'')+'</div></div>';
+    (engine.state==='ready'||engine.state==='error'?button('remove',t('הסרת המודלים','Remove models'),'soft danger'):'')+'</div>'+
+    reviewEnginePanel(names)+'</div>';
+}
+function reviewDescription(){
+  return '<p><bdi dir="ltr">NVIDIA Nemotron-3-Diarization Q8</bdi> · '+
+    t('הורדה של כ־107 MB מ־Hugging Face.','Download about 107 MB from Hugging Face.')+'</p>'+
+    '<p>'+t('בדיקה ניסיונית של חלוקת הדיבור בין קולות במקטעים חדשים, במכשיר בלבד. היא אינה מוכיחה זהות. העיבוד הנוסף עלול לצרוך יותר זיכרון, לחמם את המכשיר ולעכב את התמלול. במקרה של כשל יתבצע ניתוח רגיל.',
+      'Experimental speaker review runs locally on new segments. It cannot prove identity. It may use more memory, increase heat and delay transcription. Standard analysis takes over if review fails.')+'</p>';
+}
+function reviewEnginePanel(names){
+  if(engine.reviewAvailable!==true)return '';
+  const state=engine.reviewState||'absent',mainReady=engine.state==='ready';
+  const canInstall=state==='absent'||state==='error';
+  return '<section id="review-engine" aria-labelledby="review-heading"><h3 id="review-heading">'+
+    t('בדיקת קולות נוספת','Additional speaker review')+'</h3>'+reviewDescription()+
+    '<p role="status">'+esc(names[state]||names.error)+
+    (engine.reviewFallback===true?'<span class="review-fallback"> · '+t('הבדיקה כשלה. נעשה שימוש בניתוח הרגיל.','Review failed. Standard analysis was used.')+'</span>':'')+
+    (!mainReady&&canInstall?' · '+t('תחילה יש להתקין את מנוע התמלול.','Install the speech engine first.'):'')+'</p>'+
+    '<div class="actions">'+(mainReady&&canInstall?button('offerReview',t('התקנת בדיקת קולות','Install speaker review'),'soft'):'')+
+    (state==='absent'?'':button('stopReview',state==='loading'?t('ביטול והסרה','Cancel and remove'):
+      t('הסרת בדיקת הקולות','Remove speaker review'),'soft danger'))+'</div></section>';
+}
+function reviewEngineAction(install){
+  if(!native||engine.reviewAvailable!==true)return;
+  if(install&&engine.state!=='ready')return;
+  popup(install?'review-consent':'review-removal',install?t('הוספת בדיקת קולות','Add speaker review'):t('הסרת בדיקת הקולות','Remove speaker review'),
+    (install?reviewDescription():'<p>'+t('כל הורדה פעילה של החבילה תבוטל וקובצי הבדיקה הנוספת יוסרו.','Any active speaker review download will be cancelled and the review files removed.')+'</p>')+
+    '<div class="actions">'+(install?button('installReview',t('אישור והורדה','Confirm download'),'primary'):
+      button('removeReview',t('הסרה','Remove'),'danger solid'))+button('close',t('ביטול','Cancel'),'soft')+'</div>');
 }
 function backupStatus(){
   const result=call('backupStatus',{},true);
@@ -1498,7 +1540,7 @@ function evidenceDialog(row){
       (archive?'<a href="#e-'+row.anchor+'" class="anchor" dir="ltr">#e-'+row.anchor+'</a>':'')+'</div>'+
     excerptTime(row.startedAt,row.endAt)+
     '<p><bdi>'+esc(voiceName(row))+'</bdi> '+wordLabel(row.attribution)+(row.overlap&&row.attribution!=='overlap'?' · '+t('חפיפה','Overlap'):'')+'</p>'+
-    candidates(row.candidates)+wordDetails(row,idx)+
+    fallbackLabel(row,true)+candidates(row.candidates)+wordDetails(row,idx)+
     (source!=='demo'?'<p>'+t('שיוך קול משוער בתוך ההקלטה הזאת בלבד. המספר אינו מזהה אדם בהקלטות אחרות.','Voice labels are estimates within this recording. The same number in another recording need not be the same person.')+'</p>':'')+
     (row.model?'<small>'+t('מודל או מקור','Model or source')+'</small><code>'+esc(row.model)+'</code>':'')+
     (Number.isFinite(row.offsetMs)?'<small>'+t('היסט שמע','Media offset')+'</small><code>'+withMs(row.offsetMs)+'</code>':'')+
@@ -1888,8 +1930,22 @@ function click(target){
       return;
     case 'disableBackup':case 'retryBackup':close();call(action);refreshBackup();return;
     case 'install':ask(t('התקנת מודלים','Install models'),t('הורדה מ־GitHub ומ־Hugging Face, כ־191 MB.','Download about 191 MB from GitHub and Hugging Face.'),t('הורדה','Download'),'installEngine');return;
-    case 'remove':ask(t('הסרת מודלים','Remove models'),t('תמלול נוסף ידרוש הורדה מחדש.','More processing will require another download.'),t('הסרה','Remove'),'removeEngine',true);return;
+    case 'remove':ask(t('הסרת מודלים','Remove models'),t('תמלול נוסף ידרוש הורדה מחדש.','More processing will require another download.')+
+      (engine.reviewAvailable===true&&engine.reviewState!=='absent'?' '+t('גם חבילת בדיקת הקולות תוסר.','The speaker review pack will also be removed.'):''),
+      t('הסרה','Remove'),'removeEngine',true);return;
     case 'installEngine':case 'removeEngine':close();call(action);refresh(true);return;
+    case 'offerReview':case 'stopReview':reviewEngineAction(action==='offerReview');return;
+    case 'installReview':case 'removeReview':{
+      const install=action==='installReview';
+      if(!native||dialogMode!==(install?'review-consent':'review-removal'))return;
+      const current=call('engine',{},true);
+      close();
+      if(!current.ok||current.reviewAvailable!==true||
+        (install&&(current.state!=='ready'||!['absent','error'].includes(current.reviewState)))){
+        toast(t('הגדרות התמלול השתנו. בדקו שוב לפני ההתקנה.','Speech settings changed. Review them before continuing.'));
+      }else call(action,install?{consent:true}:{});
+      refresh(true);return;
+    }
     default:
       if(action.startsWith('retain')){close();call('settings',{retentionDays:Number(action.slice(6))});refresh(true)}
       return;
@@ -2077,9 +2133,14 @@ if(native){
   },350);
   setInterval(()=>{
     if(document.hidden)return;
-    if(page==='prefs'&&engine.state==='loading'){
-      const next=call('engine',{},true);if(next.ok)engine=next;
-      if($('#engine'))$('#engine').outerHTML=enginePanel();
+    if(page==='prefs'&&(engine.state==='loading'||engine.reviewAvailable===true&&engine.reviewState==='loading')){
+      const next=call('engine',{},true);
+      if(next.ok&&JSON.stringify(next)!==JSON.stringify(engine)){
+        const focused=modal.open?null:document.querySelector('#engine :focus-visible');
+        engine=next;
+        if($('#engine'))$('#engine').outerHTML=enginePanel();
+        afterKeyboardRender(focused);
+      }
     }
     if(!recording()&&!awaitingStart&&dialogMode!=='player')refresh();
   },5000);

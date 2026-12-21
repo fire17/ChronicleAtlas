@@ -562,6 +562,11 @@ audio{max-width:100%}
 .restore-origin{padding:10px 13px;margin-block:13px;border-inline-start:2px solid #ffb392;background:#302824;border-radius:6px;font-size:14px;line-height:1.5}
 .restore-origin small{display:block;margin-top:4px;color:#ffceb9}
 .restore-origin p{margin:8px 0 0;font-size:14px}
+#review-engine{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+#review-engine h3{font-size:16px;margin:0;color:var(--gold)}
+#review-engine p{margin:9px 0 13px}
+#review-engine p[role="status"]{color:var(--mint)}
+#review-engine .review-fallback,dialog .review-fallback{color:#ffb392}
 
 /* Keyboard shortcuts are visible while their controls have keyboard focus. */
 .skip,.key-hint{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
