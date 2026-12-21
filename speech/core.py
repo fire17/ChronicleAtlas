@@ -63,7 +63,7 @@ class Registry:
     """Bounded speaker prototypes per session. No name or cross-session inference."""
 
     def __init__(self, profiles=(), *, link=.50, novel=.34, margin=.10, capacity=48, distinct=.55):
-        if not (-1 <= novel <= link <= 1 and 0 <= margin <= 2 and 1 <= capacity <= 512):
+        if not (-1 <= novel <= link <= 1 and 0 <= margin <= 2 and -1 <= distinct <= 1 and 1 <= capacity <= 512):
             raise ValueError("invalid thresholds or capacity")
         if len(profiles) > capacity:
             raise ValueError("too many speaker profiles")

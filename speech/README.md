@@ -1,0 +1,64 @@
+# Local speech worker
+
+This optional Python worker reads an exported recording. The phone can continue recording while a different machine processes completed audio. There is no cloud endpoint or automatic audio upload. User recordings belong outside this repository.
+
+## Run privately
+
+Use Python 3.11 in a private environment. Install dependencies once, download a selected model, then process audio offline. The cache is under `$XDG_CACHE_HOME/chronicle-atlas` or `~/.cache/chronicle-atlas`. Override it with `--cache /private/path`. Pinned model files and their sizes are listed in [versions.py](versions.py) and [models.py](models.py). See [attribution and terms](NOTICES.md).
+
+```sh
+python -m pip install -r speech/requirements.txt
+python -m speech fetch --model small
+umask 077
+python -m speech transcribe /private/Chronicle-EXAMPLE.aac --model small \
+  --turns /private/turns.jsonl > /private/transcript.jsonl
+```
+
+* For other filenames pass `--session EXAMPLE`. Input supports local AAC/ADTS, WAV, M4A, MP4, FLAC, MP3, OGG, Opus and WebM. A stereo signal is mixed down to mono.
+* Defaults use two CPU threads, int8 and multilingual Whisper small. Use `--model tiny` for quick compatibility checks, `base` for a lighter model or `large-v3` on capable hardware. Fetch that same size first. CUDA requires a compatible local CTranslate2 environment. Add `--allow-download` to explicitly permit model fetching during a run.
+* The model transcribes speech in its original language. Automatic language detection is attempted for each window and decoder segment. Force a single language with `--language he`, `ar` or `en`. Mixed-language word boundaries and language hints can be wrong.
+* The default 24-second block looks for a quieter cut in its final two seconds. `--window` accepts 10 to 30 seconds. Playback offsets advance by decoded samples. Pauses absent from concatenated audio cannot be inferred. A window cut can split a word.
+* Every window emits UTF-8 JSONL on stdout. `--turns` optionally saves overlapping speech regions to a new file including regions without recognized words. No voice templates are saved by default. To reduce idle memory, stop the worker after processing the last completed file.
+
+### Continuing a session
+
+For completed segments, reuse one `Worker` and one `Registry` per session. Pass the start of each segment on the recording's **media** clock. A registry holds at most 48 active profiles by default and has no global roster. Incoming local clusters may be renumbered on every window.
+
+```python
+from speech.adapter import Worker
+from speech.core import Registry
+
+worker = Worker("/private/models", model="small")
+registry = Registry()
+for source, media_ms in completed_segments:
+    for row in worker.transcribe(source, "EXAMPLE", offset_ms=media_ms, registry=registry):
+        ingest(row)
+```
+
+For separate CLI invocations, `--state /private/session.state` opts into a local JSON checkpoint containing voice embeddings, the session ID, embedding version and next media offset. Store it as sensitive data on a private encrypted volume. It is plaintext. The worker uses replacement files and owner-only permissions on POSIX. Use a different path for each session and run one writer at a time. Delete the state when no longer needed.
+
+Replaying a source with the same state skips fully processed windows. Use `--offset-ms` for each subsequent segment. Preserve the same audio, model and window settings for retries. Append stdout to the original private JSONL, never truncate it. Because a sink and a cursor can commit separately, consumers should upsert by `id`, keep conflicting hypotheses for review and retain audio for recovery. A checkpoint confirms stdout flush, not durable delivery to another process.
+
+### Interpreting each row
+
+| Field | Meaning |
+|---|---|
+| `id`, `session` | Source ID based on session, window and segment ordinal. Separate model reruns require revision tracking. |
+| `start_ms`, `end_ms` | Half-open media offsets. ASR timing is approximate. |
+| `speaker` | Anonymous, session-scoped cluster such as `S001`, or `unknown`. No name is inferred. |
+| `text`, `kind`, `verified` | The decoder's exact string, tagged `asr` and `false`. Only a reviewer listening to audio can certify a quotation. |
+| `words` | Decoder tokens, offsets, token probability, speaker hypothesis, alternatives and overlap duration. Token probability measures ASR confidence only. |
+| `alignment` | `word` when token strings recover the segment. Otherwise the original segment is preserved as `partial`, with its speaker left unknown. |
+| `language_hint`, `model` | Language hint of the block and ASR model used. |
+
+The worker excludes overlapped speech from new speaker templates and trims edges before embedding. It abstains on weak profile evidence, tied profiles, overlapping words and words straddling speakers. An `assigned` word can still be wrong. Labels must remain reviewable, especially for interruptions or a distant phone. Unheard people cannot be counted from a microphone. One mixed microphone signal also cannot recover every word of simultaneous voices.
+
+## Validation
+
+```sh
+python -m unittest discover -s speech/tests -v
+python -m speech.benchmark --seed 42
+python -m speech.benchmark --sweep
+```
+
+These commands require only the Python standard library. The synthetic benchmark operates on generated **vectors**, independent of microphones, ASR or diarizer models. [Research notes](RESEARCH.md) separate it from neural-model evaluations. The `speech.smoke`, `speech.readers` and `speech.nemotron_bench` experiments require model downloads and are designed for disposable runners. No user data is used for those experiments.

@@ -33,6 +33,22 @@ class TestRegistry(unittest.TestCase):
         self.assertEqual(r.assign({1: ([1, 0], 5000)}), {1: "S001"})
         self.assertEqual(r.assign({1: ([0, 1], 5000)}), {1: UNKNOWN})
 
+    def test_competing_tracks_need_a_new_label_when_distinct(self):
+        # A returning speaker and a similar-sounding newcomer. The newcomer
+        # resembles the older centroid but is distinct from today's clean track.
+        r = Registry([[1, 0]])
+        newcomer = [.42, .91]
+        tracks = r.assign({0: ([1, 0], 3100), 1: (newcomer, 2700)})
+        self.assertEqual(tracks, {0: "S001", 1: "S002"})
+        self.assertEqual(r.assign({1: (newcomer, 3000)}), {1: "S002"})
+
+    def test_public_multi_seed_guard(self):
+        for seed in (1, 4, 8, 10, 14, 15):
+            candidate = evaluate(Registry(), fixture(seed, 180))
+            self.assertGreater(candidate["link_f1"], .75)
+            self.assertGreater(candidate["coverage"], .75)
+            self.assertLess(candidate["false_link_rate"], .05)
+
     def test_invalid_embedding(self):
         for vec in ([math.inf], [0, 0], [math.nan]):
             with self.assertRaises(ValueError):

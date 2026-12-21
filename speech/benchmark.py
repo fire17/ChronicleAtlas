@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from random import Random
+from statistics import mean
 
 from .core import Registry, UNKNOWN, cosine, unit
 
@@ -88,9 +89,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--windows", type=int, default=180)
+    parser.add_argument("--sweep", action="store_true",
+                        help="Macro averages over 16 public seeds and 3 recording lengths")
     args = parser.parse_args()
     if args.windows < 1:
         parser.error("Use positive --windows")
+    if args.sweep:
+        for label, factory in [("baseline", LastMatch), ("candidate", Registry)]:
+            runs = [evaluate(factory(), fixture(seed, size))
+                    for size in (40, 180, 750) for seed in range(1, 17)]
+            for metric in runs[0]:
+                print(f"{label}_mean_{metric}: {mean(m[metric] for m in runs):.6f}")
+            print(f"{label}_worst_false_link_rate: {max(m['false_link_rate'] for m in runs):.6f}")
+            print(f"{label}_worst_link_f1: {min(m['link_f1'] for m in runs):.6f}")
+        return
     for label, tracker in [("baseline", LastMatch()), ("candidate", Registry())]:
         metrics = evaluate(tracker, fixture(args.seed, args.windows))
         for metric, value in metrics.items():
