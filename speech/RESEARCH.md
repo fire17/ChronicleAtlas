@@ -79,6 +79,7 @@ The [first run](https://github.com/fire17/ChronicleAtlas/actions/runs/5072110024
 | First | small | 95.67% | 43.29% | 86.78% | 20.57% |
 | [Alternate](https://github.com/fire17/ChronicleAtlas/actions/runs/50721900438) | small | 84.00% | 29.78% | 78.48% | 11.47% |
 | Alternate | large-v3 | 82.67% | 15.11% | 76.87% | 4.93% |
+| Alternate | turbo | 80.44% | 14.22% | 74.41% | 4.74% |
 
 In the alternate 225-word set, split recognition required 19 model calls instead of six. CPU RTF rose from 0.21 to 0.57 with small and from 0.84 to 2.34 with large-v3. On 81 Hebrew words with language specified, WER was 50.62% for small, 23.46% for large-v3 and 19.75% for [ivrit-turbo](https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ct2). The specialist's score on six clips motivates a separate dispatch experiment. A model's language probability is a model score without a calibration guarantee.
 
@@ -87,3 +88,59 @@ In the alternate 225-word set, split recognition required 19 model calls instead
 [Known-overlap probe](https://github.com/fire17/ChronicleAtlas/actions/runs/50722397339) summed two independent English LibriSpeech voices at the start of each of four clips. [MossFormer2](https://huggingface.co/alibabasglab/MossFormer2_SS_16K) separated each mixture. The same tiny recognizer decoded the mixture and each output channel. The error metric minimizes summed word errors over the two possible speaker orders and divides by total reference words. The mixture supplies one transcript plus an empty second transcript.
 
 Over 131 reference words, permutation-minimized WER fell from 79.39% to 9.92%. Scale-invariant signal-to-distortion ratio gains ranged from 17.6 to 23.8 dB. The separate channel assignment diagnostic used a different clean clip per reader as a prototype and assigned all eight channels correctly. No dual-energy output passed the gate on four solo controls. This small trial supplies the overlap window, the speaker count and clean comparison clips. A streaming recording supplies none of them. The separation step alone cost 2.49–2.59 times audio duration on that CPU runner. Restricting this to opt-in review of short overlaps protects the real-time path.
+
+### 07 · Detected overlap with a delayed second source
+
+[Six new pairs](https://github.com/fire17/ChronicleAtlas/actions/runs/50723267350) included three second voices delayed 350 ms at equal peak levels and three delayed 1,000 ms at half amplitude with added noise. The fixed detector triggered on all six pairs and none of six solo controls. Its two-voice intervals covered 90.89% of the estimated overlap, with 99.76% precision. Neither reference nor predictions use hand-labeled speech boundaries.
+
+Whole-clip separation yielded 20 errors on 201 words (9.95% permutation-minimized WER). Direct decoding of the mixture yielded 361 errors on the same 201 words (179.60%). Insertions can drive WER above 100%. The score for quieter second voices was 16.09% after separation, compared with 5.26% at similar levels. The separation-only CPU RTF was 4.45. With independent clean comparison recordings, 10 of 12 channels received labels, all 10 correct. Under the actual local review policy there were 157 emitted words across the six clips and no confident speaker labels. The full-clip WER cannot be applied to this local review output, whose time windows differ.
+
+### 08 · Dispatching language specialists
+
+[Routing trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50723537297) used 209 new FLEURS words in six trilingual sequences, trimmed by amplitude. Whisper small detects language. A prediction needs at least 1.2 seconds, a score of 0.75 and a 0.20 lead to request a language-specific decoder. The routes use ivrit-turbo for Hebrew, large-v3 for Arabic and small for English. For any abstention, small transcribes automatically. The wrong-language metric counts duration of source clips covered by an incorrect forced language, divided by all forced duration. It excludes the inserted gaps.
+
+| Inserted pause | Policy | WER | CER | Wrong forced duration | CPU RTF |
+|---|---|---:|---:|---:|---:|
+| 600 ms | small split | 33.01% | 13.92% | — | 0.515 |
+| 600 ms | specialist split | 11.96% | 7.34% | 5.30% | 1.370 |
+| 600 ms | specialist rapid | 11.96% | 7.34% | 5.30% | 1.410 |
+| 120 ms | small split | 35.89% | 19.09% | — | 0.553 |
+| 120 ms | specialist split | 19.14% | 14.24% | 7.98% | 1.297 |
+| 120 ms | specialist rapid | 14.35% | 8.41% | 5.75% | 1.541 |
+
+Strong scores can hide two languages in a single analysis clip. The rapid strategy considers pauses of 128 ms or more and keeps at least two seconds per cut when possible. It remains an explicit choice. Neither switch timing nor transcription speed on a phone follows from these CPU measurements.
+
+### 09 · Speaker encoders and linked identities
+
+[Open-set comparison](https://github.com/fire17/ChronicleAtlas/actions/runs/50724326017) used one independent clean reference recording per enrolled reader. A query appeared once against a gallery containing its reader and once against one where the reader was absent. Conditions included clean speech, reduced bandwidth and bit depth, low-level speech with added noise, 720 ms and 1,100 ms excerpts, and interruption by a quieter second voice. Each louder reference in the interruption condition supplies the expected label for this isolated benchmark. The live worker separately abstains on detected overlaps.
+
+Threshold and margin were chosen on eight readers for maximum recall subject to zero observed false links. The operating points were then evaluated on 12 different readers. Scores average normalized speaker cosines in the combinations. A closer raw match alone cannot determine whether the voice is absent from the gallery.
+
+| Encoder | Cutoff / margin | Known and correct / 72 | False links to 72 absent voices | Encoder RTF |
+|---|---|---:|---:|---:|
+| WeSpeaker fixed | 0.50 / 0.10 | 34 | 0 | 0.0172 |
+| WeSpeaker tuned | 0.42 / 0.20 | 47 | 2 | 0.0172 |
+| CAM++ tuned | 0.32 / 0.20 | 58 | 0 | 0.0106 |
+| TitaNet-S tuned | 0.32 / 0.20 | 48 | 6 | 0.0077 |
+| WeSpeaker + CAM++ tuned | 0.34 / 0.20 | 53 | 2 | — |
+| All three tuned | 0.30 / 0.16 | 56 | 4 | — |
+
+[Full clustering comparison](https://github.com/fire17/ChronicleAtlas/actions/runs/50724983073) then held ASR output fixed on 12 further readers, with no known turn boundaries. All methods produced 19 profiles for 21 expected across six mixtures. WeSpeaker correctly attributed 675 of 718 eligible words at estimated DER 12.39% and diarization RTF 0.0985. CAM++ and TitaNet-S each correctly attributed 674 words at DER 12.61% and cost 0.0657 and 0.0562 RTF respectively. Fusion increased compute and retained WeSpeaker's results. Two quiet stress voices remained unrepresented. Changing CAM++ linking thresholds made no difference to the complete trial. The production CLI keeps the original thresholds and exposes alternative backends explicitly.
+
+### 10 · Short interruptions and self-match bias
+
+Each synthetic dialogue inserts an isolated 320, 640 or 1,100 ms excerpt. One condition uses a previously unseen reader, another uses a familiar reader, and a control plays a tone or noise. Half the cases use a lower level, shorter surrounding pauses and background noise. The denominator for a false link is total duration of the unseen reader's excerpt. A retained event requires detected activity over at least half of it and false attribution over at most a tenth. An unknown result is acceptable. No lexical accuracy claim follows from an activity test.
+
+A second check combines local signal power with [Silero VAD](https://github.com/snakers4/silero-vad), then compares the isolated excerpt to its longer assigned track. The [first test](https://github.com/fire17/ChronicleAtlas/actions/runs/50723944660) reduced false links from 98.74% to 30.22%. False activation on the non-speech controls stayed at 18.91%. [Further readers](https://github.com/fire17/ChronicleAtlas/actions/runs/50724326013) exposed a failure on every 1,100 ms interruption. A suspected cause was comparing a snippet to an embedding that included the snippet itself. [Removing all such snippets and nearby audio](https://github.com/fire17/ChronicleAtlas/actions/runs/50724736765) from the reference improved the same batch. The opt-in guard uses this independent comparison.
+
+| Batch | Policy | Retained events | False-link duration | Familiar duration correct |
+|---|---|---:|---:|---:|
+| Additional | Primary | 1 / 36 | 96.15% | 89.03% |
+| Additional | Original comparison | 20 / 36 | 61.25% | 85.14% |
+| Additional | Independent comparison | 27 / 36 | 26.22% | 86.44% |
+| [Third](https://github.com/fire17/ChronicleAtlas/actions/runs/50725155750) | Primary WeSpeaker | 0 / 36 | 99.28% | 80.62% |
+| Third | Independent WeSpeaker | 26 / 36 | 19.84% | 78.03% |
+| Third | Independent CAM++ | 26 / 36 | 22.17% | 74.15% |
+| Third | Independent WeSpeaker + CAM++ | 26 / 36 | 21.59% | 76.74% |
+
+On the third batch the WeSpeaker guard added 0.0088 RTF. None of those non-speech controls triggered activity. Control outcomes varied considerably between batches. Short replies from a known speaker can still lose their labels. The guard does not create a new persistent identity.

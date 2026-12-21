@@ -45,3 +45,8 @@ class EmbeddingTests(unittest.TestCase):
         result = assess(observed, reference, words)
         self.assertEqual(result["correct"], 2)
         self.assertEqual(result["profiles"], 2)
+
+    def test_diarizer_context_is_bounded_and_includes_last_fragment(self):
+        from speech.context_bench import groups
+        self.assertEqual(list(groups(iter(range(7)), 3)), [[0, 1, 2], [3, 4, 5], [6]])
+        self.assertEqual(list(groups([], 2)), [])

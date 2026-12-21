@@ -183,7 +183,7 @@ class Worker:
                           track=t.track, speaker=labels.get(t.track, UNKNOWN)) for t in turns]
         if self.short_voice_guard:
             from .short_voice import apply, inspect, review_intervals
-            cues = inspect(self, audio, timeline, observations, labels)
+            cues = inspect(self, audio, timeline, observations, labels, independent=True)
             guarded = apply(timeline, cues, .30)
             intervals = review_intervals(timeline, guarded, labels, session, offset_ms)
             timeline = guarded

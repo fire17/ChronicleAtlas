@@ -242,6 +242,7 @@ async function demo(browser){
   await dialogClick(page,'close');
   await click(page,'inspect');
   await assertText(page,'dialog',/sample-/);
+  await assertText(page,'.no-words',/No word-level timing/);
   await dialogClick(page,'focusMinute');
   assert.equal(await page.locator('.scale.active').getAttribute('data-value'),'0');
   await click(page,'today');
@@ -277,7 +278,11 @@ function fakeNative(){
   const rows=Array.from({length:208},(_,i)=>({
     id:'r'+i,sessionId:id,startedAt:start+i*1000,endAt:start+i*1000+700,offsetMs:i*900,
     kind:'action',speaker:'S001',text:i===207?'':'Example '+i,verified:false,
-    model:'test-model',topics:[['Local','Review']],overlap:i===207
+    model:'test-model',topics:[['Local','Review']],overlap:i===207,
+    words:i===108?[{text:'Example',start_ms:i*900,end_ms:i*900+300,probability:.94,speaker:'S001',attribution:'assigned'},
+      {text:' '+i,start_ms:i*900+300,end_ms:i*900+700,probability:.72,speaker:'unknown',
+       attribution:'unconfirmed',overlap_ms:82,candidates:['S001','S002'],review:true,cross_check:'disagree',
+       primary_speaker:'S001',secondary_speaker:'S002',primary_attribution:'assigned',secondary_attribution:'assigned'}]:[]
   })).reverse();
   let recordings=[{id,startedAt:start,durationMs:210000,endedAt:start+211000,segments:9,bytes:400000,status:'interrupted',recovered:true,stopReason:'process_loss',signalWarnings:2,routeChanges:1}];
   let state={status:'idle',retentionDays:0,segmentSeconds:30,bitrateKbps:48,savedMs:0,freeBytes:1e9,level:.4};
@@ -387,6 +392,18 @@ async function nativeBridge(browser){
   await assertText(page,'dialog .audit',/Transcript accuracy and speaker identity remain separate/);
   assert.equal(await page.evaluate(()=>window.calls.find(c=>c.action==='play').offsetMs),108*900);
   assert.equal(await page.evaluate(()=>window.atlasBack()),true);
+  await click(page,'inspect');
+  await page.locator('.word-details summary').click();
+  await assertText(page,'.word-details',/ASR 94%/);
+  await assertText(page,'.word-details',/82 ms overlap/);
+  await assertText(page,'.word-details',/Models disagree/);
+  await assertText(page,'.word-details',/Possible voices only.*S001.*S002/);
+  assert.equal(await page.locator('.token-text').last().textContent(),' 108');
+  assert.equal(await page.locator('.word-list .uncertain').count(),1);
+  await page.screenshot({path:path.join(dir,'word-review.png')});
+  await page.locator('[data-act="wordClip"]').last().click();
+  assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.action==='play').at(-1).offsetMs),108*900+100);
+  await dialogClick(page,'close');
   await click(page,'review');
   await page.fill('#review-text','Human-reviewed text');
   await page.locator('#verified').check();

@@ -57,16 +57,17 @@ def main():
 
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--allow-download", action="store_true", required=True)
-    p.add_argument("--offset", type=int, default=30)
+    p.add_argument("--offset", type=int, default=0)
     args = p.parse_args()
     print("Google FLEURS dev, Conneau et al., CC BY 4.0. Language timing only.")
-    print(f"Offset {args.offset}, six utterances per language. No enrollment or speaker matching.")
+    print(f"Offset {args.offset}, six new 6.5–9 s utterances per language. No speaker matching.")
     print("All clips include fixed random noise. Cuts within 180 ms of a join count once.")
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         model = WhisperModel(prepare_asr(root, "small", True), device="cpu", compute_type="int8",
                              cpu_threads=2, local_files_only=True)
-        clips = {locale.split("_")[0]: examples(root, locale, args.offset, 6) for locale in FILES}
+        clips = {locale.split("_")[0]: examples(root, locale, args.offset, 6, longer=True)
+                 for locale in FILES}
         mono = [(text, pcm, [(0, len(pcm), code)]) for code in clips for text, pcm in clips[code]]
         for gap in (600, 120, 0, None):
             samples = mono if gap is None else list(cases(clips, gap))

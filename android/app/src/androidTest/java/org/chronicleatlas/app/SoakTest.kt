@@ -83,8 +83,10 @@ class SoakTest {
 
     private fun report(stage: String, id: String?, extra: JSONObject = JSONObject()) {
         val runtime = Runtime.getRuntime()
-        peakHeap = maxOf(peakHeap, runtime.totalMemory() - runtime.freeMemory())
-        peakNativeHeap = maxOf(peakNativeHeap, Debug.getNativeHeapAllocatedSize())
+        val heap = runtime.totalMemory() - runtime.freeMemory()
+        val nativeHeap = Debug.getNativeHeapAllocatedSize()
+        peakHeap = maxOf(peakHeap, heap)
+        peakNativeHeap = maxOf(peakNativeHeap, nativeHeap)
         val list = Archive.list(ctx)
         val row = (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.getString("id") == id }
         val active = Capture.status != "idle"
@@ -93,7 +95,7 @@ class SoakTest {
         val json = extra.put("stage", stage).put("targetSeconds", seconds).put("speed", speed)
             .put("wallMs", SystemClock.elapsedRealtime() - started)
             .put("processCpuMs", Process.getElapsedCpuTime() - cpu)
-            .put("heapBytes", runtime.totalMemory() - runtime.freeMemory())
+            .put("heapBytes", heap).put("nativeHeapBytes", nativeHeap)
             .put("maxSampledHeapBytes", peakHeap).put("maxSampledNativeHeapBytes", peakNativeHeap)
             .put("freeBytes", ctx.filesDir.usableSpace)
             .put("closedSegments", row?.optInt("segments") ?: 0)

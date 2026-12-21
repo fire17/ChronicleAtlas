@@ -46,7 +46,7 @@ def edits(ref, hyp):
     return prev[-1]
 
 
-def examples(tmp, language, offset, count):
+def examples(tmp, language, offset, count, *, longer=False):
     """Select by duration and TSV order only, never by recognition success."""
     from faster_whisper.audio import decode_audio
 
@@ -54,14 +54,20 @@ def examples(tmp, language, offset, count):
     root = f"https://huggingface.co/datasets/google/fleurs/resolve/{REVISION}/data/{language}"
     table = fetch(tmp / "dev.tsv", f"{root}/dev.tsv", *tsv, True)
     rows = {}
+    extended = {}
     with table.open(encoding="utf8") as fp:
         for line in fp:
             index, filename, _, text, _, samples, _ = line.rstrip("\n").split("\t")
             if 56_000 <= int(samples) <= 104_000:
                 rows.setdefault(index, (filename, text))
+            elif 104_000 < int(samples) <= 144_000:
+                extended.setdefault(index, (filename, text))
+    if longer:
+        # Prevent a sentence read by another reader entering both duration bands.
+        rows = {i: entry for i, entry in extended.items() if i not in rows}
     selected = dict(list(rows.values())[offset:offset + count])
     if len(selected) != count:
-        raise ValueError("Insufficient distinct phrases for this offset")
+        raise ValueError(f"{language} has {len(rows)} distinct phrases in this duration band")
     path = fetch(tmp / "dev.tar.gz", f"{root}/audio/dev.tar.gz", *archive, True)
     clips = {}
     with tarfile.open(path, "r|gz") as tar:

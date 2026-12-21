@@ -41,6 +41,11 @@ module.exports=async browser=>{
         topics:[['Work','Design'],['Field','Waves'],['Group '+i%117,'Facet '+i%11]],project:'Project '+i%10,kind:i%4===0?'action':'note',
         relevance:.55,excludedMetadata:'never-embed-this-field'
       };
+      if(i===0){
+        row.candidates=['S001','S002'];
+        row.words=[{text:' <unsafe>&',speaker:'unknown',start_ms:0,end_ms:180,probability:.5,candidates:['S001','S002'],
+          attribution:'overlap',overlap_ms:21,private_vector:'never-embed-this-field'}];
+      }
       fs.writeSync(fd,JSON.stringify(row)+'\n');
     }
     fs.closeSync(fd);
@@ -48,7 +53,7 @@ module.exports=async browser=>{
     assert.ok(inputBytes<45*1024*1024);
     const run=(...args)=>execFileSync('python3',['-B','portable/atlas_html.py',jsonl,html,...args],{stdio:'pipe'});
     const before=Date.now();
-    run('--pivot',String(begin),'--media-manifest',manifest);
+    run('--pivot',String(begin),'--media-manifest',manifest,'--include-words');
     const built=Date.now();
     assert.throws(()=>run(),/output exists/,'never overwrite by default');
     assert.equal(fs.statSync(html).mode&0o077,0);
@@ -70,6 +75,10 @@ module.exports=async browser=>{
     assert.equal(await page.locator('.total').textContent(),'1');
     await click('preview');
     assert.equal(await page.locator('dialog blockquote').textContent(),text);
+    await page.locator('.word-details summary').click();
+    assert.match(await page.locator('.word-details').textContent(),/Aligned words differ from the original/);
+    assert.equal(await page.locator('.token-text').textContent(),' <unsafe>&');
+    assert.equal(await page.locator('unsafe').count(),0);
     await page.locator('dialog .anchor').click();
     await page.waitForSelector('#e-1');
     await click('returnReplay');
@@ -110,11 +119,14 @@ module.exports=async browser=>{
     assert.equal(await page.locator('audio').count(),0);
     console.log(JSON.stringify({syntheticRows:n,inputBytes,htmlBytes:htmlBytes.length,buildMs:built-before,openMs:opened-built,interactionMs:Date.now()-opened}));
     // Verify a second export without media support and no writable viewer controls.
-    fs.writeFileSync(jsonl,JSON.stringify({id:'x',sessionId:'y',text:'safe',topics:[['A']],startedAt:begin})+'\n');
+    fs.writeFileSync(jsonl,JSON.stringify({id:'x',sessionId:'y',text:'safe',topics:[['A']],startedAt:begin,
+      words:[{text:'private-word-marker'}],candidates:['private-candidate-marker']})+'\n');
     run('--force');
     await page.goto('about:blank');await page.goto(uri+'#e-1');
     await page.waitForSelector('#e-1');
     assert.equal(await page.locator('#e-1 blockquote').textContent(),'safe');
+    assert.ok(!fs.readFileSync(html).includes('private-word-marker'));
+    assert.ok(!fs.readFileSync(html).includes('private-candidate-marker'));
     assert.equal(await page.locator('input[type=file],audio,[data-act="localAudio"]').count(),0);
     fs.writeFileSync(jsonl,'{"malformed":"sensitive-sentinel"}');
     assert.throws(()=>run('--force'),e=>/invalid evidence record/.test(e.message)&&!e.message.includes('sensitive-sentinel'));

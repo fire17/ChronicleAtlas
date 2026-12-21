@@ -56,3 +56,11 @@ Select Local audio on an excerpt, then explicitly pick the original file. The br
 ## Validation
 
 The Interface checks workflow runs `node ci/ui/test.cjs`, including `ci/ui/portable.cjs`. It uses a disposable synthetic 50,000-row fixture, malicious markup, project and time filters, deep links, a mismatched media file and a short generated WAV. It verifies private output permissions, no-clobber behavior and a failed replacement. No personal data is used in CI.
+
+## Optional word inspection
+
+Use `--include-words` only when the recipient needs the original word-level hypotheses. By default the exporter omits word arrays and the excerpt's candidate list. The option retains at most 1,024 words per excerpt and up to 128 candidate labels per list, within the same total input size limit.
+
+Open Source details, then Word timing and attribution. The excerpt stays separate from the model's token sequence. A warning appears when joining the tokens would change the original text. Each token can carry `text`, session-relative `start_ms` and `end_ms`, `speaker`, `attribution`, `candidates`, `overlap_ms`, `probability`, `review`, `cross_check`, `primary_speaker`, `secondary_speaker`, `primary_attribution` and `secondary_attribution`. Only allowlisted fields survive export.
+
+ASR probability describes word recognition. Speaker assignments, uncertain boundaries and model disagreements have separate labels. Missing timing stays missing. Candidate voices are never promoted to an identity. When verified media is available, a word can open an audio preview with up to 200 ms of neighboring context on each side, limited to its excerpt. No word timing is regenerated after a transcript edit.

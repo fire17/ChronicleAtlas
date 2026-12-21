@@ -23,6 +23,9 @@ TIMES = {"startedAt", "endAt", "offsetMs", "partOffsetMs", "revision", "reviewed
 FLOATS = {"confidence", "relevance"}
 FLAGS = {"overlap", "verified"}
 FIELDS = STRINGS | TIMES | FLOATS | FLAGS | {"part", "topics"}
+WORD_STRINGS = {"text", "speaker", "attribution", "primary_speaker", "secondary_speaker",
+                "primary_attribution", "secondary_attribution", "cross_check"}
+WORD_TIMES = {"start_ms", "end_ms", "overlap_ms"}
 
 
 def safe_json(value):
@@ -57,7 +60,34 @@ def valid_part(value):
     )
 
 
-def validate(row):
+def speaker_list(values):
+    if not isinstance(values, list) or len(values) > 128 or not all(
+        isinstance(label, str) and len(label) <= 256 and "\x00" not in label for label in values
+    ):
+        raise ValueError
+    return values
+
+
+def word_record(original):
+    if not isinstance(original, dict) or not isinstance(original.get("text"), str):
+        raise ValueError
+    allowed = WORD_STRINGS | WORD_TIMES | {"probability", "review", "candidates"}
+    record = {k: v for k, v in original.items() if k in allowed and v is not None}
+    for k, value in record.items():
+        if k in WORD_STRINGS and (not isinstance(value, str) or "\x00" in value):
+            raise ValueError
+        if k in WORD_TIMES and (type(value) is not int or not 0 <= value < 2**53):
+            raise ValueError
+        if k == "probability" and (type(value) not in (int, float) or not math.isfinite(value)):
+            raise ValueError
+        if k == "review" and type(value) is not bool:
+            raise ValueError
+        if k == "candidates":
+            speaker_list(value)
+    return record
+
+
+def validate(row, include_words=False):
     if not isinstance(row, dict) or not {"id", "sessionId", "startedAt", "text", "topics"} <= row.keys():
         raise ValueError
     obj = {k: v for k, v in row.items() if k in FIELDS and v is not None}
@@ -85,6 +115,13 @@ def validate(row):
             raise ValueError
         if not all(isinstance(name, str) and len(name) <= 512 and "\x00" not in name for name in path):
             raise ValueError
+    if include_words:
+        if row.get("candidates") is not None:
+            obj["candidates"] = speaker_list(row["candidates"])
+        if row.get("words") is not None:
+            if not isinstance(row["words"], list) or len(row["words"]) > 1024:
+                raise ValueError
+            obj["words"] = [word_record(word) for word in row["words"]]
     return obj
 
 
@@ -143,7 +180,7 @@ def html_start(out, scripts, styles, with_audio):
     out.write('<noscript>JavaScript is required for the offline viewer.</noscript>\n')
 
 
-def rows_to_html(src, out):
+def rows_to_html(src, out, include_words=False):
     count = 0
     total = 0
     batch = []
@@ -166,7 +203,7 @@ def rows_to_html(src, out):
         if count > MAX_ROWS:
             raise ValueError("over 100,000 rows")
         try:
-            row = validate(json.loads(line.decode("utf-8-sig")))
+            row = validate(json.loads(line.decode("utf-8-sig")), include_words)
             encoded = safe_json(row)
             size += len(encoded.encode())
         except (UnicodeError, ValueError, TypeError, RecursionError, OverflowError):
@@ -182,7 +219,7 @@ def rows_to_html(src, out):
     return count
 
 
-def build(source, destination, pivot=None, media=None, force=False):
+def build(source, destination, pivot=None, media=None, force=False, include_words=False):
     source = Path(source)
     destination = Path(destination)
     if destination.suffix.lower() not in (".html", ".htm"):
@@ -203,7 +240,7 @@ def build(source, destination, pivot=None, media=None, force=False):
             html_start(out, scripts, styles, bool(manifest))
             out.write('<script id="atlas-settings" type="application/json">' + safe_json(settings) + '</script>\n')
             with source.open("rb") as src:
-                count = rows_to_html(src, out)
+                count = rows_to_html(src, out, include_words)
             for script in scripts:
                 out.write("<script>" + script + "</script>\n")
             out.write("</body></html>\n")
@@ -226,10 +263,11 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--pivot", help="Epoch ms or ISO-8601. A missing zone means UTC.")
     parser.add_argument("--media-manifest", type=Path, help="Optional metadata only. Audio is never read by this exporter.")
+    parser.add_argument("--include-words", action="store_true", help="Also embed word timing and attribution hypotheses")
     parser.add_argument("--force", action="store_true", help="Replace an existing HTML output")
     args = parser.parse_args()
     try:
-        count = build(args.input, args.output, args.pivot, args.media_manifest, args.force)
+        count = build(args.input, args.output, args.pivot, args.media_manifest, args.force, args.include_words)
     except (OSError, ValueError, UnicodeError, OverflowError, RecursionError) as error:
         public = str(error) if type(error) is ValueError and str(error).startswith(("invalid evidence record", "output ", "input ", "over ", "no evidence")) else "check input schema, pivot, manifest and destination permissions"
         print("Export failed — " + public, file=sys.stderr)

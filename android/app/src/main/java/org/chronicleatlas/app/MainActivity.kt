@@ -31,6 +31,7 @@ import androidx.work.WorkerParameters
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -91,6 +92,7 @@ class MainActivity : Activity() {
     private var exportTimeline = false
     private var awaitingPicker = false
     private var ready = false
+    private val pendingAudits = ConcurrentHashMap<String, JSONObject>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -174,13 +176,20 @@ class MainActivity : Activity() {
     override fun onBackPressed() = handleBack()
 
     fun emit(event: JSONObject) {
+        // A multi-hour file may still be scanning when the user leaves the app.
+        // Redeliver the aggregate result on resume without retaining any audio.
+        val auditId = event.optString("id").takeIf { event.optString("type") == "integrity" }
+        if (auditId != null) pendingAudits[auditId] = event
         if (!visible) return
         val value = JSONObject.quote(event.toString())
         runOnUiThread {
             // Do not re-enter the bridge while holding a service or playback lock.
             if (!isDestroyed && visible && ready) web.post {
-                if (!isDestroyed && visible && ready) web.evaluateJavascript(
-                    "if(typeof window.atlasEvent==='function')window.atlasEvent(JSON.parse($value))", null)
+                if (!isDestroyed && visible && ready) {
+                    web.evaluateJavascript(
+                        "if(typeof window.atlasEvent==='function')window.atlasEvent(JSON.parse($value))", null)
+                    if (auditId != null) pendingAudits.remove(auditId, event)
+                }
             }
         }
     }
@@ -364,6 +373,7 @@ class MainActivity : Activity() {
         if (ready) {
             web.onResume()
             Capture.changed()
+            pendingAudits.values.toList().forEach { emit(it) }
         }
     }
     override fun onStop() {

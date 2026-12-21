@@ -367,6 +367,33 @@ class CaptureTest {
         assertEquals(chunks.first().durationMs, chunks.last().offsetMs)
     }
 
+    @Test fun persistentDeadRouteHasABoundedRetryBudget() {
+        launch()
+        val openings = java.util.concurrent.atomic.AtomicInteger()
+        InputFactory.synthetic = {
+            openings.incrementAndGet()
+            val tone = Tone()
+            object : AudioInput by tone {
+                var packets = 0
+                override fun read(buffer: ByteBuffer, length: Int): Int {
+                    if (++packets > 36) return android.media.AudioRecord.ERROR_DEAD_OBJECT
+                    return tone.read(buffer, length)
+                }
+            }
+        }
+        ok("start", "consent" to true)
+        await("first input") { Capture.status == "recording" && Capture.id != null }
+        val id = checkNotNull(Capture.id)
+        created += id
+        await("retry exhaustion") { Capture.status == "idle" }
+        val report = AudioIntegrity.audit(ctx, id)
+        assertEquals("audio_route", report.getString("stopReason"))
+        assertEquals("verified", report.getString("state"))
+        assertEquals(3, openings.get())
+        assertEquals(3, report.getInt("signalWarnings"))
+        assertEquals(2, report.getInt("routeChanges"))
+    }
+
     @Test fun tornFrameRecoveryAndRetention() {
         Archive.setDays(ctx, 1)
         val record = Archive.new(ctx)

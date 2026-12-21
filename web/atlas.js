@@ -1047,6 +1047,91 @@ function saveReview(){
   if(replay)replay.key='';
   reviewRow=null;close();render();toast(t('גרסה נשמרה','Revision saved'));
 }
+const withMs=ms=>duration(ms)+'.'+String(ms%1000).padStart(3,'0');
+const wordLabel=key=>{
+  const labels={
+    assigned:t('שיוך משוער','Estimated assignment'),hypothesis:t('השערה','Hypothesis'),
+    user_label:t('כינוי ידני','User label'),overlap:t('חפיפה','Overlap'),boundary:t('מעבר בין קולות','Speaker boundary'),
+    insufficient:t('מעט מדי מידע','Insufficient evidence'),unconfirmed:t('שיוך לא מאושר','Unconfirmed'),
+    agree:t('התאמה בין המודלים','Models agree'),disagree:t('מחלוקת בין המודלים','Models disagree'),
+    primary_uncertain:t('המודל הראשון נמנע משיוך','Primary abstained'),
+    secondary_uncertain:t('המודל השני נמנע משיוך','Secondary abstained')
+  };
+  return typeof key==='string'&&Object.prototype.hasOwnProperty.call(labels,key)?labels[key]:'';
+};
+function candidates(values){
+  if(!Array.isArray(values))return '';
+  const labels=values.filter(s=>typeof s==='string'&&s.trim()&&s!=='unknown').slice(0,128);
+  if(!labels.length)return '';
+  return '<small class="candidates">'+t('קולות אפשריים בלבד','Possible voices only')+' · '+
+    labels.map(value=>'<bdi>'+esc(value)+'</bdi>').join(' · ')+'</small>';
+}
+const validWordTime=w=>Number.isSafeInteger(w.start_ms)&&Number.isSafeInteger(w.end_ms)&&w.start_ms>=0&&w.end_ms>w.start_ms;
+const unresolvedWord=w=>!w||typeof w.speaker!=='string'||!w.speaker||w.speaker==='unknown'||
+  !validWordTime(w)||w.review===true||(Number.isFinite(w.overlap_ms)&&w.overlap_ms>0)||
+  ['insufficient','boundary','overlap','unconfirmed'].includes(w.attribution)||
+  ['disagree','primary_uncertain','secondary_uncertain'].includes(w.cross_check);
+function wordSpan(row,w){
+  if(!validWordTime(w)||!Number.isSafeInteger(row.offsetMs)||!Number.isSafeInteger(row.endAt))return null;
+  const start=row.offsetMs,end=start+row.endAt-row.startedAt;
+  if(w.start_ms<start||w.end_ms>end)return null;
+  const from=Math.max(start,w.start_ms-200);
+  return {from,to:Math.min(end,w.end_ms+200,from+20000)};
+}
+function wordRows(row,index,page=0){
+  const words=row.words,begin=page*32,end=Math.min(words.length,begin+32);
+  let html='<ol class="word-list" start="'+(begin+1)+'">';
+  for(let i=begin;i<end;i++){
+    const w=words[i];
+    if(!w||typeof w.text!=='string'){html+='<li>'+t('רשומה לא תקינה','Invalid record')+'</li>';continue}
+    const uncertain=unresolvedWord(w);
+    const canPlay=wordSpan(row,w)&&((archive?.media(row)&&Number.isFinite(row.partOffsetMs))||
+      (source==='device'&&!recording()&&sessions.some(s=>s.id===row.sessionId)));
+    const voice=typeof w.speaker==='string'?voiceName(w):voiceName({});
+    const scores=Number.isFinite(w.probability)&&w.probability>=0&&w.probability<=1?'ASR '+Math.round(w.probability*100)+'%':'';
+    const timing=validWordTime(w)?'<bdi>'+withMs(w.start_ms)+' – '+withMs(w.end_ms)+'</bdi>':t('תזמון חסר או לא תקין','Timing missing or invalid');
+    html+='<li class="'+(uncertain?'uncertain':'')+'"><div class="word-top"><span class="token-text" dir="auto">'+esc(w.text)+'</span>'+
+      '<bdi>'+esc(voice)+'</bdi>'+(canPlay?tool('wordClip','play',t('האזנה למילה בהקשר','Play with context'),'tiny','data-index="'+index+'" data-value="'+i+'"'):'')+'</div>'+
+      '<small>'+timing+'</small><small class="word-status">'+
+      [uncertain?t('לבדיקה','Review'):'',wordLabel(w.attribution),Number.isSafeInteger(w.overlap_ms)&&w.overlap_ms>0?w.overlap_ms+' ms '+t('בחפיפה','overlap'):'',scores].filter(Boolean).join(' · ')+'</small>'+
+      candidates(w.candidates);
+    if(w.cross_check||w.primary_speaker||w.secondary_speaker){
+      html+='<small>'+wordLabel(w.cross_check)+'</small>';
+      for(const key of ['primary','secondary']){
+        const id=w[key+'_speaker'];
+        if(typeof id!=='string')continue;
+        html+='<small>'+(key==='primary'?t('ראשון','Primary'):t('שני','Secondary'))+' · <bdi>'+esc(voiceName({speaker:id}))+'</bdi> '+
+          wordLabel(w[key+'_attribution'])+'</small>';
+      }
+    }
+    html+='</li>';
+  }
+  const nav=(p,label,disabled)=>button('wordPage',label,'soft','data-index="'+index+'" data-value="'+p+'" '+(disabled?'disabled':''));
+  return html+'</ol>'+(words.length>32?'<div class="paging">'+nav(page-1,t('הקודם','Previous'),page===0)+
+    '<bdi>'+(begin+1)+'–'+end+' / '+words.length+'</bdi>'+nav(page+1,t('הבא','Next'),end===words.length)+'</div>':'');
+}
+function wordDetails(row,index){
+  const words=row.words;
+  if(!Array.isArray(words)||!words.length)return '<small class="no-words">'+
+    t('אין תזמון למילים בודדות. הזמנים מתייחסים לקטע כולו.','No word-level timing. Times refer to this excerpt as a whole.')+'</small>';
+  const raw=row.originalText??row.text;
+  const mismatch=words.some(w=>!w||typeof w.text!=='string')||words.map(w=>w.text).join('')!==raw;
+  const needs=words.filter(unresolvedWord).length;
+  return '<details class="word-details"><summary>'+t('תזמון ושיוך מילים','Word timing and attribution')+' · '+words.length+'</summary>'+
+    '<small>'+t('הצעות למילים בתמלול הראשוני. ציון ASR מתייחס לזיהוי מילה בלבד.','Word hypotheses from the initial transcript. ASR scores refer only to word recognition.')+'</small>'+
+    (needs?'<small class="notice">'+needs+' '+t('מילים דורשות בדיקה','words need review')+'</small>':'')+
+    (mismatch?'<small class="notice">'+t('המילים אינן משחזרות במדויק את הטקסט הראשוני. הטקסט נשמר בנפרד.','Aligned words differ from the original. The source text is kept separately.')+'</small>':'')+
+    '<div id="word-page">'+wordRows(row,index)+'</div></details>';
+}
+function playWord(row,index){
+  const span=wordSpan(row,row.words[index]);
+  if(!span)return;
+  if(source==='device'){
+    player(row.sessionId,span.from,span.to);return;
+  }
+  if(archive?.media(row)&&Number.isFinite(row.partOffsetMs))localAudio({...row,
+    partOffsetMs:row.partOffsetMs+span.from-row.offsetMs,endAt:row.startedAt+span.to-span.from},true);
+}
 function evidenceDialog(row){
   if(!row)return;
   const idx=items.indexOf(row);
@@ -1057,7 +1142,8 @@ function evidenceDialog(row){
       (extra?button(extra,icon('play')+t('קטע שמע','Listen to clip'),'soft','data-index="'+idx+'" data-clip="true"'):'')+
       (archive?'<a href="#e-'+row.anchor+'" class="anchor" dir="ltr">#e-'+row.anchor+'</a>':'')+'</div>'+
     '<p>'+displayDate(row.startedAt)+' · <bdi>'+clock(row.startedAt)+':'+two(new Date(row.startedAt).getSeconds())+' – '+clock(row.endAt||row.startedAt)+':'+two(new Date(row.endAt||row.startedAt).getSeconds())+'</bdi></p>'+
-    '<p><bdi>'+esc(voiceName(row))+'</bdi>'+(row.overlap?' · '+t('חפיפה','Overlap'):'')+'</p>'+
+    '<p><bdi>'+esc(voiceName(row))+'</bdi> '+wordLabel(row.attribution)+(row.overlap&&row.attribution!=='overlap'?' · '+t('חפיפה','Overlap'):'')+'</p>'+
+    candidates(row.candidates)+wordDetails(row,idx)+
     (source!=='demo'?'<p>'+t('שיוך קול משוער בתוך ההקלטה הזאת בלבד. המספר אינו מזהה אדם בהקלטות אחרות.','Voice labels are estimates within this recording. The same number in another recording need not be the same person.')+'</p>':'')+
     (row.model?'<small>'+t('מודל או מקור','Model or source')+'</small><code>'+esc(row.model)+'</code>':'')+
     (Number.isFinite(row.offsetMs)?'<small>'+t('היסט שמע','Media offset')+'</small><code>'+duration(row.offsetMs)+'</code>':'')+
@@ -1323,6 +1409,9 @@ function click(target){
     case 'clearRelevance':relevance=0;break;
     case 'clearSession':onlySession='';break;
     case 'inspect':evidenceDialog(items[index]);return;
+    case 'wordPage':
+      $('#word-page').innerHTML=wordRows(items[index],index,Number(value));$('#word-page').scrollIntoView({block:'start'});return;
+    case 'wordClip':playWord(items[index],Number(value));return;
     case 'review':reviewDialog(items[index]);return;
     case 'history':historyDialog(items[index]);return;
     case 'source':sourcePicker();return;

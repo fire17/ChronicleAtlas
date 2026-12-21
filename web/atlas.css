@@ -440,3 +440,14 @@ audio{max-width:100%}
 .audit dl div{display:flex;justify-content:space-between;gap:16px;padding:4px 0}
 .audit dt{font-size:13px}
 .audit dd{font:13px var(--mono);margin:0}
+.word-details,.no-words{display:block;background:#0d1c20;border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}
+.word-details summary{font-size:14px;color:var(--mint)}
+.word-details small,.candidates{display:block;overflow-wrap:anywhere;margin:5px 0}
+.word-list{padding:0;list-style:none}
+.word-list li{border-top:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere}
+.word-list .uncertain .word-status{color:var(--gold)}
+.word-top{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--mint)}
+.token-text{white-space:pre-wrap;flex:1;color:var(--text);font-size:18px}
+.word-list bdi,.word-details small{font-variant-numeric:tabular-nums}
+.word-list small{font-size:12px}
+.word-details .tiny{margin:0}
