@@ -101,6 +101,9 @@ def reduce_rows(events, device):
         overview["storagePressure"] = {key: final.get(key) for key in (
             "pressureTrial", "sourceHz", "bufferFrames", "acceptedMs", "bufferMs", "timestamps",
             "expectedMarkers", "matchedMarkers", "rejectedMarkers", "outOfOrderMarkers",
+            "strictDecodedMarkers", "badMarkerHeaders", "badMarkerTimes", "ambiguousOrDamagedMarkers",
+            "steadyReadSamples", "steadyReadP50Ms", "steadyReadP95Ms", "openNativeDeltaBytes",
+            "peakNativeBytes", "clockExcessMs", "mediaOverAcceptedMs",
             "firstOffsetMs", "lastOffsetMs", "sourceTimeLostMs", "maximumMarkerGap", "stalls")}
     if "windowSeconds" in final:
         overview["lockedSpeech"] = {key: final.get(key) for key in (
@@ -156,6 +159,10 @@ if __name__ == "__main__":
         print("A positive markerStepMs means later pulses advanced relative to earlier pulses in the saved audio.")
         print("Each FrameLagMs compares the reported Android frame position with accepted frames. It can include")
         print("buffered input, timestamp age, pipeline differences and unavailable data during a stall.")
+        print("Clock excess measures the nonnegative excess of timestamp duration over frame advance.")
+        print("Steady ages of newly read PCM omit the first second and six seconds of input after each probe.")
+        print("The strict count uses fixed bit timing. A second pass tests one local timing slip or linear stretch,")
+        print("still requiring parity and one unambiguous ID. Missing IDs are never filled from the schedule.")
     elif "lockedSpeech" in summary:
         print("Each pair repeats the same synthetic English speech every 30 seconds through the emulator.")
         print("Process CPU covers the main app. The acoustic and caption processes have separate sampled PSS.")

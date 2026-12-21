@@ -455,7 +455,7 @@ class MicrophoneTest {
             val analyzer = speech
             if (pressure != null) {
                 report("sealed",JSONObject(values.toString()))
-                pressure.measure(segments,values)
+                pressure.measure(segments,signal,values)
             } else if (analyzer == null) {
                 val full = segments.filter { it.durationMs >= 6_000 }
                 check(full.size >= 3)
