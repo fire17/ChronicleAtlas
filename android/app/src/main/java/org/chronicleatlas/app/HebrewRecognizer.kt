@@ -4,7 +4,7 @@ import com.k2fsa.sherpa.onnx.*
 import java.io.File
 
 /** Bounded transducer state, using speech windows extracted from already sealed audio. */
-internal class HebrewRecognizer(dir:File):AutoCloseable {
+internal class HebrewRecognizer(private val dir:File):AutoCloseable {
     private fun path(name:String)=File(dir,name).absolutePath
     private val model=OnlineRecognizer(config=OnlineRecognizerConfig(
         modelConfig=OnlineModelConfig(transducer=OnlineTransducerModelConfig(

@@ -29,6 +29,7 @@ class LanguageTimingTest {
         try {
             pack.install { true }
             check(DecoderTiming.prepare(pack.dir))
+            hebrewMode(ctx)
             for (language in listOf("he","ar","en")) {
                 val recognizer=OfflineRecognizer(config=OfflineRecognizerConfig(
                     modelConfig=OfflineModelConfig(whisper=OfflineWhisperModelConfig(
@@ -84,6 +85,67 @@ class LanguageTimingTest {
             }
         } finally {
             pack.dir.deleteRecursively()
+        }
+    }
+
+    private fun hebrewMode(ctx:Context) {
+        val pack=VoicePack(ctx,hebrew=true)
+        val prefs=Integration.prefs(ctx)
+        check(!pack.dir.exists() && !HebrewPack.requested(ctx))
+        try {
+            prefs.edit().putBoolean("enabled",true).commit()
+            assertTrue(runCatching { HebrewPack.install(ctx,false) }.isFailure)
+            assertTrue(runCatching { HebrewPack.select(ctx,true) }.isFailure)
+            assertNull(HebrewPack.activeDir(ctx))
+            HebrewPack.install(ctx,true)
+            val deadline=SystemClock.elapsedRealtime()+180000
+            while (!pack.ready() && SystemClock.elapsedRealtime()<deadline) SystemClock.sleep(200)
+            check(pack.ready() && HebrewPack.activeDir(ctx)==pack.dir)
+            val started=SystemClock.elapsedRealtime()
+            var elapsedAudio=0L
+            var timed=0
+            var tokens=0
+            var grouped=0
+            var complete=0
+            HebrewRecognizer(pack.dir).use { recognizer ->
+                repeat(12) { i ->
+                    val bytes=ctx.assets.open("language/he-$i.f32").use { it.readBytes() }
+                    val samples=FloatArray(bytes.size/4)
+                    ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(samples)
+                    elapsedAudio+=samples.size/16
+                    val r=recognizer.decode(samples)
+                    check(r.text.isNotBlank() && r.tokens.size==r.timestamps.size)
+                    if (r.tokens.joinToString("").replace('▁',' ').trim()==r.text.trim()) complete++
+                    tokens+=r.tokens.size
+                    val words=emissionWords(r.text,r.tokens,r.timestamps,Utterance(0,samples.size))
+                    if (words!=null) {
+                        assertEquals(r.text,words.joinToString("") { it.text })
+                        timed++
+                        grouped+=words.size
+                        check(words.first().start>=0 && words.last().end<=samples.size)
+                    }
+                }
+            }
+            val report=JSONObject().put("language","he-zipformer").put("clips",12)
+                .put("audioMs",elapsedAudio).put("decodeMs",SystemClock.elapsedRealtime()-started)
+                .put("timed",timed).put("nativeTokenMatch",complete).put("tokens",tokens).put("wordGroups",grouped)
+            InstrumentationRegistry.getInstrumentation().sendStatus(2,Bundle().apply {
+                putString("stream","AtlasLanguage $report\n")
+            })
+            check(timed>0 && complete>=timed)
+            HebrewPack.select(ctx,false)
+            assertNull(HebrewPack.activeDir(ctx))
+            assertTrue(pack.ready())
+            HebrewPack.select(ctx,true)
+            check(!HebrewPack.sameSelection(ctx,null))
+            HebrewPack.remove(ctx)
+            assertNull(HebrewPack.activeDir(ctx))
+            val until=SystemClock.elapsedRealtime()+10000
+            while (pack.dir.exists() && SystemClock.elapsedRealtime()<until) SystemClock.sleep(100)
+            assertFalse(pack.dir.exists())
+        } finally {
+            HebrewPack.remove(ctx)
+            prefs.edit().remove("enabled").commit()
         }
     }
 }

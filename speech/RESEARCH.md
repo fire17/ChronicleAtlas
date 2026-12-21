@@ -504,3 +504,19 @@ Sherpa's [model loader](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/sherpa
 Both runtime versions reproduced these summary values to four decimals. With identical input filterbanks, direct ONNX runs of the corresponding current and earlier exports gave minimum paired cosine rounding to 1.0000 for all three feature recipes. Removing mean subtraction from the direct recipe raised the ResNet293 different-reader median from 0.0832 to 0.5401. Centered Hamming features gave 0.0798. The direct Kaldi frontend used default frequency limits while [Sherpa's defaults](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/sherpa-onnx/csrc/features.h#L28-L62) use a high cutoff 400 Hz below Nyquist. The direct control does not establish cross-frontend vector parity.
 
 Clean three-second current ResNet34 took Linux RTF 0.0219, versus 0.1376 for current ResNet293 in the 2.0.4 job. With one second the current ResNet34 same-reader median was 0.5306. At 250 ms it was only 0.1597. Reducing gain 100-fold on three-second clean speech left the current phone median at 0.7522. Padding 250 ms of speech with silence to three seconds instead raised the *different-reader* median to 0.9613 and put 248 of 252 pairs at or above 0.90. Current ResNet293 reached 0.8946 and 115 of 252. Overwhelming quiet speech with the same seeded noise pushed all 252 different-reader pairs over 0.90 under both current models. A high cosine in these conditions is unreliable. Profile updates require actual speech support.
+
+### 39 · Rejecting poor evidence before speaker enrollment
+
+[The Kotlin signal test](https://github.com/fire17/ChronicleAtlas/actions/runs/50743825736) used the actual [JVM function](signal-guard/src/VoiceSupport.kt) with 24 utterances from the previous eight readers and 36 from twelve further readers. The function accepts 1–8 s of 16 kHz mono floats. It checks 20 ms frames for changing energy, sufficient active duration and positive lag-one correlation. Its threshold is relative to the recording level. The trial measured a simulated veto before profile enrollment and comparison. A rejection leaves any transcript and activity evidence intact.
+
+| Conditions | Accepted / tested | Different-reader pairs reaching 0.55 | Remaining after veto |
+|---|---:|---:|---:|
+| Clean, 100-fold lower gain, 1 s at either gain, saturated, filtered, moderate noise | 420 / 420 | 1 | 1 |
+| 250 ms alone | 0 / 60 | 0 | 0 |
+| 250 ms padded to 3 s | 0 / 60 | 846 | 0 |
+| Low speech under a common white noise waveform | 0 / 60 | 846 | 0 |
+| Low speech under common filtered noise | 0 / 60 | 846 | 0 |
+| Low speech under unrelated white noise | 0 / 60 | 846 | 0 |
+| Low speech with a fixed tone | 0 / 60 | 0 | 0 |
+
+Across 780 calls the median JVM time was 0.229 ms and p95 0.503 ms. This excludes JVM startup and packet transfer. Every same-reader pair reaching 0.55 in the seven ordinary conditions retained both observations. The short-clip rejection already follows from the phone's one-second minimum. Near-identical noise embeddings also occurred across independently generated noise samples. The test does not establish that varying interference, overlapping voices or whispered speech are distinguishable.

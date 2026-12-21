@@ -139,6 +139,7 @@ internal class Inference(dir: File,val hebrewDir:File?=null): AutoCloseable {
                 at += n
                 if (at == voiced.size) break
             }
+            if (!sufficientVoice(voiced)) continue
             index.assign(vector(voiced), identities.values.toSet())?.let { identities[key] = it }
         }
         val out = mutableListOf<JSONObject>()

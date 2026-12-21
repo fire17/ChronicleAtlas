@@ -16,6 +16,7 @@ android {
     }
     sourceSets["main"].assets.srcDir(rootProject.file("../web"))
     sourceSets["main"].java.srcDir(rootProject.file("../speech/android-native/src"))
+    sourceSets["main"].java.srcDir(rootProject.file("../speech/signal-guard/src"))
     sourceSets["main"].assets.srcDir(rootProject.file("../speech/licenses"))
     packaging { jniLibs.useLegacyPackaging = true }
     compileOptions {
