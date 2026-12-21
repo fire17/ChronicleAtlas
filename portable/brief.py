@@ -5,6 +5,10 @@
 
 Citations use unique source row IDs, never row positions. Output contains plaintext
 interpretations and only the excerpts they cite. Keep both HTML files private.
+The initial date is the local date with the most cited notes, latest on ties.
+Each note appears on all days and in all hours containing a citation start.
+Prior references use lower card numbers. Topic-only associations are displayed separately.
+Input limits are 2,000 proposed notes and 16 MiB of UTF-8 JSON.
 """
 import argparse
 import datetime as dt
@@ -67,6 +71,8 @@ def read_cards(path):
             require(isinstance(cites, list) and 0 < len(cites) <= atlas.MAX_ROWS)
             cites = list(dict.fromkeys(label(k, 2048) for k in cites))
             project = record.get("project")
+            if isinstance(project, str) and not project.strip():
+                project = None
             if project is not None:
                 project = label(project)
             prior = record.get("prior", [])

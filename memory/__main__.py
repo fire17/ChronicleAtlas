@@ -22,6 +22,9 @@ def options():
     read=sub.add_parser("query")
     read.add_argument("operation",choices=list(TOOLS))
     read.add_argument("payload",nargs="?",default="{}",help="JSON object or - for stdin")
+    patch=sub.add_parser("speaker-patch",help="Preview a portable speaker patch, optionally apply it")
+    patch.add_argument("input",nargs="?",default="-")
+    patch.add_argument("--apply",action="store_true",help="Record all decisions after checking their bases")
     sub.add_parser("mcp",help="Read-only MCP over stdio")
     for op in ("review","propose"):
         cmd=sub.add_parser(op)
@@ -44,6 +47,16 @@ def fields(payload):
 
 
 def run(args):
+    if args.command=="speaker-patch":
+        from pathlib import Path
+        from .patches import apply_speakers
+        path=Path(args.db).resolve(strict=True)
+        with (nullcontext(sys.stdin.buffer) if args.input=="-" else open(args.input,"rb")) as src:
+            content=src.read(4_194_305)
+        if len(content)>4_194_304:
+            raise ValueError("Patch too large")
+        with closing(Atlas(path) if args.apply else readonly(path)) as graph:
+            return apply_speakers(graph,json.loads(content),apply=args.apply)
     if args.command in ("query","mcp"):
         with closing(readonly(args.db)) as graph:
             if args.command=="mcp":
