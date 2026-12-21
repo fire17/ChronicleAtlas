@@ -36,14 +36,16 @@ internal fun utterances(spans:List<Span>,size:Int):List<Utterance> {
 }
 
 /** Never reconstruct the transcript from independently decoded UTF-8 byte pieces.
- * If JNI lost a partial code point or normalization changed the string, retain
- * the decoder's text unchanged and withhold alignment for that window.
+ * At incomplete UTF-8 boundaries the fallback proves word grouping separately.
+ * In either case a mismatch with the decoder's complete string withholds timing.
  */
 internal fun alignWords(text:String,pieces:Array<String>,starts:FloatArray,durations:FloatArray,
                         segment:Utterance):List<AlignedWord>? {
     if (text.isBlank() || pieces.isEmpty() || pieces.size!=starts.size || durations.size!=pieces.size) return null
     val all=pieces.joinToString("")
-    if (all.isEmpty() || all.contains('\uFFFD') || pieces.any { it.isEmpty() }) return null
+    if (all.contains('\uFFFD')) return null
+    if (!all.contains(text) || pieces.any { it.isEmpty() })
+        return alignPartialWords(text,pieces,starts,durations,segment)
     val left=all.indexOf(text)
     val right=left+text.length
     if (left<0 || all.take(left).isNotBlank() || all.drop(right).isNotBlank()) return null

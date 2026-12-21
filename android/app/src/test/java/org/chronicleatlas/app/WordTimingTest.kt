@@ -28,6 +28,24 @@ class WordTimingTest {
         assertNull(alignWords("a b",arrayOf("a"," b"),floatArrayOf(0f,.08f),floatArrayOf(.1f,.3f),window))
         assertNull(alignWords("a b",arrayOf("a"," b"),floatArrayOf(0f,.1f),floatArrayOf(.1f,0f),window))
     }
+    @Test fun groupingAcrossBytePieces() {
+        // One Hebrew character and one Arabic character are split across token boundaries.
+        val st=floatArrayOf(.1f,.2f,.3f,.4f)
+        val d=FloatArray(4) { .1f }
+        val clip=Utterance(0,16000)
+        val pieces=arrayOf(" של","ם"," مرح","ا")
+        val text="שלום مرحبا"
+        val words=alignWords(text,pieces,st,d,clip)
+        assertNotNull(words)
+        assertEquals(text,words!!.joinToString("") { it.text })
+        assertEquals(listOf(1600,4800),words.map { it.start })
+        assertNull(alignWords("שלXם مرحبا",pieces,st,d,clip))
+        assertNull(alignWords("שלום מרחבא",pieces,st,d,clip))
+        assertNull(alignWords("שלום  مرحبا",pieces,st,d,clip))
+        assertNull(alignWords("שלוים مرحبا",pieces,st,d,clip))
+        assertNull(alignWords(text,pieces,st,floatArrayOf(.1f,.3f,.1f,.1f),clip))
+        assertNull(alignWords(text,pieces,st,floatArrayOf(.1f,Float.NaN,.1f,.1f),clip))
+    }
     @Test fun windowsBounded() {
         val spans=listOf(Span(0,321000,setOf(0)),Span(350000,355000,setOf(1)))
         val ranges=utterances(spans,355000)
