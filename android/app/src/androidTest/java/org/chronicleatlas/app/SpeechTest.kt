@@ -127,6 +127,20 @@ class SpeechTest {
             screen.onActivity { activity = it }
             report("begin", JSONObject().put("fixtureMs", fixture.size * 500L / Adts.RATE))
             install()
+            val review=InstrumentationRegistry.getArguments().getString("acousticTest")=="yes"
+            val initial=call("engine")
+            assertEquals("absent",initial.getString("reviewState"))
+            assertEquals(review,initial.getBoolean("reviewAvailable"))
+            assertTrue(runCatching { call("installReview") }.isFailure)
+            if (review) {
+                call("installReview","consent" to true)
+                until("acoustics",420) {
+                    val state=call("engine").getString("reviewState")
+                    check(state!="error") { "Acoustic pack installation failed" }
+                    state=="ready"
+                }
+                assertEquals(107_012_128L,java.io.File(VoicePack(ctx,true).dir,"review-q8.gguf").length())
+            }
             screen.onActivity {
                 check(Capture.begin())
                 it.startForegroundService(Intent(it, RecorderService::class.java).setAction("start"))
@@ -164,6 +178,22 @@ class SpeechTest {
                 assertTrue(begin >= 0 && begin < end && end <= segment.durationMs)
                 assertEquals(segment.startedAt + begin, item.getLong("startedAt"))
                 assertEquals(segment.startedAt + end, item.getLong("endAt"))
+            }
+            for (item in items) {
+                assertFalse(item.optBoolean("reviewFallback"))
+                assertEquals(review,item.optBoolean("acousticReview"))
+                if (item.optBoolean("overlap")) assertEquals("unknown",item.getString("speaker"))
+            }
+            if (review) {
+                assertFalse(call("engine").getBoolean("reviewFallback"))
+                assertTrue(items.all { it.getString("model").contains("nemotron-3-q8") })
+                // The client accepts only same-UID replies from a different process.
+                report("reviewed",JSONObject().put("spans",items.size)
+                    .put("overlapWarnings",items.count { it.optBoolean("overlap") }))
+                call("removeReview")
+                until("review-removal",90) { !VoicePack(ctx,true).dir.exists() }
+                assertEquals("absent",call("engine").getString("reviewState"))
+                assertTrue(VoicePack(ctx).ready())
             }
             val term = nonempty.first().getString("text").trim().take(8)
             assertTrue(call("query","sessionId" to id,"q" to term).getJSONArray("items").length() > 0)
