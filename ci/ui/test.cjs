@@ -354,7 +354,8 @@ function fakeNative(){
     window.atlasEvent({type:'restore',...restore});
     if(restore.state==='completed'){
       recordings.unshift({id:restore.id,origin:'timeline',sourceType:restore.sourceType,importedAt:Date.UTC(2026,10,20,10),
-        sourceSessionId:restore.sourceType==='folder'?'folder-source':'earlier-source',
+        sourceSessionId:restore.sourceType==='folder'?(restore.hasEndReceipt?'folder-with-end':'folder-source'):'earlier-source',
+        hasEndReceipt:restore.hasEndReceipt,
         startedAt:restore.startedAt,endedAt:restore.endedAt,durationMs:restore.durationMs,
         retentionDays:restore.retentionDays,segments:restore.totalSegments,bytes:restore.totalBytes,status:'completed'});
       window.atlasEvent({type:'changed'});
@@ -405,7 +406,7 @@ function fakeNative(){
         restore={state:'choosing',sourceType:r.action==='restoreFolder'?'folder':'zip'};break;
       case 'confirmRestore':
         if(!r.consent||restore.state!=='preview'||restore.previewId!==r.previewId||
-          (restore.sourceType==='folder'&&r.acceptPartial!==true)||
+          (restore.sourceType==='folder'&&restore.hasEndReceipt!==true&&r.acceptPartial!==true)||
           restore.freeBytes<restore.requiredBytes||![0,1,7,30,90].includes(r.retentionDays))
           return JSON.stringify({ok:false,errorCode:'changed'});
         restore={...restore,state:'restoring',retentionDays:r.retentionDays};break;
@@ -479,6 +480,7 @@ function fakeNative(){
       case 'chooseBackup':
         if(r.consent!==true||typeof r.includeExisting!=='boolean')throw Error('Expected backup consent');
         backup={state:'copying',includeExisting:r.includeExisting,pending:2,pendingBytes:3000000,pendingUnknown:r.includeExisting?1:0,verified:1,skipped:0};
+        if(r.includeExisting)Object.assign(backup,{completedSessions:2,pendingCompletions:1});
         setTimeout(()=>{backup={...backup,state:'unavailable',reason:r.includeExisting?'capture_space':undefined,skipped:1};window.atlasEvent({type:'backup'})},30);
         break;
       case 'retryBackup':backup={...backup,state:'ready',verified:3,verifiedBytes:600000,lastVerifiedAt:start,skipped:0,pending:0};break;
@@ -638,6 +640,26 @@ async function restoreBridge(browser){
   await update({state:'completed',id:'folder-copy'});
   await select('dismiss').click();
   await assertText(page,'.session .restore-origin',/שוחזר מתיקיית גיבוי.*סוף ההקלטה חסר/);
+  await click(page,'language');
+  await click(page,'restoreArchive');await select('folder').click();
+  await update({...preview,previewId:'complete-folder',hasEndReceipt:true});
+  await assertText(page,'dialog',/Source and timing unverified.*Matches the recorder’s end receipt/);
+  assert.equal(await page.locator('#restore-partial').count(),0);
+  assert.ok(await select('confirm').isEnabled());
+  await update({hasEndReceipt:false},false);
+  await select('confirm').click();
+  assert.equal(await count('confirmRestore'),2,'changed receipt requires another review');
+  assert.equal(await page.isChecked('#restore-partial'),false);
+  assert.ok(await select('confirm').isDisabled());
+  await update({hasEndReceipt:true,previewId:'receipts-rechecked'});
+  await select('confirm').click();
+  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.action==='confirmRestore').at(-1)),
+    {action:'confirmRestore',consent:true,previewId:'receipts-rechecked',retentionDays:30});
+  await update({state:'completed',id:'complete-folder-copy'});
+  await assertText(page,'dialog',/Matches the recorder’s end receipt.*Source and timing unverified/);
+  await select('dismiss').click();
+  await assertText(page,'.session .restore-origin',/Matches the recorder’s end receipt.*Source and timing unverified/);
+  assert.doesNotMatch(await page.locator('.session .restore-origin').first().textContent(),/may be missing/);
   for(const key of ['process','chooseBackup','play','export','delete'])assert.equal(await count(key),0);
   await page.close();
 }
@@ -922,6 +944,8 @@ async function nativeBridge(browser){
     assert.equal((await page.locator('#backup').textContent()).includes('Queued AAC audio · 3.0 MB'),!includeExisting);
     await page.waitForSelector('[data-act="retryBackup"]');
     assert.equal((await page.locator('#backup').textContent()).includes('preserve recording space'),includeExisting);
+    assert.equal((await page.locator('#backup').textContent()).includes('Verified end receipts · 2'),includeExisting);
+    assert.equal((await page.locator('#backup').textContent()).includes('Recordings awaiting final checks · 1'),includeExisting);
     await click(page,'retryBackup');
     await assertText(page,'#backup',/Verified segments · 3/);
     await assertText(page,'#backup',includeExisting?/Includes earlier/:/Active and future/);

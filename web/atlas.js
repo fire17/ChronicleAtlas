@@ -1180,8 +1180,8 @@ function enginePanel(){
     reviewEnginePanel(names)+'</div>';
 }
 function reviewDescription(){
-  return '<p><bdi dir="ltr">NVIDIA Nemotron-3-Diarization Q8</bdi> · '+
-    t('הורדה של כ־107 MB מ־Hugging Face.','Download about 107 MB from Hugging Face.')+'</p>'+
+  return '<p><bdi dir="ltr">NVIDIA Nemotron-3-Diarization Q8</bdi><br>'+
+    t('הורדה של כ־<bdi dir="ltr">107 MB</bdi> מ־<bdi dir="ltr">Hugging Face</bdi>.','Download about 107 MB from Hugging Face.')+'</p>'+
     '<p>'+t('בדיקה ניסיונית של חלוקת הדיבור בין קולות במקטעים חדשים, במכשיר בלבד. היא אינה מוכיחה זהות. העיבוד הנוסף עלול לצרוך יותר זיכרון, לחמם את המכשיר ולעכב את התמלול. במקרה של כשל יתבצע ניתוח רגיל.',
       'Experimental speaker review runs locally on new segments. It cannot prove identity. It may use more memory, increase heat and delay transcription. Standard analysis takes over if review fails.')+'</p>';
 }
@@ -1222,6 +1222,10 @@ function backupPanel(){
   const known=Number.isSafeInteger(info.pendingBytes)&&info.pendingBytes>=0&&info.pendingUnknown===0&&info.pending>0;
   const summary=enabled?'<p>'+t('מקטעים שאומתו','Verified segments')+' · <bdi>'+Number(info.verified||0)+' ('+size(info.verifiedBytes||0)+')</bdi><br>'+
     t('ממתינים','Pending')+' · '+Number(info.pending||0)+' · '+t('דולגו','Skipped')+' · '+Number(info.skipped||0)+'</p>'+
+    (Number.isSafeInteger(info.completedSessions)&&info.completedSessions>=0?
+      '<small>'+t('רשומות סיום שאומתו','Verified end receipts')+' · '+info.completedSessions+'</small>':'')+
+    (Number.isSafeInteger(info.pendingCompletions)&&info.pendingCompletions>=0?
+      '<small>'+t('הקלטות בהמתנה לבדיקה סופית','Recordings awaiting final checks')+' · '+info.pendingCompletions+'</small>':'')+
     (known?'<small>'+t('שמע AAC בתור','Queued AAC audio')+' · <bdi>'+size(info.pendingBytes)+'</bdi> · '+
       t('ייתכן שיידרש נפח נוסף אצל הספק.','Provider storage may require additional space.')+'</small>':'')+
     (info.lastVerifiedAt>0?'<small>'+t('אימות אחרון','Last verified')+' · '+displayDate(info.lastVerifiedAt)+' · <bdi>'+clock(info.lastVerifiedAt)+'</bdi></small>':'')+
@@ -1929,7 +1933,7 @@ function click(target){
       ask(t('כיבוי גיבוי','Disable backup'),t('התור יבוטל והגישה לתיקייה תוסר. עותקים קיימים וקבצים חלקיים עשויים להישאר אצל הספק.','This cancels queued copies and releases folder access. Existing copies and partial files may remain with the provider.'),t('כיבוי','Disable'),'disableBackup',true);
       return;
     case 'disableBackup':case 'retryBackup':close();call(action);refreshBackup();return;
-    case 'install':ask(t('התקנת מודלים','Install models'),t('הורדה מ־GitHub ומ־Hugging Face, כ־191 MB.','Download about 191 MB from GitHub and Hugging Face.'),t('הורדה','Download'),'installEngine');return;
+    case 'install':ask(t('התקנת מודלים','Install models'),t('הורדה מ־<bdi>GitHub</bdi> ומ־<bdi>Hugging Face</bdi>, כ־<bdi dir="ltr">191 MB</bdi>.','Download about 191 MB from GitHub and Hugging Face.'),t('הורדה','Download'),'installEngine');return;
     case 'remove':ask(t('הסרת מודלים','Remove models'),t('תמלול נוסף ידרוש הורדה מחדש.','More processing will require another download.')+
       (engine.reviewAvailable===true&&engine.reviewState!=='absent'?' '+t('גם חבילת בדיקת הקולות תוסר.','The speaker review pack will also be removed.'):''),
       t('הסרה','Remove'),'removeEngine',true);return;

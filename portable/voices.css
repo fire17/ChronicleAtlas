@@ -108,6 +108,10 @@
   .v-queue .row .soft{padding-inline:10px}
   #v-count{font-size:14px}
 }
+@media(max-width:560px){
+  /* Keep the date and timestamp visible when two sessions share a day. */
+  .v-controls label:first-child,.v-controls label:last-child{grid-column:1/-1}
+}
 @media(max-width:375px){
   #nav .navlink{font-size:10px;padding-inline:2px}
   .v-compare-wrap,.v-timeline,.v-totals,.v-queue{padding:12px}

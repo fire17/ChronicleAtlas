@@ -172,7 +172,7 @@ function filters(){
   const control=(id,title,choices)=>'<label class="pick"><select id="'+id+'"'+label(title)+'>'+choices+'</select>'+icon('down',15)+'</label>';
   const kindsUsed=new Set(cards.map(c=>c.kind));
   $('#filters').innerHTML='<label class="find">'+icon('search',19)+'<input id="search" type="search" autocomplete="off" spellcheck="false" maxlength="200" dir="auto" value="'+esc(state.q)+'" placeholder="'+
-    t('חיפוש בהערות ובמקורות','Search notes and excerpts')+'"'+label(t('חיפוש','Search'))+'></label>'+
+    t('חיפוש בהערות ובמקורות','Find notes or sources')+'"'+label(t('חיפוש בהערות ובמקורות','Search notes and excerpts'))+'></label>'+
     control('project',t('פרויקט','Project'),option('',t('כל הפרויקטים','All projects'),state.project)+
       projects.map((p,i)=>option(String(i),p,state.project)).join('')+(cards.some(c=>!c.project)?option('-',t('ללא פרויקט','No project'),state.project):''))+
     control('kind',t('סוג הצעה','Proposal type'),option('',t('כל הסוגים','All types'),state.kind)+

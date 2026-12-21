@@ -33,7 +33,10 @@ window.createTimelineRestore=({call,modal,t,esc,icon,button,displayDate,clock,du
     esc(displayDate(ms))+' <bdi>'+clock(ms)+'</bdi>':'—';
   const warning=()=>t('המקור והזמנים לא אומתו','Source and timing unverified');
   const folder=s=>s.sourceType==='folder';
-  const incomplete=()=>t('ייתכן שסוף ההקלטה חסר','The end of the recording may be missing');
+  const endReceipt=s=>folder(s)&&s.hasEndReceipt===true;
+  const needsAcknowledgement=s=>folder(s)&&!endReceipt(s);
+  const endLabel=s=>endReceipt(s)?t('תואם לרשומת הסיום של המקליט','Matches the recorder’s end receipt'):
+    t('ייתכן שסוף ההקלטה חסר','The end of the recording may be missing');
   const title=s=>folder(s)&&s.state==='choosing'?t('בחירת תיקיית הקלטה','Choose a recording folder'):
     folder(s)&&s.state==='checking'?t('בדיקת רשומות הגיבוי','Checking backup receipts'):states()[s.state];
   const manual=()=>t('אפשר לתמלל במכשיר או לייצא ידנית בתפריט הניהול. הקלטות ששוחזרו מוחרגות מגיבוי אוטומטי לתיקייה.',
@@ -42,7 +45,7 @@ window.createTimelineRestore=({call,modal,t,esc,icon,button,displayDate,clock,du
     if(s?.origin!=='timeline')return '';
     const label=folder(s)?t('שוחזר מתיקיית גיבוי','Restored from backup folder'):t('שוחזר מקובץ ZIP','Restored from ZIP');
     return '<aside class="restore-origin"><strong>'+label+'</strong> · '+stamp(s.importedAt)+
-      '<small>'+warning()+(folder(s)?' · '+incomplete():'')+'</small>'+(details?'<p>'+manual()+'</p>':'')+'</aside>';
+      '<small>'+(folder(s)?endLabel(s)+' · ':'')+warning()+'</small>'+(details?'<p>'+manual()+'</p>':'')+'</aside>';
   }
   function panel(s=read()){
     if(!s)return '';
@@ -72,12 +75,13 @@ window.createTimelineRestore=({call,modal,t,esc,icon,button,displayDate,clock,du
         (d?d+' '+(d===1?t('יום','day'):t('ימים','days')):t('עד למחיקה','Until deleted'))+'</option>').join('')+'</select></label>'+
       (folder(s)?'<p>'+t('נבדקו רשומות הגיבוי בלבד. בעת השחזור נבדוק את השמע מול הרשומות ונאחד כפילויות זהות.',
         'Only backup receipts have been inspected. Audio will be checked against the receipts and identical duplicates combined during restore.')+'</p>'+
+        (endReceipt(s)?'<p class="end-receipt">'+endLabel(s)+'</p>':
         '<label class="check restore-consent"><input type="checkbox" id="restore-partial" required><span>'+
         t('ידוע לי שגם אם כל המקטעים רצופים, ייתכן שסוף ההקלטה חסר.',
-          'I understand the end of the recording may be missing even if all segments are consecutive.')+'</span></label>':
+          'I understand the end of the recording may be missing even if all segments are consecutive.')+'</span></label>'):
         '<p>'+t('נבדק ציר הזמן בלבד. קובץ השמע ייבדק בעת השחזור.','Only the timeline has been inspected. Audio will be checked during restore.')+'</p>')+
       (enabled(s)?'':'<p role="alert">'+error(busy()?'recording':lowSpace(s)?'storage':'changed')+'</p>')+
-      '<div class="actions">'+action('confirm',t('אישור ושחזור','Confirm restore'),'primary',!enabled(s)||folder(s))+
+      '<div class="actions">'+action('confirm',t('אישור ושחזור','Confirm restore'),'primary',!enabled(s)||needsAcknowledgement(s))+
       cancel()+action('recheck',t('בדיקה חוזרת','Recheck'))+'</div>';
   }
   const progress=s=>{
@@ -105,12 +109,14 @@ window.createTimelineRestore=({call,modal,t,esc,icon,button,displayDate,clock,du
           '<p>'+t('אפשר לסגור את החלון ולחזור לארכיון. התחלת הקלטה תפסיק את השחזור.','You can close this window and return to Library. Starting a recording interrupts the restore.')+'</p>'+
           (s.state==='cancelling'?'':cancel());
       default:
-        return '<p role="status">'+(s.state==='completed'?warning()+'. '+(folder(s)?incomplete()+'. ':'')+manual():s.state==='failed'?
+        return '<p role="status">'+(s.state==='completed'?(folder(s)?endLabel(s)+' · ':'')+warning()+'. '+manual():s.state==='failed'?
           error(s.errorCode):t('השחזור הופסק.','The restore stopped.'))+'</p>'+
           action('dismiss',t('סיום','Done'),'primary');
     }
   }
   const sheet=()=>modal.querySelector('.restore-sheet');
+  const samePreview=(view,s)=>view.dataset.preview===s.previewId&&view.dataset.source===(s.sourceType||'zip')&&
+    view.dataset.receipt===String(endReceipt(s));
   function show(s,choice){
     if(!s){toast(error());return}
     popup('restore',title(s),'<section class="restore-sheet">'+content(s,choice)+'</section>');
@@ -118,6 +124,7 @@ window.createTimelineRestore=({call,modal,t,esc,icon,button,displayDate,clock,du
     view.dataset.step=s.state;
     view.dataset.preview=s.previewId||'';
     view.dataset.source=s.sourceType||'zip';
+    view.dataset.receipt=String(endReceipt(s));
     view.dataset.ready=String(enabled(s));
     const heading=modal.querySelector('#dialog-title');
     heading.tabIndex=-1;
@@ -137,8 +144,7 @@ window.createTimelineRestore=({call,modal,t,esc,icon,button,displayDate,clock,du
     if(s.state===current.dataset.step){
       const region=current.querySelector('#restore-progress');
       if(region)region.innerHTML=progress(s);
-      if(s.state!=='preview'||s.previewId===current.dataset.preview&&
-          (s.sourceType||'zip')===current.dataset.source&&current.dataset.ready===String(enabled(s)))return;
+      if(s.state!=='preview'||samePreview(current,s)&&current.dataset.ready===String(enabled(s)))return;
     }
     show(s,s.previewId===current.dataset.preview?Number(current.querySelector('#restore-days')?.value):undefined);
   }
@@ -152,7 +158,7 @@ window.createTimelineRestore=({call,modal,t,esc,icon,button,displayDate,clock,du
     if(!target||!view?.contains(target)||target.disabled)return;
     const kind=target.dataset.restore,s=read();
     if(!s){toast(error());return}
-    if(view.dataset.step!==s.state||s.state==='preview'&&(s.previewId!==view.dataset.preview||(s.sourceType||'zip')!==view.dataset.source)){
+    if(view.dataset.step!==s.state||s.state==='preview'&&!samePreview(view,s)){
       show(s);toast(error('changed'));return;
     }
     let result;
@@ -163,7 +169,7 @@ window.createTimelineRestore=({call,modal,t,esc,icon,button,displayDate,clock,du
       const retentionDays=Number(view.querySelector('#restore-days').value);
       if(kind==='recheck'||!enabled(s)||!days.includes(retentionDays)){show(s,retentionDays);return}
       const request={consent:true,previewId:s.previewId,retentionDays};
-      if(folder(s)){
+      if(needsAcknowledgement(s)){
         if(!view.querySelector('#restore-partial')?.checked){toast(error('consent'));return}
         request.acceptPartial=true;
       }

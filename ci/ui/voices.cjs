@@ -45,12 +45,15 @@ module.exports=async function voices(browser,dir){
     await page.setViewportSize({width,height});
     const geometry=await page.evaluate(()=>{
       const header=[...document.querySelectorAll('header button')],nav=document.querySelector('nav').getBoundingClientRect();
-      return {scroll:document.documentElement.scrollWidth,collision:header.some(item=>{
+      const session=document.querySelector('#v-session');
+      return {wideSession:session.clientWidth>=document.querySelector('.v-controls').clientWidth-4,
+        scroll:document.documentElement.scrollWidth,collision:header.some(item=>{
         const b=item.getBoundingClientRect();
         return b.left<nav.right&&b.right>nav.left&&b.top<nav.bottom&&b.bottom>nav.top;
       })};
     });
     assert.ok(geometry.scroll<=width+1,'voices view overflow at '+width);
+    if(width<=560)assert.ok(geometry.wideSession,'recording selector needs the full row at '+width);
     assert.equal(geometry.collision,false,'header collision at '+width);
   };
   page.on('request',r=>{if(!r.url().startsWith('file:')&&!r.url().startsWith('blob:'))errors.push('non-local request')});
