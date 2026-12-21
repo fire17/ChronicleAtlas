@@ -308,6 +308,37 @@ async function keyboardUI(browser){
     await press('Home');await focus('.hub');
     await press('ArrowRight');await press('Enter');await focus('.crumbs .last');
     await enter('[data-act=rootTopic]');
+    // A fold only changes disclosure. Branch selection changes the map.
+    // Exercise the accessible button names and navigation in both directions.
+    await enter('.chart-tools [data-act=tree]');
+    const en=lang==='en',forward=en?'ArrowRight':'ArrowLeft',back=en?'ArrowLeft':'ArrowRight';
+    const tree=page.getByRole('list',{name:en?'Topic hierarchy':'היררכיית נושאים',exact:true});
+    const fold=tree.getByRole('button',{name:en?'Subtopics of Studio':'תתי־נושאים של סטודיו'});
+    const primary=tree.getByRole('button',{name:en?/^Studio ·/:/^סטודיו ·/});
+    const child=en?'Concept':'קונספט';
+    const snapshot=()=>tree.ariaSnapshot();
+    assert.ok((await snapshot()).includes(child));
+    await fold.press('Space');
+    assert.equal(await fold.getAttribute('aria-expanded'),'false');
+    assert.ok(!(await snapshot()).includes(child),'collapsed branches leave the accessibility tree');
+    await press('Tab');
+    assert.ok(await primary.evaluate(b=>b===document.activeElement));
+    await press(forward);
+    assert.equal(await fold.getAttribute('aria-expanded'),'true');
+    assert.ok((await snapshot()).includes(child));
+    await press(forward);await focus('.tree ul .tree-link');
+    await press('ArrowDown');await focus('.tree ul .tree-link');
+    await press('ArrowUp');await press(back);
+    assert.ok(await primary.evaluate(b=>b===document.activeElement));
+    await page.evaluate(()=>scrollTo(0,0));
+    await page.screenshot({path:dir+'/topic-tree-'+lang+'.png'});
+    await tree.getByRole('button',{name:new RegExp('^'+child+' ·')}).press('Enter');
+    await focus('.crumbs .last');
+    const path=page.getByRole('group',{name:en?'Topic path':'נתיב הנושא'});
+    assert.equal(await path.locator('[aria-current=location]').textContent(),child);
+    assert.match(await snapshot(),en?/Sounds/:/צלילים/);
+    await enter('.crumbs [data-act=rootTopic]');
+    await enter('.chart-tools [data-act=tree]');
     await enter('.skip[href="#readings"]');await focus('#readings h2');
     const source=page.locator('.excerpt').first();
     await assertText(page,'.excerpt .source-label',lang==='he'?/בדיונית/:/Fictional/);

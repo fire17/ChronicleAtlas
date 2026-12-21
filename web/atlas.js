@@ -790,15 +790,44 @@ function tree(rows,branch=[],depth=0){
   const start=depth?0:treePage*50,end=depth?12:start+50;
   const body=branches.slice(start,end).map(([child,n],idx)=>{
     const path=[...branch,child],inner=depth?'':tree(rows,path,depth+1);
-    const line=button('branch','<span>'+esc(child)+'</span><bdi>'+n+'</bdi>','tree-link',attrPath(path));
-    return '<li style="--ink:'+palette[idx%palette.length]+'">'+(inner?
-      '<details '+(depth===0?'open':'')+'><summary>'+line+'</summary><ul>'+inner+'</ul></details>':line)+'</li>';
+    const count=assignments?t('שיוכים','topic links'):t('קטעים','excerpts');
+    const line=button('branch','<span dir="auto">'+esc(child)+'</span><bdi>'+n+'</bdi>','tree-link',attrPath(path)+
+      ' aria-label="'+esc(child+' · '+count+' '+n)+'" aria-keyshortcuts="ArrowLeft ArrowRight ArrowDown ArrowUp Home End"');
+    const id='branch-'+idx;
+    const fold=inner?tool('fold','next',t('תתי־נושאים של ','Subtopics of ')+child,'topic-fold',
+      'aria-expanded="true" aria-controls="'+id+'"'):'';
+    return '<li style="--ink:'+palette[idx%palette.length]+'"><div class="tree-row">'+fold+line+'</div>'+
+      (inner?'<ul role="list" id="'+id+'" aria-label="'+esc(child)+'">'+inner+'</ul>':'')+'</li>';
   }).join('');
-  if(depth)return body+(branches.length>end?'<li>'+button('branch','+'+(branches.length-end),'link',attrPath(branch))+'</li>':'');
+  if(depth)return body+(branches.length>end?'<li>'+button('branch','+'+(branches.length-end)+' '+t('נושאים','topics'),'link',attrPath(branch))+'</li>':'');
   return body+(branches.length>50?'<li class="paging">'+
     button('treePrev',t('הקודם','Previous'),'soft',treePage?'':'disabled')+
     '<bdi>'+(start+1)+'–'+Math.min(end,branches.length)+' / '+branches.length+'</bdi>'+
     button('treeNext',t('הבא','Next'),'soft',end<branches.length?'':'disabled')+'</li>':'');
+}
+function foldTopic(control){
+  const group=document.getElementById(control.getAttribute('aria-controls'));
+  if(!group)return;
+  group.hidden=!group.hidden;
+  control.setAttribute('aria-expanded',String(!group.hidden));
+}
+function topicKey(e){
+  const row=e.target.closest('.tree-row');
+  if(!row||!['ArrowDown','ArrowUp','ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;
+  e.preventDefault();
+  const fold=row.querySelector('.topic-fold');
+  if(e.key===(english?'ArrowRight':'ArrowLeft')){
+    if(fold?.getAttribute('aria-expanded')==='false')foldTopic(fold);
+    else focusSection(row.nextElementSibling?.querySelector('.tree-link'));
+  }else if(e.key===(english?'ArrowLeft':'ArrowRight')){
+    if(fold?.getAttribute('aria-expanded')==='true')foldTopic(fold);
+    else focusSection(row.closest('ul').previousElementSibling?.querySelector('.tree-link'));
+  }else{
+    const links=[...document.querySelectorAll('.tree-link')].filter(el=>!el.closest('[hidden]'));
+    const i=links.indexOf(row.querySelector('.tree-link'));
+    const pos={ArrowDown:i+1,ArrowUp:i-1,Home:0,End:links.length-1}[e.key];
+    focusSection(links[Math.max(0,Math.min(pos,links.length-1))]);
+  }
 }
 const radial=(x,y,r,angle)=>[+(x+r*Math.sin(angle)).toFixed(2),+(y-r*Math.cos(angle)).toFixed(2)];
 // An arc always represents at least one shared excerpt. A thread must be inspectable, never decorative.
@@ -845,7 +874,8 @@ function topicTotal(){
 }
 function chart(){
   if(!items.length)return emptyReadings();
-  if(treeView)return '<ul class="tree">'+(tree(items,topic)||'<li>'+button('evidence',t('לקריאת הקטעים','Read excerpts'),'soft')+'</li>')+'</ul>';
+  if(treeView)return '<ul role="list" class="tree" aria-label="'+t('היררכיית נושאים','Topic hierarchy')+'">'+
+    (tree(items,topic)||'<li>'+button('evidence',t('לקריאת הקטעים','Read excerpts'),'soft')+'</li>')+'</ul>';
   const history=replay?.history;
   const branches=history?history.active(matchedCount):children(items,topic);
   const positions=[[355,87],[135,230],[124,85],[366,233],[250,36],[250,282]];
@@ -879,7 +909,7 @@ function chart(){
     nodes+=satellites+'<g class="node root-node'+(current?' cited':'')+'" role="button" tabindex="-1" aria-label="'+esc(label)+' · '+n+
       (current?t(' · בקטע הנוכחי',' · current excerpt'):'')+'" data-act="branch" '+attrPath(path)+' transform="translate('+x+' '+y+')" style="--ink:'+shade+'"><title>'+esc(label)+'</title><circle r="'+(r+13)+'" fill="url(#aura'+index+')"/>'+cue+'<circle class="orb" r="'+r+'"/><text class="count" y="5" style="font-size:'+Math.min(15,2.8*r/String(n).length)+'px">'+n+'</text><text y="'+labelY+'" class="node-label">'+esc(short(label,10))+'</text></g>';
   });
-  const center=topic.length&&!assignments?topic.at(-1):t('קטעים','excerpts');
+  const center=topic.length&&branches.length&&!assignments?topic.at(-1):t('קטעים','excerpts');
   return '<svg viewBox="0 0 500 320" class="constellation" role="group" aria-label="'+t('נושאים וקשרים','Topics and links')+'">'+
     '<defs>'+palette.map((c,i)=>'<radialGradient id="aura'+i+'"><stop stop-color="'+c+'" stop-opacity=".64"/><stop offset="1" stop-color="'+c+'" stop-opacity="0"/></radialGradient>').join('')+'</defs>'+
     '<g fill="#c7ebe9">'+stars+'</g><g stroke="#6c9da3" stroke-opacity=".24" fill="none">'+
@@ -894,15 +924,20 @@ function chart(){
 }
 function graphPanel(){
   const paths=assignments&&(assignmentMore||assignmentOffset);
-  return '<section class="chart"><div class="chart-tools"><div class="crumbs'+(related.length?' paired':'')+'">'+
+  const count=topicTotal();
+  const terminal=topic.length&&items.length&&!count&&!paths&&!treeView;
+  return '<section class="chart"><div class="chart-tools"><div class="crumbs'+(related.length?' paired':'')+'"'+
+    (topic.length?' role="group" aria-label="'+t('נתיב הנושא','Topic path')+'"':'')+'>'+
     (topic.length?button('rootTopic',t('הכול','All'),'link')+topic.map((part,i)=>'<span>·</span>'+
-      button('branch','<bdi>'+esc(short(part))+'</bdi>',i===topic.length-1?'last':'link',attrPath(topic.slice(0,i+1))+
+      button('branch','<bdi>'+esc(i===topic.length-1?part:short(part))+'</bdi>',i===topic.length-1?'last':'link',attrPath(topic.slice(0,i+1))+
         ' aria-label="'+esc(part)+'" title="'+esc(part)+'"'+(i===topic.length-1?' aria-current="location"':''))).join('')+
     (related.length?button('clearRelated','+ <bdi>'+esc(short(related.at(-1)))+'</bdi>'+icon('close'),'link',
       'aria-label="'+esc(t('הסרת נושא קשור','Remove related topic')+' · '+related.at(-1))+'" title="'+esc(related.at(-1))+'"'):''):
     '<span class="subtle">'+(assignments?t('במרכז קטעים, בענפים שיוכי נושא','Excerpts in center, topic links on branches'):t('בחירת נושא מציגה מקורות','Select a topic to trace its sources'))+'</span>')+'</div>'+
     tool('tree',treeView?'map':'list',treeView?t('מפה','Map'):t('היררכיית נושאים','Topic hierarchy'),'thin')+'</div>'+
-    '<div class="sky">'+chart()+'</div><div class="chart-foot"><span>'+icon('layers')+topicTotal()+' '+t('נושאים','topics')+'</span>'+
+    '<div class="sky">'+chart()+'</div><div class="chart-foot">'+
+    (terminal?button('evidence',icon('transcript')+t('למקור','Sources'),'link leaf-source'):
+      '<span>'+icon('layers')+count+' '+t('נושאים','topics')+'</span>')+
     (!replay&&!returnPoint&&items.length?button('replay',icon('play')+t('שחזור','Replay'),'link start-replay'):'')+
     button('cumulative',(replay?t('כולל תקופות קודמות','Include earlier periods'):t('מצטבר','Cumulative'))+'<i class="switch"></i>','toggle'+active(cumulative),flag(cumulative)+(whole?' disabled':''))+'</div>'+
     (paths?'<div class="paging path-pages">'+button('pathsPrev',t('הקודם','Previous'),'soft',assignmentOffset?'':'disabled')+
@@ -999,22 +1034,28 @@ function topicHistory(){
     const track='<svg viewBox="0 0 320 32" preserveAspectRatio="none" aria-hidden="true">'+
       '<path d="M0 29H320" stroke="#395151"/>'+marks+'<path d="M'+pos+' 1v30" stroke="#f7edc7" stroke-width="1.5"/></svg>';
     const cited=citesBranch(lane.name);
+    const selected=replay.citation?.path[topic.length]===lane.name;
+    const source=selected&&cited?button('historySource',icon('transcript')+t('פרטי מקור','Source details')+
+      '<bdi>'+esc(replayClock(replay.at))+'</bdi>','history-source',
+      'id="history-source" aria-haspopup="dialog" aria-controls="modal"'):
+      selected?'<small class="history-missing" id="history-source">'+citationGone()+'</small>':'';
     const guidance=t('מעבר בין אזכורים','Jump between mentions')+' · '+title+
+      ' · '+t('אזכורים בטווח','Mentions in window')+' '+current+
       (cited?t(' · בקטע הנוכחי',' · current excerpt'):'');
     return '<div class="history-row'+(cited?' cited':'')+'" style="--ink:'+palette[lane.id]+'" data-earlier="'+lane.before+'" data-current="'+current+'">'+
       button('branch','<i></i><span>'+esc(title)+'</span>','history-name',
         count?attrPath([...topic,lane.name])+' title="'+esc(lane.name)+'"':'disabled')+
       button('historyTrack',track,'history-track','dir="ltr" data-value="'+lane.id+'" aria-label="'+esc(guidance)+'" title="'+esc(guidance)+
-        '" aria-keyshortcuts="ArrowLeft ArrowRight Home End"'+(used?'':' disabled'))+
-      '<bdi>'+(lane.before?lane.before+' + ':'')+current+'</bdi></div>';
+        '" aria-describedby="history-help'+(selected?' history-source':'')+'" aria-keyshortcuts="ArrowLeft ArrowRight Home End"'+(used?'':' disabled'))+
+      '<bdi>'+(lane.before?lane.before+' + ':'')+current+'</bdi>'+source+'</div>';
   }).join('');
   const stamp=ms=>replay.last-replay.first<3600000?clock(ms)+':'+two(new Date(ms).getSeconds()):
     replay.last-replay.first<86400000?clock(ms):displayDate(ms,{day:'numeric',month:'short',year:'2-digit'});
   return '<section id="topic-history"><div class="history-head"><h2>'+icon('layers')+t('נושאים לאורך הזמן','Topics over time')+'</h2>'+
     '<small>'+tagHistoryCounts(before,stop-before)+'</small></div>'+
     (lanes?'<div class="history-lanes">'+lanes+'</div><div class="history-axis" dir="ltr"><bdi>'+stamp(replay.first)+'</bdi><bdi>'+stamp(replay.last)+'</bdi></div>'+
-      '<p>'+t('בחירת שם פותחת תתי־נושאים. בחירת עמודה עוברת לאזכור הקרוב. עמודות חיוורות מסמנות אזכורים מאוחרים יותר.',
-        'Select a name for subtopics. Select a bar to seek the nearest mention. Faint bars show later mentions.')+'</p>':
+      '<p id="history-help">'+t('בחירת שם פותחת תתי־נושאים. בחרו עמודה או עברו בחצים בין אזכורים. עמודות חיוורות מסמנות אזכורים מאוחרים יותר.',
+        'Select a name for subtopics. Select a bar or use the arrow keys to seek a mention. Faint bars show later mentions.')+'</p>':
       '<p>'+t('הגעתם למקורות ברמה זו.','No deeper topics in this selection.')+'</p>')+scale+'</section>';
 }
 function tagHistoryCounts(before,current){
@@ -1037,6 +1078,7 @@ function seekLane(button,key,x){
   if(point==null)return;
   replay.citation={at:point,path:[...topic,replay.history.lanes[slot].name],scope:citationScope()};
   replay.seek(point);paintCursor();
+  $('#history-source')?.closest('.history-row').scrollIntoView({block:'nearest'});
 }
 function timeline(){
   const [from,to]=whole?[archive.rows[0].startedAt,archive.rows.at(-1).startedAt+1]:frame(),bars=Array(72).fill(0),points=[];
@@ -2406,9 +2448,10 @@ function click(target){
     case 'playReplay':runReplay();return;
     case 'pace':replay.overview=!replay.overview;render();return;
     case 'zoomOut':case 'zoomIn':zoomReplay(action==='zoomIn'?-1:1);return;
-    case 'preview':case 'summaryInspect':
+    case 'historySource':case 'preview':case 'summaryInspect':
       if(source==='device'&&offset){offset=0;render()}
-      if(source==='file'||action==='preview')evidenceDialog(previewSource());else reviewDialog(previewSource());
+      if(action==='historySource'&&!replay?.citation?.row){toast(citationGone());return}
+      if(source==='file'||action!=='summaryInspect')evidenceDialog(previewSource());else reviewDialog(previewSource());
       return;
     case 'historyTrack':seekLane(target,'next');return;
     case 'returnReplay':restoreReplay();return;
@@ -2452,6 +2495,7 @@ function click(target){
       related=[...topic,right];topic=[...topic,left];showAll=false;break;
     }
     case 'clearRelated':related=[];break;
+    case 'fold':foldTopic(target);return;
     case 'tree':treeView=!treeView;treePage=0;break;
     case 'treePrev':case 'treeNext':treePage=Math.max(0,treePage+(action==='treePrev'?-1:1));break;
     case 'rootTopic':topic=[];related=[];break;
@@ -2686,6 +2730,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseReplay
 document.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey)return;
   if(!modal.open&&e.key==='Escape'&&(returnPoint||replay||finder?.returnable())){e.preventDefault();window.atlasBack();return}
+  if(e.target.closest('.tree-row')){topicKey(e);return}
   if(replay?.history&&e.target.matches('.history-track')){
     const seek={ArrowLeft:'prev',ArrowRight:'next',Home:'first',End:'last'}[e.key];
     if(seek){e.preventDefault();seekLane(e.target,seek);return}
@@ -2748,6 +2793,9 @@ function showDensity(cell,x){
   return info;
 }
 document.addEventListener('focusin',e=>{
+  // Replay redraws the graph and source list. Keep assistive focus on a
+  // control the reader just reached and pause before it can disappear.
+  if(replayTimer!==null&&e.target.closest('.chart,#topic-history,#readings'))pauseReplay();
   if(e.target.matches('.node')&&$('#graph-cue'))$('#graph-cue').textContent=e.target.getAttribute('aria-label');
   if(e.target.matches('#bars button:focus-visible')&&!scrub)showDensity(e.target);
 });

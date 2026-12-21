@@ -39,6 +39,10 @@ module.exports=async function growth(browser,pageFor,dir){
   assert.equal(await locator('.history-name').filter({hasText:'Studio'}).count(),0,'future topic name hidden');
   assert.equal(await garden.getAttribute('data-current'),'1');
   assert.equal(await locator('#summary-text').textContent(),'Pots moved into shade');
+  await range.press('Space');
+  assert.equal(await locator('#play-replay').getAttribute('aria-label'),'Pause replay');
+  await track.focus();
+  assert.equal(await locator('#play-replay').getAttribute('aria-label'),'Play replay','pause before replacing a focused topic');
   await click('summaryInspect');
   assert.equal(await locator('dialog .inspect-summary p').textContent(),'Pots moved into shade');
   await locator('dialog .dialog-head [data-act="close"]').click();

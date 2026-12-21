@@ -66,6 +66,21 @@ module.exports=async(browser,pageFor,dir)=>{
       assert.deepEqual(queries.map(r=>r.limit),[12,1]);
       assert.deepEqual(queries[1].topic,['Aurora']);
       assert.equal(queries[1].to-queries[1].from,1);
+    }
+    // The selected instant and exact source remain available beside the lane
+    // even when the top replay preview is above a phone's viewport.
+    const nearby=lane.getByRole('button',{name:native?/Source details.*09:00:01/:/פרטי מקור.*09:00:01/});
+    assert.match(await track.getAttribute('aria-describedby'),/history-source/);
+    await page.keyboard.press('Tab');
+    assert.ok(await nearby.evaluate(b=>b===document.activeElement));
+    assert.ok(await nearby.evaluate(b=>b.scrollWidth<=b.clientWidth+1));
+    await shot(native?'citation-lane-en':'citation-lane-he');
+    await page.keyboard.press('Enter');
+    assert.equal(await el('dialog blockquote').first().textContent(),exact);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog',{state:'hidden'});
+    assert.ok(await nearby.evaluate(b=>b===document.activeElement));
+    if(native){
       await page.evaluate(()=>scrollTo(0,0));
       await shot('citation-android-en');
       await click('summaryInspect');
@@ -92,6 +107,8 @@ module.exports=async(browser,pageFor,dir)=>{
       await ready();
       await page.waitForSelector('#citation-missing');
       assert.equal(await el('.replay-pair').isVisible(),false);
+      assert.equal(await el('button#history-source').count(),0);
+      assert.equal(await lane.locator('.history-missing').isVisible(),true);
       assert.equal(await el('.root-node.cited').count(),0);
       await track.press('Home');
       assert.equal(await el('#preview-text').textContent(),'Different source','explicit reselection can bind a new source');

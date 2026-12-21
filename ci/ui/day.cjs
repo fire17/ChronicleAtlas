@@ -98,6 +98,7 @@ module.exports=async(browser,pageFor,dir)=>{
   for(const lang of ['en','he']){
     if(lang==='he')await click('language');
     await inside('.crumbs .last');
+    assert.equal(await el('.crumbs .last').textContent(),branch.at(-1));
     assert.equal(await el('.crumbs .last').getAttribute('aria-label'),branch.at(-1));
     assert.equal(await el('.crumbs [aria-current=location]').count(),1);
     await click('older');
@@ -106,6 +107,8 @@ module.exports=async(browser,pageFor,dir)=>{
     assert.deepEqual(await el('.paging bdi').allTextContents(),['101–105','101–105']);
     await inside('.crumbs .last');
     await page.screenshot({path:dir+'/deep-branch-'+lang+'.png'});
+    await el('.chart-foot .leaf-source').press('Enter');
+    assert.ok(await el('#readings h2').evaluate(e=>e===document.activeElement));
   }
   await page.close();
   console.log('Day, nested topic, visible category totals, picker precision, source marks and cancelled dial checks passed.');
