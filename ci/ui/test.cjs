@@ -414,6 +414,9 @@ async function nativeBridge(browser){
   await page.screenshot({path:path.join(dir,'word-review.png')});
   await page.locator('[data-act="wordClip"]').last().click();
   assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.action==='play').at(-1).offsetMs),108*900+100);
+  assert.equal(await page.evaluate(()=>window.atlasBack()),true);
+  assert.equal(await page.locator('.selected-word .token-text').textContent(),' 108');
+  assert.equal(await page.locator('.selected-word button').evaluate(b=>b===document.activeElement),true);
   await dialogClick(page,'close');
   await click(page,'review');
   await page.fill('#review-text','Human-reviewed text');
@@ -469,7 +472,7 @@ async function nativeBridge(browser){
   await assertText(page,'dialog',/sync audio off this device/);
   await assertText(page,'dialog',/app cannot remove them/);
   assert.equal(await page.locator('#backup-existing').isChecked(),false);
-  await dialogClick(page,'close');
+  await page.locator('dialog .actions [data-act="close"]').click();
   assert.equal(await page.evaluate(()=>window.calls.some(c=>c.action==='chooseBackup')),false);
   for(const includeExisting of [false,true]){
     await click(page,'backupConsent');

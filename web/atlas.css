@@ -452,3 +452,6 @@ audio{max-width:100%}
 .word-list bdi,.word-details small{font-variant-numeric:tabular-nums}
 .word-list small{font-size:12px}
 .word-details .tiny{margin:0}
+.word-context{border-bottom:1px solid var(--line);margin-top:10px;padding-bottom:12px;overflow-wrap:anywhere}
+.word-context small{display:block;margin:8px 0}
+.word-list li.selected-word{border-top-color:var(--gold);background:#ffcd7711}

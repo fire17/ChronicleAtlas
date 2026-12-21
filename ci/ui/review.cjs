@@ -37,6 +37,7 @@ module.exports=async function review(browser,dir,wav){
   fs.writeFileSync(manifest,JSON.stringify([part]));
   const row={sessionId:'test',part:1,id:'short',partOffsetMs:2200,offsetMs:5200,startedAt:begin,endAt:begin+900,
     text:'synthetic clip',topics:[['Trail']],words:[{text:'synthetic',start_ms:5500,end_ms:5600}]};
+  row.words.push(...Array.from({length:31},()=>({text:''})),{text:' clip',start_ms:5630,end_ms:5830});
   const long={...row,id:'long',endAt:begin+28000,words:[]};
   fs.writeFileSync(src,[row,long].map(r=>JSON.stringify(r)).join('\n'));
   const build=(...args)=>execFileSync('python3',['-B','portable/atlas_html.py',src,snapshot,'--media-manifest',manifest,'--include-words',...args],{stdio:'pipe'});
@@ -108,6 +109,16 @@ module.exports=async function review(browser,dir,wav){
     await page.locator('[data-act="wordClip"]').first().click();
     await page.waitForSelector('audio:visible');
     assert.equal(await page.locator('audio').evaluate(a=>a.duration),.5);
+    await page.locator('[data-act="backToWord"]').click();
+    assert.equal(await page.locator('.selected-word .token-text').textContent(),'synthetic');
+    assert.equal(await page.locator('audio').count(),0);
+    await page.locator('[data-act="wordPage"]').last().click();
+    await page.locator('[data-act="wordClip"]').click();
+    await page.waitForSelector('audio:visible');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.selected-word');
+    assert.equal(await page.locator('.selected-word .token-text').textContent(),' clip');
+    assert.equal(await page.locator('.word-list').getAttribute('start'),'33');
     await page.locator('dialog [data-act="close"]').click();
     const copy=path.join(dir,'copy.wav');
     fs.renameSync(audio,copy);

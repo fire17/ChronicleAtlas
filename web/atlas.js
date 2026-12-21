@@ -48,7 +48,7 @@ const tool=(action,glyph,name,cls='',attrs='')=>button(action,icon(glyph),'icon 
 const active=(v)=>v?' active':'';
 const flag=(v)=>'aria-pressed="'+!!v+'"';
 let sample=archive||createAtlasDemo(english),source=archive?'file':native?'device':'demo',imported=[];
-let whole=false,indexPage=0,displayStart=0,displayEnd=0,playingUrl=null,clipRequest=null;
+let whole=false,indexPage=0,displayStart=0,displayEnd=0,playingUrl=null,clipRequest=null,returnWord=null;
 let page='map',focus=native?Date.now():sample.pivot,scale=2,cumulative=false,topic=[],treeView=false;
 let related=[];
 let treePage=0,treeKey='';
@@ -926,6 +926,7 @@ function backupConsent(){
     button('close',t('ביטול','Cancel'),'soft')+'</div>');
 }
 function stopLocalAudio(){
+  returnWord=null;
   clipRequest?.abort();clipRequest=null;
   if(playingUrl){
     modal.querySelector('audio')?.pause();
@@ -1171,10 +1172,27 @@ function playWord(row,index){
   const span=wordSpan(row,row.words[index]);
   if(!span)return;
   if(source==='device'){
-    player(row.sessionId,span.from,span.to);return;
-  }
-  if(archive?.media(row)&&Number.isFinite(row.partOffsetMs))localAudio({...row,
+    player(row.sessionId,span.from,span.to);
+  }else if(archive?.media(row)&&Number.isFinite(row.partOffsetMs))localAudio({...row,
     partOffsetMs:row.partOffsetMs+span.from-row.offsetMs,endAt:row.startedAt+span.to-span.from},true,index);
+  if(dialogMode!=='player'&&dialogMode!=='local-audio')return;
+  returnWord={row,index};
+  const word=row.words[index];
+  modal.querySelector('.dialog-head').insertAdjacentHTML('afterend','<div class="word-context">'+
+    button('backToWord',t('חזרה למילה','Back to word'),'link')+
+    '<small>'+t('הצעת תמלול','Transcript hypothesis')+' · <bdi>'+withMs(word.start_ms)+'</bdi></small>'+
+    '<div class="token-text" dir="auto">'+esc(word.text)+'</div></div>');
+}
+function resumeWord(){
+  const {row,index}=returnWord,position=items.indexOf(row);
+  if(position<0){close();return}
+  evidenceDialog(row);
+  $('.word-details').open=true;
+  $('#word-page').innerHTML=wordRows(row,position,Math.floor(index/32));
+  const entry=modal.querySelectorAll('.word-list li')[index%32];
+  entry.classList.add('selected-word');
+  entry.querySelector('button')?.focus({preventScroll:true});
+  entry.scrollIntoView({block:'center'});
 }
 function excerptTime(start,end){
   const interval=Number.isSafeInteger(end)&&end>start;
@@ -1492,6 +1510,7 @@ function click(target){
     case 'wordPage':
       $('#word-page').innerHTML=wordRows(items[index],index,Number(value));$('#word-page').scrollIntoView({block:'start'});return;
     case 'wordClip':playWord(items[index],Number(value));return;
+    case 'backToWord':if(returnWord)resumeWord();return;
     case 'review':reviewDialog(items[index]);return;
     case 'history':historyDialog(items[index]);return;
     case 'source':sourcePicker();return;
@@ -1578,7 +1597,7 @@ document.addEventListener('click',e=>{
     if(e.clientY>r.bottom||e.clientY<r.top||e.clientX<r.left||e.clientX>r.right)close();
   }
 });
-modal.addEventListener('cancel',e=>{e.preventDefault();close()});
+modal.addEventListener('cancel',e=>{e.preventDefault();if(returnWord)resumeWord();else close()});
 modal.addEventListener('change',e=>{
   if(e.target.id==='seek'&&native){previewEnd=null;call('play',{id:selectedSession,offsetMs:Number(e.target.value)})}
 });
@@ -1701,6 +1720,7 @@ for(const type of ['pointerup','pointercancel','lostpointercapture'])document.ad
   if(steps||deferredData)render();
 });
 window.atlasBack=()=>{
+  if(modal.open&&returnWord){resumeWord();return true}
   if(modal.open){close();return true}
   if(returnPoint){restoreReplay();return true}
   if(replay){discardReplay();render();return true}

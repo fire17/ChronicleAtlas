@@ -65,6 +65,8 @@ Open Source details, then Word timing and attribution. The excerpt stays separat
 
 ASR probability describes word recognition. Speaker assignments, uncertain boundaries and model disagreements have separate labels. Missing timing stays missing. Candidate voices are never promoted to an identity. When verified media is available, a word can open an audio preview with up to 200 ms of neighboring context on each side, limited to its excerpt. No word timing is regenerated after a transcript edit.
 
+Use Back to word or Escape while listening to return to the exact word, even on a later page. Closing the dialog entirely releases the audio preview.
+
 ## Desktop review with short source clips
 
 An optional foreground process serves one read-only snapshot on this computer. Use a trusted Python 3.10 or newer, ffmpeg on PATH and a private browser window. This mode is for macOS or Linux. The existing HTML remains usable on its own.
