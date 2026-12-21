@@ -34,6 +34,9 @@ class FacetsTest {
             assertEquals("human",edited.getString("classification"))
             db.transaction { db.put(it,source) }
             val frame=JSONObject().put("sessionId",id).put("tally",true).put("decision","accepted")
+            val first=JSONObject().put("sessionId",id).put("order","asc").put("limit",1)
+            assertEquals(0L,db.query(first).getJSONArray("items").getJSONObject(0).getLong("start_ms"))
+            assertEquals(3000L,db.query(first.put("offset",1)).getJSONArray("items").getJSONObject(0).getLong("start_ms"))
             val page=db.query(frame)
             assertEquals(116,page.getJSONObject("tally").getInt("all"))
             assertEquals(115,page.getJSONObject("tally").getInt("pending"))

@@ -271,6 +271,7 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
         val items = JSONArray()
         var more = false
         val sql=if (rollup) "SELECT path,count(*) AS n,min(wall),max(wall) FROM $joined JOIN paths USING(s,pos) WHERE $where GROUP BY path ORDER BY n DESC,path"
+            else if (r.optString("order")=="asc") "SELECT payload FROM $joined WHERE $where ORDER BY wall,evidence.s,evidence.pos"
             else "SELECT payload FROM $joined WHERE $where ORDER BY wall DESC,evidence.s,evidence.pos DESC"
         readableDatabase.rawQuery("$sql LIMIT ${limit+1} OFFSET $offset",params.toTypedArray()).use {
             while (it.moveToNext()) {

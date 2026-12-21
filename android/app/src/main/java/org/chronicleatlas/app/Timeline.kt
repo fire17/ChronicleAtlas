@@ -2,7 +2,8 @@ package org.chronicleatlas.app
 
 import android.util.JsonWriter
 import java.io.OutputStream
-import java.util.zip.Deflater
+import java.util.zip.CRC32
+import java.util.zip.CheckedOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -45,21 +46,41 @@ internal object Timeline {
 
     fun write(output: OutputStream, id: String, chunks: List<Segment>, archive: Boolean) {
         check(chunks.isNotEmpty())
-        fun audio(stream: OutputStream) {
-            for (chunk in chunks) chunk.file.inputStream().use { it.copyTo(stream, 64 * 1024) }
+        val block = ByteArray(64 * 1024)
+        fun copy(consume: (ByteArray, Int) -> Unit) {
+            for (chunk in chunks) chunk.file.inputStream().use { input ->
+                while (true) {
+                    val count = input.read(block)
+                    if (count < 0) break
+                    consume(block, count)
+                }
+            }
         }
         if (!archive) {
-            audio(output)
+            copy { bytes, n -> output.write(bytes, 0, n) }
             return
         }
+        // AAC is already compressed. STORED needs the length and CRC before the first byte.
+        // Read twice with one bounded buffer, without changing the platform deflater midstream.
+        val mediaCrc = CRC32()
+        var audioBytes = 0L
+        copy { bytes, n -> mediaCrc.update(bytes, 0, n); audioBytes += n }
+        val media = ZipEntry("recording.aac").apply {
+            method = ZipEntry.STORED
+            size = audioBytes
+            compressedSize = audioBytes
+            setCrc(mediaCrc.value)
+        }
         ZipOutputStream(output).use { zip ->
-            zip.putNextEntry(ZipEntry("timeline.json"))
-            manifest(zip, id, chunks)
+            val index = ZipEntry("timeline.json")
+            val indexCrc = CRC32()
+            zip.putNextEntry(index)
+            manifest(CheckedOutputStream(zip, indexCrc), id, chunks)
             zip.closeEntry()
-            zip.setLevel(Deflater.NO_COMPRESSION)
-            zip.putNextEntry(ZipEntry("recording.aac"))
-            audio(zip)
-            zip.closeEntry()
+            check(index.crc == indexCrc.value)
+            zip.putNextEntry(media)
+            copy { bytes, n -> zip.write(bytes, 0, n) }
+            zip.closeEntry() // validates the supplied CRC and size against the emitted data
         }
     }
 }

@@ -19,6 +19,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -53,11 +55,13 @@ class CaptureTest {
 
     private lateinit var screen: ActivityScenario<MainActivity>
     private var originalRetention = 0
+    private var originalProfile = RecordingProfile()
     private val created = mutableSetOf<String>()
 
     @Before fun setup() {
         InputFactory.synthetic = { Tone() }
         originalRetention = Archive.days(ctx)
+        originalProfile = Archive.profile(ctx)
     }
 
     private fun launch() {
@@ -70,7 +74,9 @@ class CaptureTest {
         await("capture cleanup") { Capture.status == "idle" }
         if (::screen.isInitialized) screen.finishTestScreen()
         created.forEach { if (Archive.dir(ctx, it).isDirectory) Archive.delete(ctx, it) }
-        Archive.setDays(ctx, originalRetention)
+        Archive.configure(ctx, JSONObject().put("retentionDays", originalRetention)
+            .put("segmentSeconds", originalProfile.segmentSeconds)
+            .put("bitrateKbps", originalProfile.bitrateKbps))
         InputFactory.synthetic = null
     }
 
@@ -180,8 +186,12 @@ class CaptureTest {
         Timeline.write(bytes, id, segments, true)
         Timeline.write(raw, id, segments, false)
         ZipInputStream(bytes.toByteArray().inputStream()).use { zip ->
-            assertEquals("timeline.json", zip.nextEntry.name)
-            val manifest = JSONObject(zip.readBytes().toString(Charsets.UTF_8))
+            val index = zip.nextEntry
+            assertEquals("timeline.json", index.name)
+            assertEquals(ZipEntry.DEFLATED, index.method)
+            val json = zip.readBytes()
+            assertEquals(CRC32().apply { update(json) }.value, index.crc)
+            val manifest = JSONObject(json.toString(Charsets.UTF_8))
             assertEquals("chronicle.timeline.v1", manifest.getString("schema"))
             assertEquals(id, manifest.getString("sessionId"))
             assertEquals(raw.size().toLong(), manifest.getLong("bytes"))
@@ -197,10 +207,60 @@ class CaptureTest {
                 cursor += item.getLong("bytes")
             }
             assertEquals(raw.size().toLong(), cursor)
-            assertEquals("recording.aac", zip.nextEntry.name)
-            assertArrayEquals(raw.toByteArray(), zip.readBytes())
+            val media = zip.nextEntry
+            assertEquals("recording.aac", media.name)
+            assertEquals(ZipEntry.STORED, media.method)
+            val audio = zip.readBytes()
+            assertEquals(CRC32().apply { update(audio) }.value, media.crc)
+            assertEquals(raw.size().toLong(), media.size)
+            assertEquals(media.size, media.compressedSize)
+            assertArrayEquals(raw.toByteArray(), audio)
             assertNull(zip.nextEntry)
         }
+    }
+
+    @Test fun profileEditsAreAtomicAndApplyOnlyToNewSessions() {
+        launch()
+        ok("settings", "retentionDays" to 7, "segmentSeconds" to 10, "bitrateKbps" to 32)
+        assertFalse(call("settings", "retentionDays" to 1, "bitrateKbps" to 31).getBoolean("ok"))
+        assertFalse(call("settings", "segmentSeconds" to 10.5).getBoolean("ok"))
+        assertEquals(7, ok("state").getInt("retentionDays"))
+        assertEquals(32, ok("state").getInt("bitrateKbps"))
+        ok("start", "consent" to true)
+        await("short rollover") { Capture.savedMs > 11_000 }
+        val id = checkNotNull(Capture.id)
+        created += id
+        ok("pause")
+        await("paused profile") { Capture.status == "paused" }
+        val cursor = Capture.savedMs
+        ok("settings", "bitrateKbps" to 64)
+        ok("settings", "segmentSeconds" to 15)
+        assertEquals(7, ok("state").getInt("retentionDays"))
+        assertEquals(64, ok("state").getInt("bitrateKbps"))
+        assertEquals(15, ok("state").getInt("segmentSeconds"))
+        ok("resume")
+        await("resumed short rollover") { Capture.savedMs > cursor + 11_000 }
+        ok("stop")
+        await("profile finalization") { Capture.status == "idle" }
+        val rows = ok("list").getJSONArray("sessions")
+        val row = (0 until rows.length()).map { rows.getJSONObject(it) }.single { it.getString("id") == id }
+        assertEquals(10, row.getInt("segmentSeconds"))
+        assertEquals(32, row.getInt("bitrateKbps"))
+        val chunks = Archive.segments(ctx, id)
+        assertEquals(234L, chunks.first().frames)
+        assertEquals(234L, chunks.first { it.offsetMs == cursor }.frames)
+        assertTrue(chunks.all { it.frames in 1L..234L })
+        ok("start", "consent" to true)
+        await("new profile") { Capture.savedMs > 16_000L }
+        val next = checkNotNull(Capture.id)
+        created += next
+        ok("stop")
+        await("new profile finalization") { Capture.status == "idle" }
+        val later = Archive.segments(ctx, next)
+        assertEquals(352L, later.first().frames)
+        val firstRate = chunks.first().file.length() / chunks.first().durationMs.toDouble()
+        val laterRate = later.first().file.length() / later.first().durationMs.toDouble()
+        assertTrue("Changing AAC bitrate did not change encoded density", laterRate > firstRate * 1.2)
     }
 
     @Test fun stopStillWorksWhenTheAudioRouteStalls() {
