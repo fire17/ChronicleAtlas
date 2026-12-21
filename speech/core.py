@@ -62,18 +62,19 @@ def cosine(a, b):
 class Registry:
     """Bounded speaker prototypes per session. No name or cross-session inference."""
 
-    def __init__(self, profiles=(), *, link=.50, novel=.34, margin=.10, capacity=48):
+    def __init__(self, profiles=(), *, link=.50, novel=.34, margin=.10, capacity=48, distinct=.55):
         if not (-1 <= novel <= link <= 1 and 0 <= margin <= 2 and 1 <= capacity <= 512):
             raise ValueError("invalid thresholds or capacity")
         if len(profiles) > capacity:
             raise ValueError("too many speaker profiles")
         self.profiles = [unit(v) for v in profiles]
+        self.distinct = distinct
         self.link, self.novel, self.margin, self.capacity = link, novel, margin, capacity
 
     def assign(self, observations):
         """Input maps local track to (embedding, solo_ms). Resolve best matches first."""
         ids = {track: UNKNOWN for track in observations}
-        existing = set()
+        existing = {}
         proposals = []
         for track, (vector, clean_ms) in observations.items():
             if clean_ms < 650 or vector is None:
@@ -87,22 +88,25 @@ class Registry:
 
         for best, ms, track, second, index, v in sorted(proposals, reverse=True):
             # A 700 ms fragment needs a stronger match than several clear seconds.
-            if index is not None and best >= self.link + (.09 if ms < 1200 else 0):
-                if index in existing or best - second < self.margin:
+            if index not in existing and index is not None and best >= self.link + (.09 if ms < 1200 else 0):
+                if best - second < self.margin:
                     continue
                 # Protect against drift from weak and short utterances.
                 if ms >= 1200 and best >= self.link + .04:
                     self.profiles[index] = unit(.8 * a + .2 * b
                                                 for a, b in zip(self.profiles[index], v))
-            elif best <= self.novel and ms >= 1200 and len(self.profiles) < self.capacity:
-                # Do not mint duplicate IDs when a cluster is split within this window.
-                if any(cosine(v, p) > self.novel for p in self.profiles):
+            elif ms >= 1200 and len(self.profiles) < self.capacity:
+                # Distinguish a second simultaneous cluster from an isolated newcomer.
+                # Reject ambiguous splits, and never re-use an occupied profile.
+                if any(cosine(v, existing[i] if i in existing else p) >
+                       (self.distinct if i in existing else self.novel)
+                       for i, p in enumerate(self.profiles)):
                     continue
                 index = len(self.profiles)
                 self.profiles.append(v)
             else:
                 continue
-            existing.add(index)
+            existing[index] = v
             ids[track] = f"S{index + 1:03d}"
         return ids
 
