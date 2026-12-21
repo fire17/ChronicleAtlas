@@ -77,7 +77,7 @@ def records(path):
 
 
 class Review:
-    def __init__(self, snapshot, parts, voice_checks=None):
+    def __init__(self, snapshot, parts, voice_checks=None, annotation_plan=None):
         self.parts = {media_key(p): p for p in atlas.read_manifest(parts)}
         if not self.parts:
             raise ValueError
@@ -129,6 +129,14 @@ class Review:
             else:
                 from voice_map import listening_page
             self.voices=listening_page(snapshot,voice_checks,self.clips)
+
+        self.annotation = None
+        if annotation_plan is not None:
+            if __package__:
+                from .annotate import listening_page
+            else:
+                from annotate import listening_page
+            self.annotation = listening_page(snapshot, annotation_plan, self.clips)
 
     def select(self, body):
         value = json.loads(body.decode())
@@ -254,6 +262,9 @@ class Handler(BaseHTTPRequestHandler):
                 and (not site or site == ["same-origin"] or (not clip and site == ["none"])))
 
     def do_GET(self):
+        if self.server.review.annotation and self.allowed(False, "annotate"):
+            page, policy = self.server.review.annotation
+            return self.reply(200, "text/html; charset=utf-8", page, policy)
         if self.server.review.voices and self.allowed(False,"voices"):
             page,policy=self.server.review.voices
             return self.reply(200,"text/html; charset=utf-8",page,policy)
@@ -286,13 +297,16 @@ def launch(url):
     print(url, flush=True)
 
 
-def serve(snapshot, manifest, folder, open_browser=False, voice_checks=None, start_voices=False):
+def serve(snapshot, manifest, folder, open_browser=False, voice_checks=None, start_voices=False,
+          annotation_plan=None, start_annotation=False):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise ValueError
     if start_voices and not voice_checks:
         raise ValueError
-    review = Review(snapshot, manifest, voice_checks)
+    if start_annotation and (not annotation_plan or start_voices):
+        raise ValueError
+    review = Review(snapshot, manifest, voice_checks, annotation_plan)
     directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         with Loopback(("127.0.0.1", 0), Handler) as server:
@@ -300,7 +314,7 @@ def serve(snapshot, manifest, folder, open_browser=False, voice_checks=None, sta
             server.audio = Audio(directory, ffmpeg)
             server.host = f"127.0.0.1:{server.server_address[1]}"
             server.capability = "/" + secrets.token_urlsafe(32) + "/"
-            url = "http://" + server.host + server.capability + ("voices" if start_voices else "")
+            url = "http://" + server.host + server.capability + ("voices" if start_voices else "annotate" if start_annotation else "")
             if open_browser:
                 threading.Thread(target=launch, args=(url,), daemon=True).start()
             else:
@@ -319,9 +333,12 @@ def main():
                         help="Open once in the default browser. Print the private URL only if launch fails.")
     parser.add_argument("--voice-checks",type=Path,help="Enable /voices with matching review JSONL or JSONL.gz.")
     parser.add_argument("--start-voices",action="store_true",help="Start on the attached voice map.")
+    parser.add_argument("--annotation-plan", type=Path, help="Enable /annotate with a matching listening plan.")
+    parser.add_argument("--start-annotation", action="store_true", help="Start on the blind listening workbook.")
     args = parser.parse_args()
     try:
-        serve(args.snapshot, args.manifest, args.audio_directory, args.open_browser, args.voice_checks, args.start_voices)
+        serve(args.snapshot, args.manifest, args.audio_directory, args.open_browser, args.voice_checks, args.start_voices,
+              args.annotation_plan, args.start_annotation)
     except KeyboardInterrupt:
         return 0
     except (OSError, EOFError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
