@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}
       - run: |
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           npm install --no-save --no-audit --no-fund --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium
           node ci/ui/test.cjs
