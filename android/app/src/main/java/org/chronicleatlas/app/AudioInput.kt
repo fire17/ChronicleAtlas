@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
 internal interface AudioInput {
     fun start()
     fun isSilenced(): Boolean = false
+    fun routeId(): Int? = null
     fun read(buffer: ByteBuffer, length: Int): Int
     fun stop()
     fun release()
@@ -35,6 +36,8 @@ internal class Microphone : AudioInput {
         recorder.startRecording()
         check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
     }
+    override fun routeId(): Int? = runCatching { recorder.routedDevice?.id }.getOrNull()
+
     override fun isSilenced(): Boolean = Build.VERSION.SDK_INT >= 29 &&
         runCatching { recorder.activeRecordingConfiguration?.isClientSilenced == true }.getOrDefault(false)
 

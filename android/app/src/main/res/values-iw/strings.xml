@@ -12,4 +12,5 @@
     <string name="play_error">לא ניתן לנגן את ההקלטה.</string>
     <string name="export_error">הייצוא נקטע. ההקלטה המקומית עדיין שמורה.</string>
     <string name="background_error">יש לפתוח את האפליקציה כדי להתחיל הקלטה.</string>
+    <string name="input_retry">המיקרופון התנתק. מנסה לחדש את החיבור. ייתכן שחסר שמע.</string>
 </resources>

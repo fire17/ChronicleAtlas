@@ -74,7 +74,7 @@ internal object Archive {
         }
     }
 
-    private fun read(folder: File): JSONObject? = synchronized(metadata) {
+    fun read(folder: File): JSONObject? = synchronized(metadata) {
         runCatching {
             JSONObject(meta(folder).readFully().toString(Charsets.UTF_8)).put("id", folder.name)
         }.getOrNull()
@@ -91,6 +91,7 @@ internal object Archive {
             .put("segmentSeconds", settings.segmentSeconds).put("bitrateKbps", settings.bitrateKbps)
             .put("durationMs", 0L).put("segments", 0).put("retentionDays", days(context))
             .put("bytes", 0L).put("status", "recording").put("recovered", false)
+            .put("sealedDigests", 0).put("routeChanges", 0).put("signalWarnings", 0)
         write(folder, json)
         Capture.id = id
         return json
@@ -149,14 +150,21 @@ internal object Archive {
                 }
                 if (record.optString("status") in setOf("completed", "interrupted")) return@runCatching
                 // A crash can happen just before or just after a rename. Both cases are recoverable.
-                folder.listFiles().orEmpty().filter { it.extension == "part" }.forEach { file ->
-                    if (Adts.inspect(file, repair = true).frames > 0) {
-                        check(file.renameTo(File(folder, file.nameWithoutExtension + ".aac")))
-                    } else check(file.delete())
+                if (!record.has("stopReason")) record.put("stopReason", "process_loss")
+                record.put("status", "interrupted").put("recovered", true)
+                val chunks = runCatching {
+                    folder.listFiles().orEmpty().filter { it.extension == "part" }
+                        .forEach { AudioIntegrity.recover(it) }
+                    Segment.read(folder)
+                }.getOrElse {
+                    // Keep all existing source files. A full audit can identify the damaged region.
+                    write(folder, record.put("needsInspection", true))
+                    return@runCatching
                 }
-                val chunks = Segment.read(folder)
                 if (chunks.isEmpty()) {
-                    delete(context, id)
+                    if (folder.listFiles().orEmpty().isNotEmpty()) {
+                        write(folder, record.put("needsInspection", true))
+                    }
                     return@runCatching
                 }
                 val tail = chunks.last()
@@ -179,6 +187,7 @@ internal class Journal(private val context: Context, private val json: JSONObjec
     val id: String = json.getString("id")
     val profile = RecordingProfile.restored(json.optInt("segmentSeconds"), json.optInt("bitrateKbps"))
     private val folder = Archive.dir(context, id)
+    private val digest = AudioIntegrity.digest()
     private var stream: FileOutputStream? = null
     private lateinit var partial: File
     private var start = 0L
@@ -197,13 +206,14 @@ internal class Journal(private val context: Context, private val json: JSONObjec
             stream = FileOutputStream(partial)
         }
         stream!!.write(frame, 0, length)
+        digest.update(frame, 0, length)
         frames++
         Capture.elapsedMs = Adts.ms(frames)
         if (frames - start >= profile.segmentFrames) seal()
         else if ((frames - start) % Adts.SYNC_FRAMES == 0L) {
             stream!!.fd.sync()
             Capture.savedMs = Adts.ms(frames)
-            if (folder.usableSpace < Capture.RESERVE_BYTES) throw LowStorage()
+            if (InputFactory.freeSpace(folder) < Capture.RESERVE_BYTES) throw LowStorage()
         }
     }
 
@@ -214,6 +224,8 @@ internal class Journal(private val context: Context, private val json: JSONObjec
         val file = File(folder, partial.nameWithoutExtension + ".aac")
         check(partial.renameTo(file))
         Capture.savedMs = Adts.ms(frames)
+        AudioIntegrity.remember(folder, start, digest.digest())
+        json.put("sealedDigests", json.getInt("segments") + 1)
         json.put("bytes", json.getLong("bytes") + file.length())
             .put("segments", json.getInt("segments") + 1).put("durationMs", Capture.savedMs)
             .put("endedAt", wall + Adts.ms(frames) - Adts.ms(start))
@@ -226,14 +238,23 @@ internal class Journal(private val context: Context, private val json: JSONObjec
 
     fun finish() {
         seal()
-        if (frames > 0L) Archive.write(folder, json.put("status", "completed"))
+        if (frames > 0L) Archive.write(folder, json.put("status", "completed").put("stopReason", "completed"))
         else folder.deleteRecursively()
     }
 
-    fun abandon() {
+    fun routeChanged() {
+        json.put("routeChanges", json.optInt("routeChanges") + 1)
+    }
+
+    fun warning() {
+        json.put("signalWarnings", json.optInt("signalWarnings") + 1)
+    }
+
+    fun abandon(reason: String) {
         // Never promote a torn frame on I/O failure. Recovery validates the valid prefix.
         runCatching { stream?.close() }
         stream = null
+        runCatching { Archive.write(folder, json.put("stopReason", reason)) }
     }
 }
 

@@ -69,6 +69,19 @@ async function responsive(browser){
 
 async function demo(browser){
   const page=await pageFor(browser,390,844);
+  const boundaries=await page.evaluate(()=>{
+    const cursor=new AtlasReplay({from:10,to:100,times:[0,10,10,19,50,50,99,100]});
+    const forward=[cursor.at],backward=[];
+    while(cursor.step(true))forward.push(cursor.at);
+    while(cursor.step(false))backward.push(cursor.at);
+    const large=new AtlasReplay({from:0,to:50000,times:Array.from({length:50000},(_,i)=>i),overview:true});
+    let steps=0;
+    while(large.step(true,true)&&steps<100)steps++;
+    return {forward,backward,steps,last:large.at};
+  });
+  assert.deepEqual(boundaries.forward,[10,19,50,99]);
+  assert.deepEqual(boundaries.backward,[50,19,10]);
+  assert.ok(boundaries.steps<=90&&boundaries.last===49999);
   assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
   assert.equal(await page.locator('.total').textContent(),'20');
   await assertText(page,'.source-label',/בדיונית/);
@@ -89,6 +102,7 @@ async function demo(browser){
   await click(page,'preview');
   await dialogClick(page,'focusMinute');
   assert.equal(await page.locator('.scale.active').getAttribute('data-value'),'0');
+  assert.equal(await page.locator('.source-target').count(),1);
   await click(page,'returnReplay');
   assert.equal(await dialTime(),kept);
   await click(page,'zoomIn');
@@ -265,7 +279,7 @@ function fakeNative(){
     kind:'action',speaker:'S001',text:i===207?'':'Example '+i,verified:false,
     model:'test-model',topics:[['Local','Review']],overlap:i===207
   })).reverse();
-  let recordings=[{id,startedAt:start,durationMs:210000,endedAt:start+211000,segments:9,bytes:400000,status:'completed'}];
+  let recordings=[{id,startedAt:start,durationMs:210000,endedAt:start+211000,segments:9,bytes:400000,status:'interrupted',recovered:true,stopReason:'process_loss',signalWarnings:2,routeChanges:1}];
   let state={status:'idle',retentionDays:0,segmentSeconds:30,bitrateKbps:48,savedMs:0,freeBytes:1e9,level:.4};
   let engine={state:'absent',pending:0};
   const versions=new Map();
@@ -321,6 +335,15 @@ function fakeNative(){
       case 'stop':state.status='idle';state.id=null;notify();break;
       case 'play':state.playback={id:r.id,offsetMs:r.offsetMs,playing:true};break;
       case 'pausePlayback':if(state.playback)state.playback.playing=false;break;
+      case 'auditRecording':{
+        const first=window.calls.filter(c=>c.action==='auditRecording').length===1;
+        res.state='checking';
+        setTimeout(()=>window.atlasEvent({type:'integrity',id:r.id,report:{
+          state:first?'partial':'structure_only',segments:9,checkedDigests:0,bytes:400000,durationMs:210000,gaps:1,
+          corruptSegments:0,preservedFragments:1,routeChanges:1,signalWarnings:2,stopReason:'process_loss'
+        }}),40);
+        break;
+      }
       case 'export':case 'exportTimeline':case 'exportEvidence':case 'importEvidence':case 'process':break;
       case 'delete':recordings=[];break;
       default:throw Error('Unexpected action '+r.action);
@@ -359,6 +382,9 @@ async function nativeBridge(browser){
   await assertText(page,'.excerpt:last-child',/Speech detected without a transcript/);
   await assertText(page,'.excerpt:last-child',/Overlap/);
   await click(page,'listen');
+  await page.waitForSelector('dialog .audit.warning');
+  await assertText(page,'dialog .audit',/Partial check or recovered fragment/);
+  await assertText(page,'dialog .audit',/Transcript accuracy and speaker identity remain separate/);
   assert.equal(await page.evaluate(()=>window.calls.find(c=>c.action==='play').offsetMs),108*900);
   assert.equal(await page.evaluate(()=>window.atlasBack()),true);
   await click(page,'review');
@@ -416,6 +442,12 @@ async function nativeBridge(browser){
   await nav(page,'library');
   await click(page,'sessionTranscript');await assertText(page,'.filters',/One recording/);
   await nav(page,'library');
+  await click(page,'sessionTools');
+  await assertText(page,'dialog .audit',/Partial check or recovered fragment/);
+  await dialogClick(page,'audit');
+  await page.waitForFunction(()=>document.querySelector('dialog .audit')?.textContent.includes('structure checked only'));
+  assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.action==='auditRecording').length),2);
+  await dialogClick(page,'close');
   for(const key of ['process','export','exportTimeline','exportEvidence','importEvidence']){
     await click(page,'sessionTools');await dialogClick(page,key);
   }

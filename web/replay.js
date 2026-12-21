@@ -27,7 +27,7 @@ class AtlasReplay {
     this.at=Math.max(this.from,Math.min(this.to-1,Math.floor(time)));
   }
   step(forward,automatic=false){
-    if(this.first===null)return false;
+    if(this.first===null||(forward?this.at>=this.last:this.at<=this.first))return false;
     const previous=this.at;
     if(forward&&automatic&&this.overview){
       // At most 90 bins per selected interval, skipping silence between bins.

@@ -9,6 +9,9 @@ The GitHub Actions workflow `ui.yml` exercises the checked-in assets directly wi
 | Hebrew and English | Widths 320, 390, 760, 768, 1051, 1440, header collisions, horizontal overflow, visible controls | CSS geometry and desktop Chromium screenshots |
 | Time dial | Pointer drag, keyboard arrows, date selection, five scales and cumulative counts | Synthetic calendar events |
 | Timeline | Drag to scrub, keyboard navigation, direct zoom, ordering and citation playback | Timestamps and simulated bridge offsets |
+| Replay | Timestamp groups, interval boundaries, pause and resume, source jump and return, explicit overview pacing, reduced motion | Synthetic events and simulated indexed seeks |
+| Day review | Editable topic paths, projects, relevance, stale classifications and pending vs accepted counts | Simulated proposals, no external task dispatch |
+| Integrity display | Show checks on interrupted recordings, partial vs structure-only results and explicit rechecks | Synthetic native audit events |
 | Topic map | Parent and child navigation, counts of shared sources, hierarchy pagination | Supplied topic paths |
 | Transcript | Exact text, HTML escaping, unverified labels, edited revision and initial source retained, proposal controls | Source presentation and bridge request shape |
 | Android controls | Simulated consent, pause/resume, silent input, live mode, retention, optional capture settings, model installation and export requests | In-memory bridge substitute |

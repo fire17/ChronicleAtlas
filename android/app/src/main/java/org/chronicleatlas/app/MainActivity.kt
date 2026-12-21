@@ -39,6 +39,7 @@ private const val MIC = 1400
 private const val EXPORT = 1401
 private val archiveTasks = Executors.newSingleThreadExecutor()
 private val exportTasks = Executors.newSingleThreadExecutor()
+private val integrityTasks = Executors.newSingleThreadExecutor()
 
 // No network fallthrough, even for missing assets. No other HTML documents, frames or scripts.
 private class Assets(private val context: Context) : WebViewClient() {
@@ -219,7 +220,7 @@ class MainActivity : Activity() {
                     if (!visible) return fail(getString(R.string.background_error))
                     if (request.opt("consent") != true) return fail("Recording consent is required")
                     if (permissionPending || Capture.status != "idle") return fail("Already recording")
-                    if (filesDir.usableSpace < Capture.RESERVE_BYTES) return fail(getString(R.string.low_storage))
+                    if (InputFactory.freeSpace(filesDir) < Capture.RESERVE_BYTES) return fail(getString(R.string.low_storage))
                     playback.pause(clear = true)
                     permissionPending = true
                     runOnUiThread { requestMicrophone() }
@@ -233,6 +234,16 @@ class MainActivity : Activity() {
                 }
                 "pausePlayback" -> playback.pause()
                 "settings" -> Archive.configure(applicationContext, request)
+                "auditRecording" -> {
+                    if (id == Capture.id || !Archive.dir(applicationContext, id).isDirectory)
+                        return fail("Recording unavailable")
+                    integrityTasks.execute {
+                        val report = runCatching { AudioIntegrity.audit(applicationContext, id) }
+                            .getOrElse { JSONObject().put("state", "unavailable") }
+                        emit(JSONObject().put("type", "integrity").put("id", id).put("report", report))
+                    }
+                    return ok.put("state", "checking")
+                }
                 "delete", "export", "exportTimeline" -> {
                     if (!visible || id == Capture.id || !Archive.dir(applicationContext, id).isDirectory)
                         return fail("Recording unavailable")

@@ -18,6 +18,14 @@ Open the resulting file directly in a modern browser. The source transcript is *
 - The snapshot computes topic counts and filters across the entire active selection. It displays the latest page of up to 100 excerpts, with six previews and a full-page control. Use Older and Newer to move through pages.
 - The fragment `#e-42` opens the minute containing the 42nd nonblank input record and highlights its source. These anchors apply to this snapshot only. Stable evidence and session IDs remain visible in source details.
 
+## Replaying the timeline
+
+Select Replay beneath the topic map. The cursor opens paused at the first matching speech timestamp. Each step includes every excerpt beginning at the same timestamp. The map accumulates sources in the selected interval. Enabling Cumulative retains earlier sources too. Replay displays the current revisions of these excerpts. It does not reconstruct what a transcript looked like before a later correction.
+
+Choose By excerpt for exact timestamp steps. Overview skips silence and condenses long recordings into at most 90 forward steps. The previous and next controls always move by a single distinct speech timestamp. Select the quoted preview for source details. Go to minute shows the surrounding transcript. Back to replay restores the prior cursor and filters.
+
+With the playback slider focused, Space starts or pauses, the arrows step, Home and End go to the first and last excerpt, plus and minus zoom, and Escape returns to the full window. Playback pauses when the tab is hidden. No audio starts when graph playback begins. Local clip previews use the supplied part offset and stop approximately at the excerpt end or 20 seconds, whichever comes first, subject to browser playback timing.
+
 ## Input
 
 The exporter accepts UTF-8 JSONL up to 45 MiB and 100,000 records. Each nonblank line is one object. This example is synthetic.

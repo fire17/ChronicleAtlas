@@ -19,4 +19,5 @@
     <string name="play_error">Could not play this recording.</string>
     <string name="export_error">Export was interrupted. The local recording is still available.</string>
     <string name="background_error">Open the app before starting a recording.</string>
+    <string name="input_retry">Microphone disconnected. Trying to restore input. Check for missing audio.</string>
 </resources>

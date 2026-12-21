@@ -64,13 +64,14 @@ class AdtsTest {
         }
     }
 
-    @Test fun lastPartialFrameRepairsIdempotently() {
+    @Test fun inspectionLeavesTheTornSourceUntouched() {
         val file = temp.newFile("zero.part")
         val valid = frame() + frame(84)
-        file.writeBytes(valid + frame().copyOf(27))
+        val original = valid + frame().copyOf(27)
+        file.writeBytes(original)
         repeat(2) {
-            assertEquals(Adts.Scan(2, valid.size), Adts.inspect(file, repair = true))
-            assertArrayEquals(valid, file.readBytes())
+            assertEquals(Adts.Scan(2, valid.size), Adts.inspect(file))
+            assertArrayEquals(original, file.readBytes())
         }
     }
 

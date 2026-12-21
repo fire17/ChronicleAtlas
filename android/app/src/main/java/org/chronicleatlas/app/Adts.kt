@@ -1,7 +1,6 @@
 package org.chronicleatlas.app
 
 import java.io.File
-import java.io.RandomAccessFile
 
 /** AAC-LC, 24 kHz, one channel, no optional ADTS CRC, one access unit per frame. */
 internal object Adts {
@@ -54,16 +53,9 @@ internal object Adts {
     }
 
     /** Only ever used for an individual bounded segment, never an entire recording. */
-    fun inspect(file: File, repair: Boolean = false): Scan {
+    fun inspect(file: File): Scan {
         require(file.length() <= 8191L * SEGMENT_FRAMES)
-        val result = scan(file.readBytes())
-        if (repair && result.bytes.toLong() != file.length()) {
-            RandomAccessFile(file, "rw").use {
-                it.setLength(result.bytes.toLong())
-                it.fd.sync()
-            }
-        }
-        return result
+        return scan(file.readBytes())
     }
 }
 
@@ -73,11 +65,14 @@ internal data class Segment(val file: File, val startFrame: Long, val frames: Lo
 
     companion object {
         private val name = Regex("""([0-9]{16})_([0-9]{1,15})\.aac""")
-        fun read(dir: File): List<Segment> {
-            val entries = dir.listFiles().orEmpty().mapNotNull { file ->
+        fun entries(dir: File): List<Segment> =
+            dir.listFiles().orEmpty().mapNotNull { file ->
                 val match = name.matchEntire(file.name) ?: return@mapNotNull null
                 Segment(file, match.groupValues[1].toLong(), 0, match.groupValues[2].toLong())
             }.sortedBy { it.startFrame }
+
+        fun read(dir: File): List<Segment> {
+            val entries = entries(dir)
             return entries.mapIndexed { i, entry ->
                 val frames = entries.getOrNull(i+1)?.let { it.startFrame - entry.startFrame }
                     ?: Adts.inspect(entry.file).frames

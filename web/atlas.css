@@ -428,3 +428,15 @@ audio{max-width:100%}
   .replay-controls .chip{padding-inline:6px;font-size:11px}
   .chart-foot{padding-inline:9px;gap:6px}
 }
+.source-target{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold)}
+.return-point{position:sticky;top:78px;z-index:2}
+.audit{background:#132f30;border:1px solid #315c56;border-radius:13px;margin:12px 0;padding:12px;color:var(--mint);font-size:14px}
+.audit.warning{color:#ffb591;background:#302824;border-color:#6c4d3a}
+.audit .row{justify-content:flex-start;gap:8px}
+.audit small{display:block;margin-top:8px;color:#bed0d0}
+.audit details{margin:8px 0}
+.audit summary{color:var(--text)}
+.audit dl{margin:8px 0 0;padding:0;color:var(--text)}
+.audit dl div{display:flex;justify-content:space-between;gap:16px;padding:4px 0}
+.audit dt{font-size:13px}
+.audit dd{font:13px var(--mono);margin:0}

@@ -78,6 +78,7 @@ class CaptureTest {
             .put("segmentSeconds", originalProfile.segmentSeconds)
             .put("bitrateKbps", originalProfile.bitrateKbps))
         InputFactory.synthetic = null
+        InputFactory.availableBytes = null
     }
 
     private fun await(label: String, condition: () -> Boolean) {
@@ -169,6 +170,8 @@ class CaptureTest {
             assertEquals(inspected.bytes.toLong(), chunk.file.length())
         }
         verifyTimeline(id, segments)
+        assertEquals("verified", AudioIntegrity.audit(ctx, id).getString("state"))
+        assertEquals("checking", ok("auditRecording", "id" to id).getString("state"))
         ok("play", "id" to id, "offsetMs" to 29_750)
         await("playback crossing a segment boundary") {
             (ok("state").optJSONObject("playback")?.optLong("offsetMs") ?: 0L) >= 30_400L
@@ -282,12 +285,86 @@ class CaptureTest {
         created += id
         Thread.sleep(300)
         assertEquals("recording", Capture.status)
-        ok("stop")
+        check(Capture.command("stop"))
         await("stop during starvation") { Capture.status == "idle" }
         val rows = ok("list").getJSONArray("sessions")
         val row = (0 until rows.length()).map { rows.getJSONObject(it) }.single { it.getString("id") == id }
         assertEquals("completed", row.getString("status"))
         assertTrue(row.getLong("durationMs") >= 2000)
+    }
+
+    @Test fun sourceAuditDetectsChangedPayloadWithAnIntactHeader() {
+        val row = Archive.new(ctx)
+        val id = row.getString("id")
+        created += id
+        val source = ByteArray(96)
+        Adts.header(source, source.size - Adts.HEADER)
+        val journal = Journal(ctx, row)
+        journal.append(source, source.size, row.getLong("startedAt"))
+        journal.finish()
+        Capture.reset()
+        assertEquals("verified", AudioIntegrity.audit(ctx,id).getString("state"))
+        val target = Archive.segments(ctx, id).single().file
+        source[source.lastIndex] = 42
+        target.writeBytes(source) // test fixture only, generated above
+        assertEquals(1L, Adts.inspect(target).frames)
+        val report = AudioIntegrity.audit(ctx,id)
+        assertEquals("damaged", report.getString("state"))
+        assertEquals(1, report.getInt("corruptSegments"))
+        assertArrayEquals(source, target.readBytes())
+    }
+
+    @Test fun lowStorageStopsAtASyncedBoundaryWithoutLosingThePrefix() {
+        launch()
+        InputFactory.availableBytes = 0L
+        assertFalse(call("start", "consent" to true).getBoolean("ok"))
+        InputFactory.availableBytes = null
+        ok("start", "consent" to true)
+        await("recording") { Capture.status == "recording" && Capture.savedMs > 0 }
+        val id = checkNotNull(Capture.id)
+        created += id
+        val safe = Capture.savedMs
+        InputFactory.availableBytes = Capture.RESERVE_BYTES - 1
+        await("reserve stop") { Capture.status == "idle" }
+        InputFactory.availableBytes = null
+        val report = AudioIntegrity.audit(ctx, id)
+        assertEquals("low_storage", report.getString("stopReason"))
+        assertTrue(report.getLong("durationMs") >= safe)
+        assertEquals(0, report.getInt("gaps"))
+        assertEquals(0, report.getInt("corruptSegments"))
+    }
+
+    @Test fun deadInputReopensOnceAndPreservesRouteEvidence() {
+        launch()
+        val openings = java.util.concurrent.atomic.AtomicInteger()
+        InputFactory.synthetic = {
+            val tone = Tone()
+            val attempt = openings.incrementAndGet()
+            object : AudioInput by tone {
+                private var checks = 0
+                override fun routeId() = if (checks++ < 1) 7 else 9
+                override fun read(buffer: ByteBuffer, length: Int): Int {
+                    if (attempt == 1 && Capture.savedMs >= 2000L)
+                        return android.media.AudioRecord.ERROR_DEAD_OBJECT
+                    return tone.read(buffer, minOf(length, 706))
+                }
+            }
+        }
+        ok("start", "consent" to true)
+        await("audio route restored") { openings.get() == 2 && Capture.savedMs >= 4000 }
+        val id = checkNotNull(Capture.id)
+        created += id
+        assertTrue(Capture.command("stop"))
+        await("reconnected session") { Capture.status == "idle" }
+        val report = AudioIntegrity.audit(ctx,id)
+        assertEquals("verified", report.getString("state"))
+        assertEquals(0, report.getInt("gaps"))
+        assertTrue(report.getInt("routeChanges") >= 2)
+        assertTrue(report.getInt("signalWarnings") >= 1)
+        assertEquals(2, openings.get())
+        val chunks = Archive.segments(ctx,id)
+        assertEquals(2, chunks.size)
+        assertEquals(chunks.first().durationMs, chunks.last().offsetMs)
     }
 
     @Test fun tornFrameRecoveryAndRetention() {
@@ -299,11 +376,15 @@ class CaptureTest {
         val header = ByteArray(96)
         Adts.header(header, header.size - Adts.HEADER)
         val partial = File(dir, "0000000000000000_1750000000000.part")
-        partial.writeBytes(header + header + header.copyOf(43))
+        val original = header + header + header.copyOf(43)
+        partial.writeBytes(original)
         Capture.reset() // process-local ownership is lost, as after process death
         repeat(2) { Archive.maintain(ctx) }
         val segment = Archive.segments(ctx, id).single()
         assertArrayEquals(header + header, segment.file.readBytes())
+        val fragment = dir.listFiles().orEmpty().single { it.extension == "fragment" }
+        assertArrayEquals(original, fragment.readBytes())
+        assertEquals("partial", AudioIntegrity.audit(ctx, id).getString("state"))
         val rows = Archive.list(ctx)
         val recovered = (0 until rows.length()).map { rows.getJSONObject(it) }.single { it.getString("id") == id }
         assertTrue(recovered.getBoolean("recovered"))

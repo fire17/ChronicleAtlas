@@ -80,6 +80,8 @@ internal object Capture {
     }
 }
 
+private class InputFailed(val reason: String) : Exception()
+
 class RecorderService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var started = false
@@ -162,16 +164,40 @@ class RecorderService : Service() {
         var journal: Journal? = null
         try {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            if (filesDir.usableSpace < Capture.RESERVE_BYTES) throw LowStorage()
+            if (InputFactory.freeSpace(filesDir) < Capture.RESERVE_BYTES) throw LowStorage()
             val row = Archive.new(this)
             Capture.startedAt = row.getLong("startedAt")
             journal = Journal(this, row)
+            var attempts = 0
             while (!Capture.stopping) {
-                encode(journal)
+                val previous = journal.frames
+                val failure = try { encode(journal) } catch (ex: Exception) {
+                    if (attempts > 0 && ex !is LowStorage) throw InputFailed("audio_route")
+                    throw ex
+                }
+                if (failure != null) journal.warning()
                 journal.seal()
                 Capture.level = 0.0
                 Capture.muted = false
+                if (!Capture.stopping && !Capture.pauseRequested && failure != null) {
+                    // Only reacquire an input inside the same approved foreground session.
+                    // The outage is excluded from media time and visible in segment wall times.
+                    if (journal.frames - previous >= Adts.SEGMENT_FRAMES) attempts = 0
+                    if (failure != "audio_route" || attempts >= 2) throw InputFailed(failure)
+                    attempts++
+                    journal.routeChanged()
+                    Capture.muted = true
+                    Capture.error(getString(R.string.input_retry))
+                    updateNotification()
+                    for (i in 1..(attempts * 5)) {
+                        if (Capture.stopping || Capture.pauseRequested) break
+                        Thread.sleep(50)
+                    }
+                    if (!Capture.pauseRequested) continue
+                }
                 if (!Capture.stopping) {
+                    attempts = 0
+                    Capture.muted = false
                     Capture.transition("paused")
                     updateNotification()
                     Capture.waitForResume()
@@ -179,7 +205,11 @@ class RecorderService : Service() {
             }
             journal.finish()
         } catch (ex: Exception) {
-            journal?.abandon()
+            journal?.abandon(when (ex) {
+                is LowStorage -> "low_storage"
+                is InputFailed -> ex.reason
+                else -> "capture_error"
+            })
             Capture.command("stop")
             error = getString(if (ex is LowStorage) R.string.low_storage else R.string.interrupted)
             Capture.id = null
@@ -190,7 +220,7 @@ class RecorderService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun encode(journal: Journal) {
+    private fun encode(journal: Journal): String? {
         check(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
         val recorder = InputFactory.open()
         try {
@@ -202,11 +232,12 @@ class RecorderService : Service() {
                 format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, Adts.SAMPLES * 2)
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 codec.start()
-                if (Capture.stopping) return
+                if (Capture.stopping || Capture.pauseRequested) return null
                 recorder.start()
+                Capture.muted = false
                 Capture.transition("recording")
                 updateNotification()
-                pump(journal, recorder, codec)
+                return pump(journal, recorder, codec)
             } finally {
                 runCatching { codec.stop() }
                 codec.release()
@@ -217,7 +248,7 @@ class RecorderService : Service() {
         }
     }
 
-    private fun pump(journal: Journal, recorder: AudioInput, codec: MediaCodec) {
+    private fun pump(journal: Journal, recorder: AudioInput, codec: MediaCodec): String? {
         val firstFrame = journal.frames
         val epoch = System.currentTimeMillis()
         val frame = ByteArray(8191)
@@ -226,6 +257,8 @@ class RecorderService : Service() {
         var lastSignal = 0L
         var nextPolicyCheck = 0L
         var policySilenced = false
+        var route: Int? = null
+        var failure: String? = null
         val pcmBytes = Adts.SAMPLES * 2
         val scratch = java.nio.ByteBuffer.allocateDirect(pcmBytes)
         var eos = false
@@ -239,12 +272,16 @@ class RecorderService : Service() {
                     val pts = samples * 1_000_000 / Adts.RATE
                     check(buffer.capacity() >= pcmBytes)
                     var count = 0
-                    while (!Capture.stopping && !Capture.pauseRequested && count < pcmBytes) {
+                    while (!Capture.stopping && !Capture.pauseRequested && failure == null && count < pcmBytes) {
                         scratch.clear()
                         val n = recorder.read(scratch, pcmBytes - count)
-                        check(n >= 0 && n % 2 == 0 && n <= pcmBytes - count)
+                        if (n < 0 || (n == 0 && SystemClock.elapsedRealtime() - lastProgress >= 8_000)) {
+                            failure = if (n < 0) "audio_route" else "no_input"
+                            lastProgress = SystemClock.elapsedRealtime()
+                            break
+                        }
+                        check(n % 2 == 0 && n <= pcmBytes - count)
                         if (n == 0) {
-                            check(SystemClock.elapsedRealtime() - lastProgress < 8_000)
                             // A full AAC access unit represents 42.67 ms. Poll only when empty.
                             Thread.sleep(38)
                         } else {
@@ -255,7 +292,7 @@ class RecorderService : Service() {
                         }
                     }
                     if (count == 0) {
-                        recorder.stop()
+                        runCatching { recorder.stop() }
                         codec.queueInputBuffer(input, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         eos = true
                     } else {
@@ -269,13 +306,21 @@ class RecorderService : Service() {
                         Capture.level = sqrt(peak / 32768.0)
                         if (peak > 0) lastSignal = samples
                         if (samples >= nextPolicyCheck) {
+                            val current = recorder.routeId()
+                            if (current != null) {
+                                if (route != null && current != route) journal.routeChanged()
+                                route = current
+                            }
                             policySilenced = recorder.isSilenced()
                             nextPolicyCheck = samples + Adts.RATE
                         }
                         val muted = policySilenced || (samples - lastSignal) >= 10L * Adts.RATE
                         if (muted != Capture.muted) {
                             Capture.muted = muted
-                            if (muted) Capture.error(getString(R.string.muted))
+                            if (muted) {
+                                journal.warning()
+                                Capture.error(getString(R.string.muted))
+                            }
                             updateNotification()
                         }
                         codec.queueInputBuffer(input, 0, pcmBytes, pts, 0)
@@ -296,7 +341,7 @@ class RecorderService : Service() {
                         journal.append(frame, Adts.HEADER + info.size, wall)
                         lastProgress = SystemClock.elapsedRealtime()
                     }
-                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return failure
                 } finally {
                     codec.releaseOutputBuffer(output, false)
                 }
