@@ -92,6 +92,7 @@ internal object Archive {
             .put("durationMs", 0L).put("segments", 0).put("retentionDays", days(context))
             .put("bytes", 0L).put("status", "recording").put("recovered", false)
             .put("sealedDigests", 0).put("routeChanges", 0).put("signalWarnings", 0)
+        AudioBackup.scope(context)?.let { json.put("backupScope", it) }
         write(folder, json)
         Capture.id = id
         return json
@@ -118,12 +119,14 @@ internal object Archive {
         val source = dir(context, id)
         check(id != Capture.id && source.isDirectory)
         val trash = File(root(context), ".$id.deleting")
-        check(source.renameTo(trash))
+        BackupGate.exclusive { check(source.renameTo(trash)) }
         root(context).syncDirectory()
         finishDelete(context, id, trash)
     }
 
     private fun finishDelete(context: Context, id: String, trash: File) {
+        runCatching { AudioBackup.forget(context, id) }
+            .onFailure { Capture.error("Could not clear the backup index for a removed recording") }
         Integration.onDelete(context, id)
         check(trash.deleteRecursively())
     }
@@ -230,6 +233,8 @@ internal class Journal(private val context: Context, private val json: JSONObjec
             .put("segments", json.getInt("segments") + 1).put("durationMs", Capture.savedMs)
             .put("endedAt", wall + Adts.ms(frames) - Adts.ms(start))
         Archive.write(folder, json)
+        runCatching { AudioBackup.onSeal(context, json, file, start) }
+            .onFailure { Capture.error("Audio saved. Retry folder backup in settings.") }
         runCatching {
             Integration.onSegment(context, id, file, Adts.ms(start), Adts.ms(frames) - Adts.ms(start), wall)
         }.onFailure { Capture.error("Could not queue audio analysis") }

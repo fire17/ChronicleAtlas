@@ -1,0 +1,194 @@
+package org.chronicleatlas.app
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+
+/** Synthetic packets and a write-once provider. No folders are picked or external files created. */
+@RunWith(AndroidJUnit4::class)
+class BackupTest {
+    private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
+    private val dbName = "test-" + UUID.randomUUID() + ".db"
+    private val packet = ByteArray(96).also { Adts.header(it, it.size - Adts.HEADER) }
+    private val target = Provider()
+    private lateinit var id: String
+    private lateinit var items: List<BackupItem>
+    private lateinit var store: BackupQueue
+    private var enabled = true
+    private fun copy() = BackupTransfer(ctx,store,target) { enabled }.copy(checkNotNull(store.next()))
+
+    private class Provider : BackupTarget {
+        override val root = "tree"
+        var grant = true
+        var directories = 0
+        val names = mutableMapOf<String,String>()
+        val files = mutableMapOf<String,ByteArray>()
+        var onRead: (String) -> Unit = {}
+        override fun allowed() = grant
+        override fun directory(parent: String, name: String): String {
+            directories++
+            return "$parent/$name"
+        }
+        override fun create(parent: String, name: String, type: String): String {
+            val key = names.size.toString()
+            names[key] = "provider-$key-$name"
+            return key
+        }
+        override fun displayName(doc: String) = names.getValue(doc)
+        override fun writeNew(doc: String, bytes: ByteArray) {
+            check(!files.containsKey(doc))
+            files[doc] = bytes.copyOf()
+        }
+        override fun matches(doc: String, bytes: ByteArray): Boolean {
+            onRead(doc)
+            return files[doc]?.contentEquals(bytes) == true
+        }
+    }
+
+    @Before fun create() {
+        check(Capture.id == null && AudioBackup.scope(ctx) == null)
+        val row = Archive.new(ctx)
+        id = row.getString("id")
+        val journal = Journal(ctx,row)
+        journal.append(packet,packet.size,1_750_000_000_000L)
+        journal.seal()
+        journal.append(packet,packet.size,1_750_000_003_000L)
+        journal.finish()
+        Capture.reset()
+        items = Archive.segments(ctx,id).mapIndexed { i, segment ->
+            BackupItem(id,segment.startFrame,i,segment.file.name)
+        }
+        store = BackupQueue(ctx,dbName)
+    }
+
+    @After fun cleanup() {
+        if (::store.isInitialized) store.close()
+        ctx.deleteDatabase(dbName)
+        if (::id.isInitialized) {
+            Capture.reset()
+            if (Archive.dir(ctx,id).isDirectory) Archive.delete(ctx,id)
+        }
+    }
+
+    @Test fun newScopeDoesNotIncludeHistoricalRecordingsByDefault() {
+        assertEquals("off",AudioBackup.status(ctx).getString("state"))
+        val prior = checkNotNull(Archive.read(Archive.dir(ctx,id)))
+        val grant = BackupGrant("new","tree",null,false)
+        assertFalse(grant.includes(prior))
+        assertFalse(grant.includes(prior.put("backupScope","old")))
+        assertTrue(grant.copy(current=id).includes(prior))
+        assertTrue(grant.copy(includeExisting=true).includes(prior))
+        assertTrue(grant.includes(prior.put("backupScope","new")))
+    }
+
+    @Test fun repeatedBackfillCopiesEachSegmentOnceAndKeepsBothClocks() {
+        repeat(3) { store.insert(items,2) }
+        assertEquals(2,store.summary().getInt("pending"))
+        copy()
+        store.insert(items,2)
+        copy()
+        assertNull(store.next())
+        assertEquals(2,target.directories)
+        assertEquals(4,target.files.size)
+        assertArrayEquals(packet,target.files["0"])
+        val first = JSONObject(target.files.getValue("1").toString(Charsets.UTF_8))
+        val second = JSONObject(target.files.getValue("3").toString(Charsets.UTF_8))
+        assertEquals("chronicle.backup.segment.v1",first.getString("schema"))
+        assertEquals(id,first.getString("sessionId"))
+        assertEquals(0L,first.getLong("startFrame"))
+        assertEquals(1L,first.getLong("frames"))
+        assertEquals(target.displayName("0"),first.getString("audio"))
+        assertEquals(packet.size,first.getInt("bytes"))
+        assertEquals(AudioIntegrity.digest().digest(packet).joinToString("") {
+            "%02x".format(it.toInt() and 255)
+        },first.getString("sha256"))
+        assertEquals(Adts.ms(1),second.getLong("offsetMs"))
+        assertEquals(Adts.ms(2)-Adts.ms(1),second.getLong("durationMs"))
+        assertEquals(1_750_000_003_000L,second.getLong("startedAt"))
+        val summary = store.summary()
+        assertEquals(2,summary.getInt("verified"))
+        assertEquals(packet.size*2,summary.getInt("verifiedBytes"))
+        assertTrue(summary.getLong("lastVerifiedAt") > 0)
+        store.remove(id)
+        for (field in listOf("verified","verifiedBytes","pending","skipped","lastVerifiedAt"))
+            assertEquals(0L,store.summary().getLong(field))
+        assertEquals(4,target.files.size)
+    }
+
+    @Test fun lostReadAcknowledgementSurvivesReopenWithoutRewritingAudio() {
+        store.insert(items.take(1),1)
+        target.onRead = { throw IOException() }
+        assertTrue(runCatching { copy() }.exceptionOrNull() is IOException)
+        assertEquals(1,target.files.size)
+        assertEquals(0,store.summary().getInt("verified"))
+        store.close()
+        store = BackupQueue(ctx,dbName)
+        assertEquals("0",store.next()?.audio)
+        target.onRead = {}
+        copy()
+        assertEquals(2,target.files.size)
+        assertEquals(1,store.summary().getInt("verified"))
+    }
+
+    @Test fun damagedReceiptIsUnacknowledgedAndNeverOverwritten() {
+        store.insert(items.take(1),1)
+        target.onRead = { if(it == "1") target.files[it] = byteArrayOf(3) }
+        assertTrue(runCatching { copy() }.isFailure)
+        assertEquals(0,store.summary().getInt("verified"))
+        assertEquals(1,store.summary().getInt("pending"))
+        target.onRead = {}
+        copy()
+        assertEquals(1,store.summary().getInt("verified"))
+        assertEquals(3,target.files.size)
+        assertArrayEquals(byteArrayOf(3),target.files.getValue("1"))
+    }
+
+    @Test fun revocationAndDisableBlockFollowingMutations() {
+        store.insert(items,2)
+        target.grant = false
+        assertTrue(runCatching { copy() }.exceptionOrNull() is SecurityException)
+        assertEquals(0,target.directories)
+        target.grant = true
+        target.onRead = { target.grant = false }
+        assertTrue(runCatching { copy() }.exceptionOrNull() is SecurityException)
+        assertEquals(1,target.names.size)
+        target.grant = true
+        target.onRead = { enabled = false }
+        assertTrue(runCatching { copy() }.exceptionOrNull() is ObsoleteCopy)
+        assertEquals(1,target.names.size)
+        assertEquals(2,store.summary().getInt("pending"))
+        store.clear()
+        assertNull(store.next())
+        assertEquals(0,store.summary().getInt("pending"))
+        assertEquals(1,target.files.size)
+    }
+
+    @Test fun deletingTheSessionDuringReadbackStopsTheReceipt() {
+        store.insert(items,2)
+        target.onRead = { Archive.delete(ctx,id) }
+        assertTrue(runCatching { copy() }.exceptionOrNull() is ObsoleteCopy)
+        assertEquals(1,target.names.size)
+        assertEquals(0,store.summary().getInt("verified"))
+        assertArrayEquals(packet,target.files["0"])
+    }
+
+    @Test fun unsealedTailAndTamperedPayloadAreSkippedBeforeAnyProviderMutation() {
+        store.insert(items,1)
+        val source = File(Archive.dir(ctx,id),items.first().name)
+        source.writeBytes(packet.copyOf().also { it[it.lastIndex] = 1 })
+        copy()
+        assertNull(store.next())
+        assertEquals(0,target.directories)
+        assertEquals(2,store.summary().getInt("skipped"))
+        assertEquals(0,store.summary().getInt("verified"))
+    }
+}

@@ -125,6 +125,7 @@ class MainActivity : Activity() {
         host.postOnAnimation {
             archiveTasks.execute {
                 Archive.maintain(applicationContext)
+                runCatching { AudioBackup.onStartup(applicationContext) }
                 runCatching { Integration.onStartup(applicationContext) }
                     .onFailure { Capture.error("Audio analysis could not start") }
                 runOnUiThread {
@@ -243,6 +244,19 @@ class MainActivity : Activity() {
                 }
                 "pausePlayback" -> playback.pause()
                 "settings" -> Archive.configure(applicationContext, request)
+                "backupStatus" -> return AudioBackup.status(applicationContext)
+                "chooseBackup" -> {
+                    check(visible)
+                    AudioBackup.choose(this@MainActivity,request)
+                }
+                "disableBackup" -> {
+                    check(visible)
+                    AudioBackup.disable(applicationContext)
+                }
+                "retryBackup" -> {
+                    check(visible)
+                    AudioBackup.onStartup(applicationContext,force=true)
+                }
                 "auditRecording" -> {
                     if (id == Capture.id || !Archive.dir(applicationContext, id).isDirectory)
                         return fail("Recording unavailable")
@@ -343,7 +357,9 @@ class MainActivity : Activity() {
 
     @Deprecated("Platform activity result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == EXPORT) {
+        if (requestCode == AudioBackup.PICK) {
+            AudioBackup.picked(applicationContext,resultCode,data)
+        } else if (requestCode == EXPORT) {
             awaitingPicker = false
             val uri = data?.data
             val id = exportId
