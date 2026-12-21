@@ -31,3 +31,16 @@ class ShortVoiceTests(unittest.TestCase):
         self.assertEqual(result["new_unknown"], 200)
         self.assertEqual(result["new_unmapped_id"], 200)
         self.assertEqual(result["safe_events"], 1)
+
+    def test_sidecar_preserves_anonymous_primary_evidence(self):
+        from speech.short_voice import review_intervals, flag
+        evidence = [(0, 1200, (1,))]
+        guarded = apply(evidence, [Cue(850, 1350, 1, .2)], .30)
+        intervals = review_intervals(evidence, guarded, {1: "S001"}, "test", 9000)
+        self.assertEqual(intervals[1]["speaker"], "unknown")
+        self.assertEqual(intervals[1]["original"], [dict(start_ms=9850, end_ms=10200,
+                                                         track=1, speaker="S001")])
+        row = dict(words=[dict(start_ms=9850, end_ms=9900)], review_reasons=[])
+        flag(row, intervals)
+        self.assertTrue(row["words"][0]["review"])
+        self.assertIn("short_voice", row["review_reasons"])

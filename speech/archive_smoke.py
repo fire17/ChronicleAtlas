@@ -57,7 +57,7 @@ def main():
             archive.writestr("timeline.json", json.dumps(timeline))
         cmd = [sys.executable, "-m", "speech", "transcribe", str(path), "--cache", str(root / "models"),
                "--model", "tiny", "--language", "en", "--language-mode", "split", "--beam", "1",
-               "--state", str(state)]
+               "--state", str(state), "--short-voice-guard"]
         turns = root / "turns.jsonl"
         output = run(cmd + ["--turns", str(turns), "--allow-download"],
                      check=True, stdout=-1, text=True)
@@ -74,17 +74,23 @@ def main():
                 assert item["wall_start_ms"] - item["start_ms"] == expected
         assert state.stat().st_mode & 0o077 == 0
         assert not run(cmd, check=True, stdout=-1).stdout
+        assert run(cmd[:-1], stdout=-1, stderr=-1).returncode != 0
         # Separate fresh caches prove the disabled branch never fetches a model.
         for mode in ("asr-only", "diarization-only"):
             cache = root / mode
             command = [sys.executable, "-m", "speech", "transcribe", str(path),
                        "--mode", mode, "--model", "tiny", "--cache", str(cache),
-                       "--language", "en", "--beam", "1", "--allow-download"]
+                       "--beam", "1", "--allow-download"]
+            if mode == "asr-only":
+                command.extend(["--route", "en=tiny", "--language-mode", "rapid"])
+            else:
+                command.append("--short-voice-guard")
             records = [json.loads(line) for line in run(command, check=True, text=True,
                                                        stdout=-1).stdout.splitlines()]
             assert records
             if mode == "asr-only":
                 assert all(r["speaker"] == "unknown" and r["words"] for r in records)
+                assert all(r["routing"]["detector"] == "tiny" for r in records)
                 assert not list(cache.glob("*.onnx"))
             else:
                 assert all("text" not in r and "words" not in r for r in records)

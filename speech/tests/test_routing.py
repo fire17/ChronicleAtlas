@@ -43,3 +43,12 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(count_coverage(ref, 100, 510, "he"),
                          {"speech": 310, "forced": 310, "wrong": 110})
         self.assertEqual(count_coverage(ref, 0, 600, None), {"speech": 500})
+
+    def test_conflicting_modes_fail_before_loading_audio(self):
+        from speech.__main__ import parser, run
+        for flags in (["--mode", "diarization-only", "--route", "he=ivrit-turbo"],
+                      ["--language", "ar", "--route", "en=tiny"],
+                      ["--mode", "asr-only", "--short-voice-guard"],
+                      ["--language-mode", "rapid"]):
+            with self.assertRaises(ValueError):
+                run(parser().parse_args(["transcribe", "unused.wav"] + flags))

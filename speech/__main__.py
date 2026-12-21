@@ -14,7 +14,8 @@ from .adapter import Worker, decode, FORMATS
 from .timeline import source
 from zipfile import BadZipFile
 from .core import Registry
-from .models import EMBED_HASH, MODES, prepare
+from .models import EMBED_HASH, MODES, prepare, prepare_asr
+from .routing import routing_map
 from .versions import WHISPER
 
 DEFAULT_CACHE = Path(os.environ.get("XDG_CACHE_HOME", "~/.cache")) / "chronicle-atlas"
@@ -31,6 +32,8 @@ def parser():
         cmd.add_argument("--mode", choices=MODES, default="combined",
                          help="Load only requested speech components")
         cmd.add_argument("--model", choices=list(WHISPER), default="small")
+        cmd.add_argument("--route", action="append", default=[], metavar="LANG=MODEL",
+                         help="Opt in to a language-specific decoder, e.g. he=ivrit-turbo")
         cmd.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
     run.add_argument("input", type=Path)
     run.add_argument("--timeline", type=Path, help="Android timeline.json accompanying an extracted AAC")
@@ -42,8 +45,10 @@ def parser():
                      help="Opt in to two-voice reconstruction. Write candidates to a NEW sidecar")
     run.add_argument("--allow-download", action="store_true", help="Allow fetching missing models")
     run.add_argument("--language", help="Force a language, e.g. he, ar or en. Default is auto.")
-    run.add_argument("--language-mode", choices=("whole", "split"), default="whole",
+    run.add_argument("--language-mode", choices=("whole", "split", "rapid"),
                      help="Split language detection at pauses within each analysis block")
+    run.add_argument("--short-voice-guard", action="store_true",
+                     help="Recheck short speech and abstain on conflicting speaker evidence")
     run.add_argument("--expected-languages", help="Flag unexpected languages, e.g. he,ar,en")
     run.add_argument("--min-language-score", type=float, default=.65,
                      help="Below this model score, mark the language unknown")
@@ -55,7 +60,7 @@ def parser():
     return p
 
 
-def load(path, session, mode="combined"):
+def load(path, session, mode="combined", settings=None):
     if path is None or not path.exists():
         return Registry(), None
     state = json.loads(path.read_text(encoding="utf8"))
@@ -63,15 +68,17 @@ def load(path, session, mode="combined"):
         raise ValueError("State belongs to a different session or embedding model")
     if state.get("mode", "combined") != mode:
         raise ValueError("Use a different checkpoint for a different speech mode")
+    if "settings" in state and settings != state["settings"]:
+        raise ValueError("Checkpoint settings changed. Restore them or choose a fresh checkpoint")
     return Registry(state["profiles"]), state["next_ms"]
 
 
-def checkpoint(path, session, registry, next_ms, mode="combined"):
+def checkpoint(path, session, registry, next_ms, mode="combined", settings=None):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
         temp = Path(stream.name)
         try:
             json.dump(dict(session=session, embed=EMBED_HASH, profiles=registry.profiles,
-                           next_ms=next_ms, mode=mode), stream, allow_nan=False)
+                           next_ms=next_ms, mode=mode, settings=settings), stream, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
         except BaseException:
@@ -89,14 +96,27 @@ def private_sink(path):
 
 
 def run(args):
+    args.routes = routing_map(args.route)
+    if args.routes and (args.mode == "diarization-only" or args.model == "ivrit-turbo"):
+        raise ValueError("Routes require a multilingual base ASR model")
     if args.command == "fetch":
         if args.with_separation and args.mode != "combined":
             raise ValueError("Separation requires combined mode")
         prepare(args.cache, args.model, True, mode=args.mode)
+        for name in sorted(set(args.routes.values()) - {args.model}):
+            prepare_asr(args.cache, name, True)
         if args.with_separation:
             from .overlap import Separator
             Separator(args.cache, allow_download=True)
         return
+    if args.language and args.routes:
+        raise ValueError("Choose forced language or automatic language routing")
+    if args.language_mode == "rapid" and not args.routes:
+        raise ValueError("Rapid mode requires at least one --route")
+    if args.language_mode is None:
+        args.language_mode = "split" if args.routes else "whole"
+    if args.short_voice_guard and args.mode == "asr-only":
+        raise ValueError("Short-voice review requires speaker processing")
     if args.mode != "combined" and (args.turns or args.overlap_candidates):
         raise ValueError("Sidecars require combined mode. Diarization-only emits turns on stdout")
     if args.state and args.mode == "asr-only":
@@ -128,11 +148,19 @@ def transcribe(args, stream, timeline):
     expected = [part.strip().lower() for part in (args.expected_languages or "").split(",") if part]
     if args.language and expected and args.language not in expected:
         raise ValueError("Forced language must be one of the expected languages")
-    registry, next_ms = load(args.state, session, args.mode)
+    if expected and set(args.routes) - set(expected):
+        raise ValueError("Routed languages must belong to the expected set")
+    settings = dict(model=args.model, asr_revision=WHISPER[args.model][0],
+                    window=args.window, beam=args.beam, cluster=args.cluster_threshold,
+                    language=args.language, mode=args.language_mode, expected=expected,
+                    language_score=args.min_language_score, short_guard=args.short_voice_guard,
+                    routes={k: [v, WHISPER[v][0]] for k, v in args.routes.items()})
+    registry, next_ms = load(args.state, session, args.mode, settings)
     model = Worker(args.cache, model=args.model, language=args.language, device=args.device,
                    allow_download=args.allow_download, cluster_threshold=args.cluster_threshold,
                    threads=args.threads, beam=args.beam, language_mode=args.language_mode,
-                   expected=expected, min_language_score=args.min_language_score, mode=args.mode)
+                   expected=expected, min_language_score=args.min_language_score, mode=args.mode,
+                   routes=args.routes, short_voice_guard=args.short_voice_guard)
     separator = None
     if args.overlap_candidates:
         from .overlap import Separator
@@ -163,7 +191,7 @@ def transcribe(args, stream, timeline):
                 print(json.dumps(row, ensure_ascii=False, allow_nan=False))
             sys.stdout.flush()
             if args.state:
-                checkpoint(args.state, session, registry, end, args.mode)
+                checkpoint(args.state, session, registry, end, args.mode, settings)
 
 
 if __name__ == "__main__":

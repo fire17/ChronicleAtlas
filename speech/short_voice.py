@@ -88,3 +88,31 @@ def apply(timeline, cues, minimum=None):
             else:
                 result.append((a, b, active))
     return result
+
+
+def review_intervals(original, guarded, labels, session, offset):
+    """Emit guarded intervals including original hypotheses for each abstention."""
+    result = []
+    for a, b, active in guarded:
+        for track in active:
+            row = dict(start_ms=offset+a, end_ms=offset+b, window_ms=offset, session=session,
+                       track=track, speaker=labels.get(track, UNKNOWN))
+            if track == -1:
+                row["review_reason"] = "short_voice"
+                row["original"] = [dict(start_ms=offset+max(a, s), end_ms=offset+min(b, e),
+                                        track=t, speaker=labels.get(t, UNKNOWN))
+                                   for s, e, tracks in original if min(b, e) > max(a, s)
+                                   for t in tracks]
+            result.append(row)
+    return result
+
+
+def flag(row, intervals):
+    for word in row["words"]:
+        if any(t.get("review_reason") == "short_voice" and
+               max(t["start_ms"], word["start_ms"]) < min(t["end_ms"], word["end_ms"])
+               for t in intervals):
+            word["review"] = True
+            word["short_voice"] = True
+            if "short_voice" not in row["review_reasons"]:
+                row["review_reasons"].append("short_voice")

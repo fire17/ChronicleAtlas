@@ -25,6 +25,24 @@ python -m speech transcribe /private/Chronicle-EXAMPLE.aac --model small \
 
 Both `fetch` and `transcribe` accept `--mode`. Use the same mode for model preparation and inference. The default `combined` mode runs both branches. `asr-only` skips the speaker models and refuses voice state. It emits text labeled with an unknown speaker. `diarization-only` skips the speech recognizer and emits anonymous active speaker intervals to stdout, without words or transcripts. Separate review files require combined mode. Files from previous runs are not deleted automatically.
 
+### Review brief interruptions
+
+With `--short-voice-guard`, a second pass checks isolated 240–1,600 ms fragments. It requires energy and voice activity evidence, restores missed activity as `unknown` and withholds a solo speaker assignment if the fragment embedding disagrees with the longer track. Affected words and rows carry a `short_voice` review flag. The optional turn file keeps overlapping primary estimates in `original`. Track -1 denotes an abstention, never a new identity. This mode may also abstain on real short replies from a known speaker. It leaves already overlapping speakers intact. See the [controlled experiments](RESEARCH.md).
+
+### Switch languages on a private desktop
+
+Repeated `--route` options select optional decoders. Use the same options for model preparation and inference. The example requires about 5.2 GB of ASR files plus runtime memory for three models. All models run locally.
+
+```sh
+python -m speech fetch --model small --route he=ivrit-turbo --route ar=large-v3 --route en=small
+umask 077
+python -m speech transcribe /private/Chronicle-EXAMPLE.zip --model small \
+  --route he=ivrit-turbo --route ar=large-v3 --route en=small --beam 1 \
+  --short-voice-guard --turns /private/turns.jsonl > /private/transcript.jsonl
+```
+
+Routing enables pause splitting by default. The base model detects a language for each clip. The selected decoder requires at least 1.2 seconds of audio, a top score of at least 0.75 or the configured language threshold if higher, and a lead of 0.20. For short, ambiguous or unmapped speech the base model transcribes automatically. The row's `routing` object includes the detector, its score and its decision. `language_requested` records any language chosen for the decoder. A confident route can still miss a language switch within one clip. Experimental `--language-mode rapid` considers shorter pauses while limiting very small fragments. The optional overlap review pass uses the base model.
+
 ### Continuing a session
 
 For completed segments, reuse one `Worker` and one `Registry` per session. Pass the start of each segment on the recording's **media** clock. A registry holds at most 48 active profiles by default and has no global roster. Incoming local clusters may be renumbered on every window.
@@ -40,7 +58,7 @@ for source, media_ms in completed_segments:
         ingest(row)
 ```
 
-For separate CLI invocations, `--state /private/session.state` opts into a local JSON checkpoint containing voice embeddings, the session ID, embedding version and next media offset. Store it as sensitive data on a private encrypted volume. It is plaintext. The worker uses replacement files and owner-only permissions on POSIX. Use a different path for each session and run one writer at a time. Delete the state when no longer needed.
+For separate CLI invocations, `--state /private/session.state` opts into a local JSON checkpoint containing voice embeddings, session ID, embedding version, analysis settings and next media offset. New checkpoints reject changes to stored settings. Store it as sensitive data on a private encrypted volume. It is plaintext. The worker uses replacement files and owner-only permissions on POSIX. Use a different path for each session and run one writer at a time. Delete the state when no longer needed.
 
 Replaying a source with the same state skips fully processed windows. Use `--offset-ms` for each subsequent segment. Preserve the same audio, model and window settings for retries. Append stdout to the original private JSONL, never truncate it. Because a sink and a cursor can commit separately, consumers should upsert by `id`, keep conflicting hypotheses for review and retain audio for recovery. A checkpoint confirms stdout flush, not durable delivery to another process.
 

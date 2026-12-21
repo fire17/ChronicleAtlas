@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .core import Registry, Turn, UNKNOWN, solo_ranges, spans, window_rows
-from .models import prepare
+from .models import prepare, prepare_asr
 from .versions import WHISPER
 from .language import annotate, ranges
 
@@ -79,17 +79,32 @@ class Worker:
 
     def __init__(self, cache, *, model="small", language=None, device="cpu",
                  allow_download=False, cluster_threshold=.5, threads=2, beam=3,
-                 language_mode="whole", expected=(), min_language_score=.65, mode="combined"):
+                 language_mode="whole", expected=(), min_language_score=.65, mode="combined",
+                 routes=None, short_voice_guard=False):
+        if routes and (mode == "diarization-only" or language):
+            raise ValueError("Language routing requires automatic transcription")
+        if short_voice_guard and mode == "asr-only":
+            raise ValueError("Short-voice review requires speaker processing")
         if model == "ivrit-turbo" and mode != "diarization-only" and language != "he":
             raise ValueError("The Hebrew specialist requires --language he")
         segment, embed, whisper = prepare(cache, model, allow_download, mode=mode)
         self.mode = mode
+        self.routes = routes or {}
+        self.short_voice_guard = short_voice_guard
         self.asr = None
         if whisper:
             from faster_whisper import WhisperModel
-            self.asr = WhisperModel(whisper, device=device, local_files_only=True,
-                                    compute_type="int8" if device == "cpu" else "float16",
-                                    cpu_threads=threads)
+            settings = dict(device=device, local_files_only=True,
+                            compute_type="int8" if device == "cpu" else "float16",
+                            cpu_threads=threads)
+            self.asr = WhisperModel(whisper, **settings)
+            self.decoders = {model: self.asr}
+            for name in sorted(set(self.routes.values()) - {model}):
+                if name == "ivrit-turbo" and any(k != "he" and v == name
+                                                 for k, v in self.routes.items()):
+                    raise ValueError("The Hebrew specialist accepts Hebrew only")
+                path = prepare_asr(cache, name, allow_download)
+                self.decoders[name] = WhisperModel(path, **settings)
         self.language, self.model, self.beam = language, model, beam
         self.language_mode, self.expected = language_mode, expected
         self.min_language_score = min_language_score
@@ -159,6 +174,12 @@ class Worker:
         intervals = [dict(session=session, start_ms=t.start_ms + offset_ms,
                           end_ms=t.end_ms + offset_ms, window_ms=offset_ms,
                           track=t.track, speaker=labels.get(t.track, UNKNOWN)) for t in turns]
+        if self.short_voice_guard:
+            from .short_voice import apply, inspect, review_intervals
+            cues = inspect(self, audio, timeline, observations, labels)
+            guarded = apply(timeline, cues, .30)
+            intervals = review_intervals(timeline, guarded, labels, session, offset_ms)
+            timeline = guarded
         if self.mode == "diarization-only":
             return [], intervals
         if separator is not None:
@@ -168,19 +189,38 @@ class Worker:
             alternatives.extend(candidates(self, separator, audio, session, offset_ms,
                                            timeline, labels, observations))
         rows = []
-        for a, b in ranges(audio, self.language_mode):
-            segments, info = self.asr.transcribe(
-                audio[a:b], task="transcribe", language=self.language, multilingual=not self.language,
+        if self.routes:
+            from .routing import dispatch
+            parts = dispatch(audio, self.asr, self.model, self.routes, mode=self.language_mode,
+                             floor=max(.75, self.min_language_score))
+        else:
+            parts = ((a, b, None) for a, b in ranges(audio, self.language_mode))
+        for a, b, decision in parts:
+            requested = decision.requested if decision else self.language
+            model = decision.model if decision else self.model
+            segments, info = self.decoders[model].transcribe(
+                audio[a:b], task="transcribe", language=requested, multilingual=not requested,
                 beam_size=self.beam, word_timestamps=True, condition_on_previous_text=False,
-                vad_filter=True, vad_parameters={"min_silence_duration_ms": 600})
+                vad_filter=True, vad_parameters={"min_silence_duration_ms": 600},
+                **({"temperature": 0} if decision else {}))
             # Decode each portion independently while keeping one diarization timeline.
             local = [(left - a // 16, right - a // 16, tracks)
                      for left, right, tracks in timeline if right > a // 16 and left < b // 16]
             for row in window_rows(session, offset_ms + a // 16, (b - a) // 16, segments,
-                                   local, labels, f"faster-whisper-{self.model}", info.language):
-                annotate(row, info, forced=self.language, expected=self.expected,
+                                   local, labels, f"faster-whisper-{model}", info.language):
+                annotate(row, decision if decision and requested else info,
+                         forced=self.language, expected=self.expected,
                          min_probability=self.min_language_score)
-                row["asr_revision"] = WHISPER[self.model][0]
+                if decision:
+                    row["routing"] = dict(detector=self.model, revision=WHISPER[self.model][0],
+                                          code=decision.language, score=decision.language_probability,
+                                          reason=decision.reason)
+                    if requested:
+                        row.update(language_source="router", language_requested=requested)
+                if self.short_voice_guard:
+                    from .short_voice import flag
+                    flag(row, intervals)
+                row["asr_revision"] = WHISPER[model][0]
                 row["mode"] = self.mode
                 rows.append(row)
         return rows, intervals
