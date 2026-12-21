@@ -138,7 +138,8 @@ class Worker:
                     observations[track] = (vector, len(clean) // 16)
         return turns, timeline, observations
 
-    def block(self, audio, session, offset_ms, registry, *, probe=None):
+    def block(self, audio, session, offset_ms, registry, *, probe=None,
+              separator=None, alternatives=None):
         turns, timeline, observations = self.observe(audio)
         revision = probe(self, audio, registry, turns) if probe else None
         if revision is None:
@@ -150,6 +151,12 @@ class Worker:
                           track=t.track, speaker=labels.get(t.track, UNKNOWN)) for t in turns]
         if len(audio) < 160 * 16:
             return [], intervals
+        if separator is not None:
+            from .overlap import candidates
+            if alternatives is None:
+                raise ValueError("Separated hypotheses require a distinct output")
+            alternatives.extend(candidates(self, separator, audio, session, offset_ms,
+                                           timeline, labels, observations))
         rows = []
         for a, b in ranges(audio, self.language_mode):
             segments, info = self.asr.transcribe(

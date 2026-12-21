@@ -63,3 +63,30 @@ python -m speech.benchmark --sweep
 ```
 
 These commands require only the Python standard library. The synthetic benchmark operates on generated **vectors**, independent of microphones, ASR or diarizer models. [Research notes](RESEARCH.md) separate it from neural-model evaluations. The `speech.smoke`, `speech.readers` and `speech.nemotron_bench` experiments require model downloads and are designed for disposable runners. No user data is used for those experiments.
+
+## Optional second opinions
+
+For an independent speaker check, install a trusted [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp/releases/tag/v0.3.1) CLI. Use a local mono WAV with the **same session, media origin and sample timeline** as the transcript and turn files. The session ID is checked on both JSONL inputs. Confirm WAV provenance separately. Treat the output as an alternative rendition sharing source IDs.
+
+```sh
+umask 077
+python -m speech.consensus /private/source.wav --session EXAMPLE \
+  --transcript /private/transcript.jsonl --turns /private/turns.jsonl \
+  --cli /trusted/bin/nemo-speech --preset v3-streaming --allow-download \
+  > /private/second-opinion.jsonl
+```
+
+The first opt-in fetch verifies a pinned 107 MB Q8 model. The extra pass uses full-session speaker alignment and abstains on conflicting or ambiguous assignments. Original tags remain in `primary_speaker`. Both models can make the same mistake. The result always remains unverified.
+
+For optional two-voice reconstruction, fetch the additional 228 MB separator and use a new, private sidecar file. This pass applies only to detected two-voice spans of at least 500 ms, split into at most 8-second requests with context. It consumes additional CPU and memory.
+
+```sh
+python -m speech fetch --model small --with-separation
+umask 077
+python -m speech transcribe /private/Chronicle-EXAMPLE.zip --model small \
+  --overlap-candidates /private/overlap-review.jsonl > /private/original-asr.jsonl
+```
+
+The main output preserves the mixed recording hypothesis. The separate `overlap_candidate` rows are reconstructed speech requiring listening review. Each row carries the source interval, context, decoder words and proposed speaker or unknown. Channel numbers can flip between windows. Filtered speech may omit, duplicate or invent words. Never import these candidates as confirmed speech.
+
+For higher-capacity desktop ASR, `--model turbo` selects multilingual Whisper large-v3-turbo. `--model ivrit-turbo --language he` selects a Hebrew fine-tune for recordings known to be in Hebrew. Each optional checkpoint is about 1.62 GB and must be fetched separately.

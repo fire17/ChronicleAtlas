@@ -19,7 +19,7 @@ ROOT = ("https://huggingface.co/datasets/JinchuanTian/librispeech-test-clean-pla
         f"/resolve/{REVISION}")
 
 
-def sources(tmp):
+def sources(tmp, files=FILES):
     import numpy as np
 
     path = fetch(tmp / "references.jsonl", f"{ROOT}/dialogues.jsonl", 3404014,
@@ -31,11 +31,11 @@ def sources(tmp):
             references[data["utt_id"]] = data["text"]
 
     def retrieve(name):
-        return fetch(tmp / Path(name).name, f"{ROOT}/{name}", *FILES[name], True)
+        return fetch(tmp / Path(name).name, f"{ROOT}/{name}", *files[name], True)
 
     voices = defaultdict(list)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for audio in pool.map(retrieve, FILES):
+        for audio in pool.map(retrieve, files):
             pcm = np.concatenate([buf for _, buf in windows(audio)])
             # An estimated utterance boundary, not hand-annotated speech activity.
             audible = np.flatnonzero(np.abs(pcm) >= np.max(np.abs(pcm)) * .012)

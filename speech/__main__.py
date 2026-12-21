@@ -24,6 +24,8 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
     fetch = sub.add_parser("fetch", help="Download and verify models without reading audio")
+    fetch.add_argument("--with-separation", action="store_true",
+                       help="Also download a two-voice separator for optional review")
     run = sub.add_parser("transcribe", help="Transcribe a local recording")
     for cmd in (fetch, run):
         cmd.add_argument("--model", choices=list(WHISPER), default="small")
@@ -34,6 +36,8 @@ def parser():
     run.add_argument("--offset-ms", type=int, default=0, help="Media time of first sample")
     run.add_argument("--state", type=Path, help="Opt in to persistent voice embeddings and cursor")
     run.add_argument("--turns", type=Path, help="Save speech intervals to a NEW file")
+    run.add_argument("--overlap-candidates", type=Path,
+                     help="Opt in to two-voice reconstruction. Write candidates to a NEW sidecar")
     run.add_argument("--allow-download", action="store_true", help="Allow fetching missing models")
     run.add_argument("--language", help="Force a language, e.g. he, ar or en. Default is auto.")
     run.add_argument("--language-mode", choices=("whole", "split"), default="whole",
@@ -75,13 +79,22 @@ def checkpoint(path, session, registry, next_ms):
         temp.unlink(missing_ok=True)
 
 
+def private_sink(path):
+    return (open(path, "x", encoding="utf8", opener=lambda name, flags: os.open(name, flags, 0o600))
+            if path else nullcontext())
+
+
 def run(args):
     if args.command == "fetch":
         prepare(args.cache, args.model, True)
+        if args.with_separation:
+            from .overlap import Separator
+            Separator(args.cache, allow_download=True)
         return
-    files = [item.resolve() for item in (args.input, args.timeline, args.state, args.turns) if item]
+    files = [item.resolve() for item in (args.input, args.timeline, args.state, args.turns,
+                                            args.overlap_candidates) if item]
     if len(files) != len(set(files)):
-        raise ValueError("Input, timeline, state and turn paths must differ")
+        raise ValueError("Input, state, timeline and sidecar paths must differ")
     with source(args.input, args.timeline) as (stream, timeline):
         transcribe(args, stream, timeline)
 
@@ -110,10 +123,11 @@ def transcribe(args, stream, timeline):
                    allow_download=args.allow_download, cluster_threshold=args.cluster_threshold,
                    threads=args.threads, beam=args.beam, language_mode=args.language_mode,
                    expected=expected, min_language_score=args.min_language_score)
-    sink = (open(args.turns, "x", encoding="utf8",
-                           opener=lambda name, flags: os.open(name, flags, 0o600))
-            if args.turns else nullcontext())
-    with sink as turns:
+    separator = None
+    if args.overlap_candidates:
+        from .overlap import Separator
+        separator = Separator(args.cache, allow_download=args.allow_download, threads=args.threads)
+    with private_sink(args.turns) as turns, private_sink(args.overlap_candidates) as overlap:
         for relative, audio in decode(stream, kind, args.window, timeline):
             start = args.offset_ms + relative
             end = start + len(audio) // 16
@@ -121,10 +135,16 @@ def transcribe(args, stream, timeline):
                 if end <= next_ms:
                     continue
                 raise ValueError("Checkpoint falls inside a window. Use the original audio and settings")
-            rows, intervals = model.block(audio, session, start, registry)
+            alternatives = []
+            rows, intervals = model.block(audio, session, start, registry, separator=separator,
+                                          alternatives=alternatives)
             if timeline:
-                for item in rows + intervals:
+                for item in rows + intervals + alternatives:
                     timeline.stamp(item)
+            if overlap:
+                for candidate in alternatives:
+                    print(json.dumps(candidate, ensure_ascii=False, allow_nan=False), file=overlap)
+                overlap.flush()
             if turns:
                 for turn in intervals:
                     print(json.dumps(turn), file=turns)

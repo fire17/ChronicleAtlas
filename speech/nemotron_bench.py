@@ -12,6 +12,7 @@ from .core import Registry, spans, attribute
 from .metrics import attributed_words, diarization
 from .nemotron import Nemotron
 from .readers import sources, render
+from .reader_extra import FILES as EXTRA
 from .smoke import report, synthesize, SCRIPT
 
 
@@ -30,6 +31,7 @@ def comparison(case, worker, nemo, path, reference):
     primary_mapping = mapping
     report(f"{case}_sherpa", dict(profiles=len(registry.profiles), **errors,
                                   **attributed_words(words, reference, mapping)))
+    result = {"primary": attributed_words(words, reference, primary_mapping)}
     for preset in ("v3-streaming", "v3-offline"):
         begin = time.perf_counter()
         turns = nemo.predict(path, preset=preset)
@@ -43,10 +45,24 @@ def comparison(case, worker, nemo, path, reference):
                    for w in words]
         checker = CrossCheck(predicted, turns)
         reviewed = [checker.word(w) for w in words]
-        report(f"{case}_{preset}_agreement", attributed_words(reviewed, reference, primary_mapping))
+        result[preset] = attributed_words(reviewed, reference, primary_mapping)
+        report(f"{case}_{preset}_agreement", result[preset])
         errors, mapping = diarization(reference, hyp)
         report(f"{case}_{preset}", dict(native_diarizer_rtf=rtf, profiles=len(labels),
                                         **errors, **attributed_words(updated, reference, mapping)))
+
+    return result
+
+
+def totals(results):
+    for method in ("primary", "v3-streaming", "v3-offline"):
+        scored = sum(case[method]["scored_words"] for case in results)
+        assigned = sum(case[method]["assigned_words"] for case in results)
+        correct = sum(case[method]["correct_words"] for case in results)
+        report("additional_" + method, dict(scored=scored, assigned=assigned, correct=correct,
+                                           coverage=assigned/scored if scored else None,
+                                           errors=assigned-correct,
+                                           wrong_fraction=(assigned-correct)/assigned if assigned else None))
 
 
 def main():
@@ -72,6 +88,15 @@ def main():
                 case = f"group_{i // 4 + 1}_{'stress' if overlap else 'clean'}"
                 reference, _ = render(path, readers[i:i+4], overlap)
                 comparison(case, worker, nemo, path, reference)
+        # Frozen policy. Three independent sets of four additional readers.
+        extra = sources(root, EXTRA)
+        results = []
+        for i in (0, 4, 8):
+            for overlap in (False, True):
+                case = f"extra_{i // 4 + 1}_{'stress' if overlap else 'clean'}"
+                reference, _ = render(path, extra[i:i+4], overlap)
+                results.append(comparison(case, worker, nemo, path, reference))
+        totals(results)
 
 
 if __name__ == "__main__":
