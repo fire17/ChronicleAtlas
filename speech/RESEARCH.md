@@ -600,3 +600,25 @@ By design any link on background alone counted as wrong. The remaining two propo
 | Pool four 2 s embeddings | 27 / 109 | 7 / 28 | 19 / 28 | 395 ms |
 
 Only seven of eleven test participants met the precondition, including three whose references needed fragments from distinct turns. The validation sessions each supplied only one eligible participant. For them, 8 s concatenation linked 48 of 51 three-second queries and 19 of 51 center seconds, versus 45 and 22 with eight separate embeddings. With the target removed, the test galleries made no false claims on 140 one-second or 34 three-second probes per method. Validation had just 14 and two eligible probes respectively. No enrolled query was linked to a different participant. Reusing the same speakers and material makes these counts correlated. The timing uses a single Linux CPU thread and excludes any activity inference. Pooling short embeddings does not merit changing the app based on this evidence.
+
+### 45 · One wrong prior excerpt in a three-reference cache
+
+[Matched cache trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50747572323) compared three disjoint 2 s reference embeddings per identity. The synthetic enrollment error used 20 public LibriSpeech validation-other readers and four separate utterances per reader. For each of the 380 ordered pairs, the guest had no profile. In the mistake condition one of the owner's three anchors was replaced by a recording of the guest. Both conditions tested the original owner and the guest using the fourth utterance. One-second queries crop the center of the three-second queries. The 380 comparisons reuse just twenty unique queries at each duration.
+
+The same substitution used the first three AMI SDM sessions in test shard 2 and validation shard 0. The owner and guest were selected only when there was sufficient prior support at 240–330 s and query material at 330–420 s. First six seconds of the trial 44 enrollment stream supplied three anchors, sometimes within the same turn. Seven profiles across all three test sessions and two in one validation session qualified. The other two validation sessions lacked enough profiles. All methods used the same 0.55 link and 0.08 margin rules.
+
+| Three-second queries | Clean owner correct | Mistaken owner correct | Mistaken owner abstention | Guest falsely linked after mistake |
+|---|---:|---:|---:|---:|
+| LibriSpeech centroid | 361 / 380 | 314 / 380 | 17.37% | 8 / 380 |
+| Maximum individual score | 342 / 380 | 342 / 380 | 10.00% | 342 / 380 |
+| Median individual score | 342 / 380 | 266 / 380 | 30.00% | 0 / 380 |
+| Two nearest to query, pooled | 361 / 380 | 361 / 380 | 5.00% | 150 / 380 |
+| Two most similar to each other, pooled | 361 / 380 | 360 / 380 | 5.26% | 0 / 380 |
+| AMI test centroid | 28 / 40 | 15 / 40 | 62.50% | 0 / 40 |
+| AMI test most similar pair | 22 / 40 | 22 / 40 | 45.00% | 0 / 40 |
+| AMI validation centroid | 10 / 12 | 8 / 12 | 33.33% | 3 / 12 |
+| AMI validation most similar pair | 7 / 12 | 9 / 12 | 25.00% | 0 / 12 |
+
+Owner-only precision was 100% for every listed row. That number alone would conceal the severe false acceptance problem on absent speakers. For 1 s LibriSpeech probes with one mistake, the centroid gave 136 correct owner claims and two guest links. The most similar pair gave 190 and zero, and maximum score gave 190 and 209. Always discarding one reference reduced correct clean-room claims. No cache policy was adopted.
+
+The [experimental cache](anchor_cache.py) stores three unit vectors per profile. Median time to score all five policies for twenty profiles in the same Python call was 0.446 ms, excluding embedding inference. The equivalent 256-dimensional float32 vector payload would be 3,072 bytes per profile, 96 KiB at the 32-profile cap. Python object overhead is excluded.

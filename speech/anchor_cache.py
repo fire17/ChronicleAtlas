@@ -18,6 +18,9 @@ class Triplet:
         similarities = {pair: cosine(self.rows[pair[0]], self.rows[pair[1]])
                         for pair in combinations(range(3), 2)}
         self.closest = max(similarities, key=similarities.get)
+        # Reuse the phone's novelty boundary. Only one supported pair implies
+        # that exactly one anchor is isolated from both of the others.
+        self.isolated = sum(value >= .32 for value in similarities.values()) == 1
         # ||a+b||² = 2+2<a,b> for unit vectors. Reuse three query dot products.
         self.norms = {pair: sqrt(max(0., 2+2*value)) for pair, value in similarities.items()}
         self.total = sqrt(max(0., 3+2*sum(similarities.values())))
@@ -30,8 +33,10 @@ class Triplet:
         def pair(indices):
             i, j = indices
             return (values[i]+values[j])/self.norms[indices]
-        return dict(centroid=sum(values)/self.total, maximum=values[first], median=values[middle],
-                    closest=pair(self.closest), nearest=pair(tuple(sorted((first, middle)))))
+        center, closest = sum(values)/self.total, pair(self.closest)
+        return dict(centroid=center, maximum=values[first], median=values[middle],
+                    closest=closest, nearest=pair(tuple(sorted((first, middle)))),
+                    conditional=closest if self.isolated else center)
 
 
 class Cache:

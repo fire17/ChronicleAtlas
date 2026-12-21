@@ -26,6 +26,7 @@ def evaluation(priors, queries):
     bank = Cache(priors)
     costs = []
     facts = Counter(sessions=1, profiles=len(priors), bytes=bank.float32_bytes)
+    facts["clean_isolated"] = sum(item.isolated for item in bank.references.values())
     totals = defaultdict(Counter)
     # Each ordered recipient and guest pair defines one hypothetical mistaken anchor.
     # Cache all ordinary scores so the control and the unaffected identities are identical.
@@ -44,6 +45,10 @@ def evaluation(priors, queries):
             continue
         facts["swaps"] += 1
         swapped = bank.substitute(recipient, guest)
+        changed_profile = swapped.references[recipient]
+        if changed_profile.isolated:
+            facts["mistake_isolated"] += 1
+            facts["right_pair"] += int(changed_profile.closest == (0, 1))
         for who in (recipient, guest):
             for kind, query, original in proposals[who]:
                 changed = swapped.references[recipient].scores(unit(query))
@@ -62,21 +67,24 @@ def evaluation(priors, queries):
     return totals, facts, costs
 
 
-def room(net, root):
-    # Test shard 2 repeats trial 44. Validation shard 0 adds three different excerpts.
-    for label, shard in (("room_test", 2), ("room_validation", 3)):
-        for pcm, truth in clips(root, True, shard=shard, start_s=240, end_s=420):
+def room(net, root, *, further=False):
+    sections = (("fresh_test", 1), ("fresh_validation", 4)) if further else (
+        ("room_test", 2), ("room_validation", 3))
+    start = 420 if further else 240
+    for label, shard in sections:
+        for pcm, truth in clips(root, True, shard=shard, start_s=start, end_s=start+180):
             priors, queries, _, _ = observations(pcm, truth, net)
             anchors = {key: [timed(net, audio[i*RATE:(i+2)*RATE])[0] for i in (0, 2, 4)]
                        for key, audio in priors.items()}
             yield label, evaluation(anchors, {k: queries[k] for k in ("one", "three")})
 
 
-def synthetic(net, root):
+def synthetic(net, root, *, further=False):
     """Disjoint public validation utterances, three for support and one for a later query."""
     import pyarrow.parquet as pq
-    path = fetch(root/"other.parquet", f"{BASE}/other/validation/0000.parquet",
-                 *SHARDS["other"], True)
+    split = "clean" if further else "other"
+    path = fetch(root/f"{split}.parquet", f"{BASE}/{split}/validation/0000.parquet",
+                 *SHARDS[split], True)
     dataset = pq.ParquetFile(path)
     rows = defaultdict(list)
     for batch in dataset.iter_batches(batch_size=12, use_threads=False, columns=["speaker_id", "audio"]):
@@ -100,7 +108,7 @@ def synthetic(net, root):
     priors = {i: [center(pcm, 2) for pcm in parts[:3]] for i, parts in enumerate(complete)}
     queries = {name: [(i, center(parts[3], seconds)) for i, parts in enumerate(complete)]
                for name, seconds in (("one", 1), ("three", 3))}
-    yield "synthetic", evaluation(priors, queries)
+    yield ("additional" if further else "synthetic"), evaluation(priors, queries)
 
 
 def present(group, results, facts, times):
@@ -112,10 +120,16 @@ def present(group, results, facts, times):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--allow-download", action="store_true", required=True)
+    p.add_argument("--further", action="store_true")
     args = p.parse_args()
     print("AMI SDM, AMI Consortium and University of Edinburgh, CC BY 4.0.")
-    print("First three sessions on test shard 2 and validation shard 0. Prior 240–330s, query 330–420s.")
-    print("Separate LibriSpeech validation-other by Panayotov et al., CC BY 4.0. 20 public readers.")
+    if args.further:
+        print("First three sessions on test and validation shard 1. Prior 420–510s, query 510–600s.")
+        print("Separate LibriSpeech validation-clean by Panayotov et al., CC BY 4.0. 20 public readers.")
+    else:
+        print("First three sessions on test shard 2 and validation shard 0. Prior 240–330s, query 330–420s.")
+        print("Separate LibriSpeech validation-other by Panayotov et al., CC BY 4.0. 20 public readers.")
+    print("Conditional uses the closest pair only when exactly one pair reaches cosine 0.32.")
     print("Each profile has three disjoint 2 s anchors. Clean and mistaken galleries omit the guest.")
     print("One anchor of the owner is replaced by the guest. Each pair with queries in both directions.")
     print("Precision and abstention cover owners. False accepts cover missing guests. Repeated queries.")
@@ -125,7 +139,7 @@ def main():
         net = encoder(fetch_encoder(root, "wespeaker", True), threads=1)
         for stream in (synthetic, room):
             groups, facts, costs = {}, defaultdict(Counter), defaultdict(list)
-            for group, (results, support, times) in stream(net, root):
+            for group, (results, support, times) in stream(net, root, further=args.further):
                 totals = groups.setdefault(group, defaultdict(Counter))
                 for key, counts in results.items():
                     totals[key].update(counts)

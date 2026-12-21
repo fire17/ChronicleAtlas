@@ -11,6 +11,10 @@ on:
 permissions: {contents: read}
 jobs:
   identity:
+    strategy:
+      fail-fast: false
+      matrix:
+        data: ${{ fromJSON(inputs.experiment == 'duration' && '["matched"]' || '["matched","further"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -21,7 +25,9 @@ jobs:
       - run: python -m pip install -r speech/requirements.txt "https://files.pythonhosted.org/packages/46/1f/7f02009bc7fc8955c391defee5348f510e589a020e4b40ca05edcb847854/pyarrow-20.0.0-cp311-cp311-manylinux_2_28_x86_64.whl#sha256=a6ad3e7758ecf559900261a4df985662df54fb7fdb55e8e3b3aa99b23d526b62"
       - run: |
           module=speech.anchor_robustness
+          extra=()
+          if [[ "$DATA" == further ]]; then extra+=(--further); fi
           if [[ "$STUDY" == duration ]]; then module=speech.anchor_study; fi
-          python -m "$module" --allow-download | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m "$module" --allow-download "${extra[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
-        env: {OPENBLAS_NUM_THREADS: '1', STUDY: "${{ inputs.experiment }}"}
+        env: {OPENBLAS_NUM_THREADS: '1', STUDY: "${{ inputs.experiment }}", DATA: "${{ matrix.data }}"}

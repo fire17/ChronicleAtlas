@@ -18,7 +18,14 @@ class ThreeReferences(unittest.TestCase):
         self.assertAlmostEqual(scores["maximum"], 1.)
         self.assertAlmostEqual(scores["centroid"], 1./5**.5)
         self.assertAlmostEqual(scores["closest"], 0.)
+        self.assertAlmostEqual(scores["conditional"], 0.)
         self.assertAlmostEqual(scores["nearest"], 1./2**.5)
+
+    def test_no_isolated_anchor_keeps_all_evidence(self):
+        cache = Cache({0: [self.a, self.b, (1., 1.)]})
+        scores = cache.compare(self.a)[0]
+        self.assertFalse(cache.references[0].isolated)
+        self.assertAlmostEqual(scores["conditional"], scores["centroid"])
 
     def test_known_and_guest_denominators_remain_matched(self):
         results, facts, _ = evaluation({0: [self.a]*3, 1: [self.b]*3},
