@@ -740,3 +740,15 @@ The [ablations](birth.py) affected proposed new IDs shorter than two seconds onl
 Time to first ID runs from the first eligible solo query's start to the end of the first correctly issued ID, in media time. Undetected arrivals were counted separately. For the additional test shard, p95 rose from 2.0 to 3.8 s with stricter novelty. In the additional validation shard it stayed at 1.0 s for the two detected people, while one remained missing. Estimated one-second service p95 on the two additional excerpt groups under Linux rose from 24.9 and 25.8 ms to 34.4 and 36.7 ms with CAM++. This sums required measured encoder and index calls and excludes loading, JVM transfer and gate costs.
 
 A second check gave each of forty public LibriSpeech validation readers a one-second introduction and a disjoint three-second return starting at second five. Against three prior profiles, the original method detected 39 of 40 guests. Novelty lost one and delayed eight, with delayed arrivals waiting until second eight. Against nineteen prior profiles, the original detected 30 of 40. Novelty lost nine and delayed eleven. CAM++ changed no decisions in either set. A broad novelty restriction or minimum duration would hide genuinely new voices. No change was adopted.
+
+### 51 · Agreement across two encoders before suppressing a new ID
+
+[Evidence-backed registration check](https://github.com/fire17/ChronicleAtlas/actions/runs/50751360672) repeated the frozen control. It would suppress a proposed sub-two-second registration only with at least two existing profiles, the same nearest profile from WeSpeaker and CAM++, margins of at least 0.08 and respective cosine scores at least 0.20 and 0.32. A second encoder could never assign an identity.
+
+| One-second probes | Duplicates, original → agreement | Correct existing links | Wrong links |
+|---|---:|---:|---:|
+| 637 matched AMI | 63 → 56 | 194 → 193 | 0 → 0 |
+| 265 held-out AMI | 31 → 31 | 61 → 61 | 1 → 1 |
+| 139 additional AMI | 7 → 6 | 45 → 45 | 0 → 0 |
+
+The extra room material came from the fourth and fifth sessions of AMI test shard 0, seconds 240–420. No new speakers arrived in those one-second queries. The additional public LibriSpeech test-other check reserved twelve guests outside trial 49's sixteen readers. Both methods detected all twelve against three prior profiles and ten against nineteen prior profiles. The prior forty guests exposed a real regression. One guest among three prior profiles had to wait until second eight instead of second one. One among nineteen profiles was missed entirely. On the held-out AMI test and validation excerpts, query p95 increased from 24.2 and 24.9 ms to 35.2 and 36.0 ms. The hard arrival guard failed, so the decision rule remains unchanged.
