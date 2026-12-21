@@ -28,3 +28,7 @@ The optional [reader experiment](readers.py) uses selected, short passages of [L
 ### Optional transcription candidates
 
 The [Mobius Labs conversion of multilingual Whisper large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo) is listed as MIT. The [ivrit.ai Hebrew fine-tune in CTranslate2 format](https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ct2) is listed as [Apache 2.0](licenses/Apache-2.0.txt). Each comes from its original, pinned Hugging Face repo. Selecting the Hebrew specialist requires an explicit Hebrew language override.
+
+### Two-voice separation
+
+[Alibaba Speech Lab, MossFormer2 SS 16K](https://huggingface.co/alibabasglab/MossFormer2_SS_16K), [ClearerVoice-Studio](https://github.com/modelscope/ClearerVoice-Studio). The optional experiment loads [iazShadow’s dynamic-length ONNX conversion](https://huggingface.co/iazShadow/mossformer2-ss-16k-onnx/tree/291614c7539242b840e9662f18f8b2d551255461), under [Apache 2.0](licenses/Apache-2.0.txt). This is a converted model, with dynamic audio length and adjusted position embedding handling. The worker does not change or distribute its weights.
