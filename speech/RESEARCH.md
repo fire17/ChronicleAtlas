@@ -315,3 +315,22 @@ The 8.08 s setting is a candidate for background review where the largest buffer
 | Two more | Pyannote mask | 84.44% | 0.56% | 33.18% | 0.4705 |
 
 The first three excerpts had 38.78 s annotated concurrency and the two additional excerpts only 3.74 s. The second native mask avoided 310 ms of exposed overlap in the additional group at a small coverage cost and without repeating inference. Overlap F1 uses the union of predicted concurrent speech and the mask. Raw speaker timelines stay available for review.
+
+### 26 · From the native C API to Android
+
+The [first NDK build](https://github.com/fire17/ChronicleAtlas/actions/runs/50732147585) checked the CPU JNI libraries for ARM64 and x86-64 at API 26, including 16 KiB ELF load alignment. The [first AVD check](https://github.com/fire17/ChronicleAtlas/actions/runs/50732553759) executed an x86-64 build through ART on API 33. The pinned 107,012,128-byte Q8 model processed a generated 12 s eSpeak signal in 150 input blocks. Initialization took 1.202 s. The first output came after 8.16 s of input and 12.618 s wall time from the start of paced playback. The longest push took 4.458 s and finishing took 1.829 s. A recorder thread cannot safely carry such bursts.
+
+[Cross-implementation test](https://github.com/fire17/ChronicleAtlas/actions/runs/50733148553) compared 9,608 activity scores from Android with the official Linux C interface. Mean absolute deviation was 0.00003389 and maximum deviation was 0.01148. The anonymous activity and overlap flags agreed across all 12,000 whole milliseconds even after changing the Android input packet size. Both sides returned 1,201 frames, so the adapter clips output at actual captured duration. On the second AVD run the longest push was 7.843 s and inference RTF rose from 0.5262 to 1.0293. These are runtime and interoperability checks. A generated voice cannot establish diarization quality. Physical ARM64 throughput, memory pressure, battery life and installed-process behavior remain separate tests.
+
+### 27 · Shorter native bursts and speaker-state cost
+
+[Longer-state CPU study](https://github.com/fire17/ChronicleAtlas/actions/runs/50733475760) used the first three recordings in AMI SDM validation shard 0, seconds 60–240. These recordings had not been used in the preceding studies. Each variant consumed exactly the same samples through the Linux C API. Center frames, right context and speaker cache lengths are in 80 ms units. Productive calls return at least one new frame. Repeated p95 excludes the first productive call and final flush. The screen required a shorter repeated p95, at most one percentage point of DER or coverage degradation and at most half a point more wrong assignments.
+
+| Center / right / cache | DER | Solo coverage | Wrong among assigned | Exposed overlap | RTF | Repeated p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 / 1 / 264 | 15.83% | 89.96% | 0.98% | 47.45% | 0.1071 | 909 ms |
+| 50 / 1 / 264 | 17.22% | 89.94% | 2.34% | 52.36% | 0.1820 | 753 ms |
+| 50 / 1 / 128 | 20.91% | 88.97% | 4.90% | 54.56% | 0.1069 | 439 ms |
+| 50 / 4 / 128 | 20.88% | 89.90% | 5.81% | 54.74% | 0.1100 | 453 ms |
+
+All three alternatives failed the quality screen. Halving the cache cut the repeated processing burst by approximately half, but the third recording had 18.97% wrong assignments with that policy. The 100 / 1 / 264 setting remains the default for this optional adapter. Overlap masking is evaluated separately from these raw baseline intervals.

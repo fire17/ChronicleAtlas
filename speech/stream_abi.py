@@ -65,6 +65,8 @@ class Library:
         bind("stream_push_f32", [Handle, Samples, ct.c_size_t, ct.c_int32])
         bind("stream_finish", [Handle])
         bind("frame_count", [Handle], ct.c_int64)
+        bind("frame_probs_start", [Handle], ct.c_int64)
+        bind("frame_probs", [Handle, Samples, ct.c_size_t])
         bind("segments", [Handle, Handle, ct.POINTER(Segment), ct.c_size_t,
                           ct.POINTER(ct.c_size_t)])
 
@@ -107,6 +109,18 @@ class Library:
     def finish(self, stream):
         require(self.stream_finish(stream))
         return self.frame_count(stream)
+
+    def posterior(self, stream):
+        """Full score copy for short benchmark epochs without compaction."""
+        import numpy as np
+        count = self.frame_count(stream)
+        if self.frame_probs_start(stream) != 0 or not 0 < count <= 60100:
+            raise ValueError("Use a fresh bounded epoch for posterior inspection")
+        result = np.empty((count, 8), dtype=np.float32)
+        require(self.frame_probs(stream, result.ctypes.data_as(Samples), result.size))
+        if not np.isfinite(result).all() or result.min() < 0 or result.max() > 1:
+            raise ValueError("Invalid native posteriors")
+        return result
 
     def intervals(self, stream, *, lower_by=0.):
         cfg = ct.byref(thresholds(lower_by)) if lower_by else None
