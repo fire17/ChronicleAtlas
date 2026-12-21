@@ -585,3 +585,18 @@ Neither veto rejected any AMI window. Both preserve lower-volume speech here and
 | Background only | 2 | 0 | 1 | 1 | 0 |
 
 By design any link on background alone counted as wrong. The remaining two proposals came from the same recording. Its ambient label does not rule out incidental voices. The room-style index would have created an anonymous ID and linked another clip to it. Without selection or either veto, 29 of 40 background clips linked and two created new IDs. Basic alone reduced these links to 21. Relative alone reduced them to 20. Once the speech selector was applied, neither veto changed any result in this trial. Discriminating low-quality target speech from interfering sound remains unresolved. The test used Linux, fixed single-voice queries and uncompressed audio, without transcription.
+
+### 44 · One short turn against longer references
+
+[Matched retrieval experiment](https://github.com/fire17/ChronicleAtlas/actions/runs/50746996014) used the first three AMI SDM sessions in validation and test shard 2. For each session, annotations defined solo segments with 50 ms trimmed from each end. Seconds 240–330 supplied the enrollment material, sorted by decreasing solo length. Enrollment required 8 s total per speaker for every comparison. Seconds 330–420 supplied continuous, non-overlapping 1 s or 3 s queries per duration. The center second of each 3 s query forms a matched shorter observation. No profile was updated. [Duration mismatch](https://arxiv.org/abs/2606.16115) and [multi-enrollment scoring](https://arxiv.org/abs/2302.09523) are known difficulties in speaker verification. This evaluation compares fixed untrained pooling rules at the app's thresholds.
+
+| Test reference | Correct on 1 s | Correct on center 1 s | Correct on 3 s | Average extraction per reference |
+|---|---:|---:|---:|---:|
+| 1 s | 3 / 109 | 1 / 28 | 4 / 28 | 50 ms |
+| Concatenate 3 s | 15 / 109 | 4 / 28 | 13 / 28 | 148 ms |
+| Pool three 1 s embeddings | 16 / 109 | 5 / 28 | 7 / 28 | 150 ms |
+| Concatenate 8 s | 27 / 109 | 7 / 28 | 23 / 28 | 390 ms |
+| Pool eight 1 s embeddings | 31 / 109 | 7 / 28 | 17 / 28 | 401 ms |
+| Pool four 2 s embeddings | 27 / 109 | 7 / 28 | 19 / 28 | 395 ms |
+
+Only seven of eleven test participants met the precondition, including three whose references needed fragments from distinct turns. The validation sessions each supplied only one eligible participant. For them, 8 s concatenation linked 48 of 51 three-second queries and 19 of 51 center seconds, versus 45 and 22 with eight separate embeddings. With the target removed, the test galleries made no false claims on 140 one-second or 34 three-second probes per method. Validation had just 14 and two eligible probes respectively. No enrolled query was linked to a different participant. Reusing the same speakers and material makes these counts correlated. The timing uses a single Linux CPU thread and excludes any activity inference. Pooling short embeddings does not merit changing the app based on this evidence.
