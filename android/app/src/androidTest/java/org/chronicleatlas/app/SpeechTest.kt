@@ -257,15 +257,23 @@ class SpeechTest {
         try {
             call("exportEvidence","id" to id)
             until("export") {
-                monitor.hits > 0 && resolver.openInputStream(uri)?.bufferedReader()?.use {
-                    it.readLines().size == items.size
-                } == true
+                // The picker can return before the writer first opens the pending MediaStore file.
+                monitor.hits > 0 && try {
+                    resolver.openInputStream(uri)?.bufferedReader()?.use { stream ->
+                        val lines=stream.readLines()
+                        lines.size==items.size && lines.lastOrNull()?.endsWith("}")==true
+                    }==true
+                } catch (_:java.io.FileNotFoundException) {
+                    false
+                }
             }
             val exported = checkNotNull(resolver.openInputStream(uri)).bufferedReader().use {
                 it.readLines().map { line -> JSONObject(line) }
             }
             val expected = items.associate { it.getString("id") to it.getString("text") }
             assertEquals(expected, exported.associate { it.getString("id") to it.getString("text") })
+            val words=items.associate { it.getString("id") to it.optJSONArray("words")?.toString() }
+            assertEquals(words,exported.associate { it.getString("id") to it.optJSONArray("words")?.toString() })
             report("exported",JSONObject().put("lines", exported.size))
         } finally {
             instrumentation.removeMonitor(monitor)
