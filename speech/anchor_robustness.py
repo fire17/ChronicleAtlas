@@ -79,7 +79,7 @@ def room(net, root, *, further=False):
             yield label, evaluation(anchors, {k: queries[k] for k in ("one", "three")})
 
 
-def synthetic(net, root, *, further=False):
+def reader_audio(root, *, further=False):
     """Disjoint public validation utterances, three for support and one for a later query."""
     import pyarrow.parquet as pq
     split = "clean" if further else "other"
@@ -100,6 +100,11 @@ def synthetic(net, root, *, further=False):
     complete = [group for group in rows.values() if len(group) == 4][:20]
     if len(complete) != 20:
         raise ValueError("Not enough public groups of four utterances")
+    return complete
+
+
+def synthetic(net, root, *, further=False):
+    complete = reader_audio(root, further=further)
 
     def center(pcm, seconds):
         start = (len(pcm)-seconds*RATE)//2

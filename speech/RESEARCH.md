@@ -622,3 +622,22 @@ The same substitution used the first three AMI SDM sessions in test shard 2 and 
 Owner-only precision was 100% for every listed row. That number alone would conceal the severe false acceptance problem on absent speakers. For 1 s LibriSpeech probes with one mistake, the centroid gave 136 correct owner claims and two guest links. The most similar pair gave 190 and zero, and maximum score gave 190 and 209. Always discarding one reference reduced correct clean-room claims. No cache policy was adopted.
 
 The [experimental cache](anchor_cache.py) stores three unit vectors per profile. Median time to score all five policies for twenty profiles in the same Python call was 0.446 ms, excluding embedding inference. The equivalent 256-dimensional float32 vector payload would be 3,072 bytes per profile, 96 KiB at the 32-profile cap. Python object overhead is excluded.
+
+### 46 · Drop a reference only when it disagrees with both others
+
+[Conditional outlier check](https://github.com/fire17/ChronicleAtlas/actions/runs/50748111135) used a fixed rule established before the new recordings. Among three anchor pairs, if exactly one pair has cosine at least 0.32, pool that pair. Otherwise keep the normalized centroid of all three. This uses the existing novelty boundary. The choice depends only on the three prior excerpts. It can be made when refreshing the profile.
+
+The matched conditions repeated trial 45. Additional material came from twenty LibriSpeech validation-clean readers and the first three AMI SDM recordings in both test and validation shard 1. For each AMI recording, enrollment used seconds 420–510 and retrieval 510–600. Three of the six new AMI sessions had two eligible prior profiles. Only two sessions supplied usable probes for both parties, yielding two ordered substitutions per split. These are limited tests of new material within the cache study. Some readers or rooms may have been used in earlier, separate experiments.
+
+| Three-second probes | Clean owner correct, both rules | Mistaken owner correct, centroid → conditional | Owner abstention after mistake | Guest false links after mistake |
+|---|---:|---:|---:|---:|
+| Matched LibriSpeech | 361 / 380 | 314 → 345 | 17.37% → 9.21% | 8 → 5 |
+| Additional LibriSpeech | 380 / 380 | 373 → 380 | 1.84% → 0% | 22 → 5 |
+| Matched AMI test | 28 / 40 | 15 → 21 | 62.5% → 47.5% | 0 → 0 |
+| Matched AMI validation | 10 / 12 | 8 → 8 | 33.33% → 33.33% | 3 → 3 |
+| Further AMI test | 13 / 13 | 10 → 12 | 23.08% → 7.69% | 0 → 0 |
+| Further AMI validation | 3 / 14 | 0 → 1 | 100% → 92.86% | 0 → 0 |
+
+Clean-owner counts were unchanged for both query lengths in all groups. Conditional removal detected 361 of 380 injected mistakes in the additional LibriSpeech group and kept the correct pair each time. The matched group had one incorrect pair among 349 removals. On one-second queries with one mistake, the additional LibriSpeech group improved from 197 to 284 correct owner claims and from three to one false guest claim. Neither method matched any one-second owner query in the additional AMI validation group.
+
+These comparisons deliberately reuse one held-out utterance per LibriSpeech reader across nineteen possible guests. The numbers measure sensitivity to the choice of an interfering person. They do not yield hundreds of independent utterances. Conditional removal is a useful candidate for profile maintenance, with remaining guest false matches and low room coverage limiting deployment.
