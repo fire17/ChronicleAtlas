@@ -1,0 +1,42 @@
+name: Mobile word alignment
+on:
+  push:
+    paths: ['android/app/src/androidTest/**/LanguageTimingTest.kt','android/app/src/main/**/Utf8Timing.kt','ci/mobile_timing.py','.github/workflows/mobile-alignment.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  device:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        with: {gradle-version: '8.11.1', cache-read-only: true}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: '3.11'}
+      - run: |
+          bash ci/android-runtime.sh
+          python -m pip install -r speech/requirements.txt
+          PYTHONPATH=. python ci/mobile_timing.py
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build debug and test APKs before starting the emulator
+        run: |
+          gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest --parallel --build-cache --console=plain --no-daemon -Dorg.gradle.jvmargs=-Xmx2g
+          df -h /
+          free -h
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          ram-size: 2048M
+          disk-size: 3072M
+          cores: 2
+          disable-animations: true
+          emulator-options: -no-window -gpu software -feature -Vulkan -noaudio -no-boot-anim -no-snapshot
+          script: bash ci/language-device.sh
