@@ -300,6 +300,7 @@ async function nativeBridge(browser){
     await Promise.allSettled([responsive(browser),demo(browser),nativeBridge(browser)]).then(results=>{
       for(const r of results)if(r.status==='rejected')problems.push(r.reason.stack);
     });
+    await require('./portable.cjs')(browser);
     assert.deepEqual(problems,[]);
     console.log('All layout, interaction and simulated bridge checks passed.');
   }finally{await browser.close()}

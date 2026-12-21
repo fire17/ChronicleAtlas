@@ -1,7 +1,7 @@
 name: Interface checks
 on:
   push:
-    paths: ['web/**','ci/ui/**','.github/workflows/ui.yml']
+    paths: ['web/**','portable/**','ci/ui/**','.github/workflows/ui.yml']
   workflow_dispatch:
 permissions: {contents: read}
 jobs:

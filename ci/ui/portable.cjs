@@ -1,0 +1,107 @@
+// All plaintext fixtures and standalone pages live only in the disposable CI temp directory.
+const { strict:assert }=require('node:assert');
+const { execFileSync }=require('node:child_process');
+const { createHash }=require('node:crypto');
+const fs=require('node:fs');
+const path=require('node:path');
+const os=require('node:os');
+const { pathToFileURL }=require('node:url');
+
+function wav(){
+  const b=Buffer.alloc(32044);
+  b.write('RIFF');b.writeUInt32LE(b.length-8,4);
+  b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);
+  b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);
+  b.writeUInt32LE(16000,24);b.writeUInt32LE(32000,28);
+  b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);
+  b.write('data',36);b.writeUInt32LE(32000,40);
+  return b;
+}
+module.exports=async browser=>{
+  const dir=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP||os.tmpdir(),'atlas-check-'));
+  const jsonl=path.join(dir,'fixture.jsonl'),html=path.join(dir,'fixture.html'),manifest=path.join(dir,'manifest.json');
+  const begin=Date.UTC(2026,5,18,9,0,0),page=await browser.newPage({viewport:{width:390,height:844},timezoneId:'UTC'});
+  page.setDefaultTimeout(12000);
+  const errors=[];
+  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('request',r=>{if(!/^(file|blob):/.test(r.url()))errors.push('unexpected request')});
+  const click=key=>page.locator('[data-act="'+key+'"]').first().click();
+  const text='  </script><script>window.untrusted=1</script>\r\n& "<voice>" ☁  ';
+  const data=wav(),sha256=createHash('sha256').update(data).digest('hex');
+  const n=50000;
+  try {
+    fs.writeFileSync(manifest,JSON.stringify([{sessionId:'session-0',part:1,basename:'example.wav',bytes:data.length,sha256}]));
+    const fd=fs.openSync(jsonl,'wx');
+    for(let i=0;i<n;i++){
+      const day=Math.floor(i/1000),start=begin+day*86400000+(i%1000)*3000;
+      const row={id:'example-'+i,sessionId:'session-'+day,startedAt:start,endAt:start+1500,
+        text:i===0?text:('Voice line '+i+' '+'synthetic sample '.repeat(23)),summary:'An interpretation',
+        offsetMs:(i%1000)*3000,part:1,partOffsetMs:160,speaker:'S001',revision:0,verified:false,
+        topics:[['Work','Design'],['Field','Waves']],project:'Project '+i%10,kind:i%4===0?'action':'note',
+        relevance:.55,excludedMetadata:'never-embed-this-field'
+      };
+      fs.writeSync(fd,JSON.stringify(row)+'\n');
+    }
+    fs.closeSync(fd);
+    const inputBytes=fs.statSync(jsonl).size;
+    assert.ok(inputBytes<45*1024*1024);
+    const run=(...args)=>execFileSync('python3',['-B','portable/atlas_html.py',jsonl,html,...args],{stdio:'pipe'});
+    const before=Date.now();
+    run('--pivot',String(begin),'--media-manifest',manifest);
+    const built=Date.now();
+    assert.throws(()=>run(),/output exists/,'never overwrite by default');
+    assert.equal(fs.statSync(html).mode&0o077,0);
+    const htmlBytes=fs.readFileSync(html);
+    assert.ok(!htmlBytes.includes('never-embed-this-field'));
+    assert.ok(!htmlBytes.includes('src="https:'));
+    const uri=pathToFileURL(html).href;
+    await page.goto(uri,{timeout:45000});
+    await page.waitForSelector('#dial');
+    const opened=Date.now();
+    assert.equal(await page.locator('.total').textContent(),'1000');
+    assert.equal(await page.locator('[data-act="record"]').count(),0);
+    assert.equal(await page.locator('[data-act="review"]').count(),0);
+    assert.equal(await page.locator('[data-act="import"]').count(),0);
+    await click('language');
+    await click('allTime');
+    assert.equal(await page.locator('.total').textContent(),'50000');
+    await click('actions');assert.equal(await page.locator('.reading-head bdi').textContent(),'12500');
+    await click('prefs');assert.equal(await page.locator('.index-row').count(),10);
+    await click('projectView');assert.equal(await page.locator('.total').textContent(),'5000');
+    await click('library');assert.equal(await page.locator('.index-row').count(),50);
+    await click('dayView');assert.equal(await page.locator('.total').textContent(),'1000');
+    await click('search');await page.fill('#search-input','Voice line 47523 ');
+    await page.locator('#search button').click();
+    assert.equal(await page.locator('.excerpt').count(),1);
+    await page.goto(uri+'#e-1');
+    await page.waitForSelector('#e-1');
+    assert.equal(await page.locator('#e-1 blockquote').textContent(),text);
+    assert.equal(await page.evaluate(()=>window.untrusted),undefined);
+    assert.equal(await page.evaluate(()=>window.localStorage.length),0);
+    await page.locator('#e-1 [data-act="localAudio"]').click();
+    await page.setInputFiles('#local-file',{name:'example.wav',mimeType:'audio/wav',buffer:Buffer.alloc(data.length)});
+    await page.waitForFunction(()=>document.querySelector('#media-status')?.textContent.includes('mismatch'));
+    assert.equal(await page.locator('audio').getAttribute('src'),null);
+    await page.setInputFiles('#local-file',{name:'example.wav',mimeType:'audio/wav',buffer:data});
+    await page.waitForSelector('audio:visible');
+    assert.match(await page.locator('audio').getAttribute('src'),/^blob:/);
+    await page.locator('dialog [data-act="close"]').click();
+    assert.equal(await page.locator('audio').count(),0);
+    console.log(JSON.stringify({syntheticRows:n,inputBytes,htmlBytes:htmlBytes.length,buildMs:built-before,openMs:opened-built,interactionMs:Date.now()-opened}));
+    // Verify a second export without media support and no writable viewer controls.
+    fs.writeFileSync(jsonl,JSON.stringify({id:'x',sessionId:'y',text:'safe',topics:[['A']],startedAt:begin})+'\n');
+    run('--force');
+    await page.goto('about:blank');await page.goto(uri+'#e-1');
+    await page.waitForSelector('#e-1');
+    assert.equal(await page.locator('#e-1 blockquote').textContent(),'safe');
+    assert.equal(await page.locator('input[type=file],audio,[data-act="localAudio"]').count(),0);
+    fs.writeFileSync(jsonl,'{"malformed":"sensitive-sentinel"}');
+    assert.throws(()=>run('--force'),e=>/invalid evidence record/.test(e.message)&&!e.message.includes('sensitive-sentinel'));
+    assert.ok(fs.readFileSync(html).includes('safe'));
+    assert.deepEqual(errors,[]);
+  }finally{
+    await page.close();
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+};
