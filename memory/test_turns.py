@@ -61,7 +61,8 @@ class TurnTests(unittest.TestCase):
         for bad in [dict(start=1),dict(start=4),dict(start=width(self.a)-1),
                     dict(start=True),dict(start=0),dict(extra=1),dict(speaker="אב"),
                     dict(speaker="unknown"),dict(speaker="s005"),dict(speaker="🙂"*41),
-                    dict(speaker=" name"),dict(speaker="abc\u202e")]:
+                    dict(speaker=" name"),dict(speaker="abc\u202e"),dict(speaker=".."),
+                    dict(speaker="a\u2028b"),dict(speaker="\ufeffb")]:
             with self.assertRaises(ValueError):
                 self.g.ingest(dict(self.row,speakerTurns=[left,dict(right,**bad)]))
         with self.assertRaises(ValueError):self.g.ingest(dict(self.row,speaker="person"))

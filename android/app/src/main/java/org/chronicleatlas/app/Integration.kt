@@ -211,6 +211,7 @@ internal object Integration {
                                         row.put("overlap",src.optBoolean("overlap"))
                                             .put("attribution",if (src.optBoolean("overlap")) "overlap" else "insufficient")
                                         src.optJSONArray("words")?.let { row.put("words",it) }
+                                        SpeakerTurns.attachImported(src,row)
                                         store.put(sql,row)
                                     }
                                     line.clear()

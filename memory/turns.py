@@ -6,7 +6,7 @@ from .word_evidence import has_table,read_frame
 from .core import MAX,ms,string
 
 OPEN=frozenset("\"'([{«‹‘“‚„׳״")
-BIDI=frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+BIDI=frozenset("\u061c\u200e\u200f\ufeff\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
 def width(text):
@@ -30,6 +30,7 @@ def _require(ok):
 
 def validate(text,turns):
     _require(type(turns) is list and 2<=len(turns)<=16)
+    _require(1<=width(text)<=8192)
     coords={0:0}
     units=0
     for i,c in enumerate(text):
@@ -43,6 +44,7 @@ def validate(text,turns):
         name=string(turn["speaker"],80)
         _require(type(a) is int and a in coords and a<units)
         _require(name==name.strip() and width(name)<=80 and
+                 any(unicodedata.category(c)[0] in "LNS" for c in name) and
                  not re.fullmatch(r"unknown|s[0-9]{3,6}",name,re.I|re.ASCII) and
                  not any(c in BIDI or unicodedata.category(c)=="Cc" for c in name))
         _require(previous!=name)

@@ -182,7 +182,7 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
     fun review(r:JSONObject): JSONObject {
         val edits=r.getJSONObject("changes")
         val result=JSONObject()
-        require(edits.length()>0 && edits.keys().asSequence().all { it in setOf("text","speaker","project","decision","verified","kind","topics","relevance") })
+        require(edits.length()>0 && edits.keys().asSequence().all { it in setOf("text","speaker","speakerTurns","project","decision","verified","kind","topics","relevance") })
         transaction { db ->
             val row=current(db,r)
             val old=row.optInt("revision",0)
@@ -194,6 +194,7 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
             val pos=row.getLong("start_ms")
             db.execSQL("INSERT INTO versions VALUES(?,?,?,?)", arrayOf<Any>(sid,pos,old,row.toString()))
             if (old==0) row.put("originalText",row.getString("text")).put("originalSpeaker",row.getString("speaker"))
+            SpeakerTurns.edit(row,edits)
             if (edits.has("text")) {
                 val text=edits.get("text") as String
                 require(text.isNotBlank() && text.length<=8192)

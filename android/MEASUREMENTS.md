@@ -18,6 +18,12 @@ The two forced-rate tests used the normal AudioRecord reader and converted every
 
 A [four-hour attempt](https://github.com/fire17/ChronicleAtlas/actions/runs/50740159148) was cancelled during Gradle dependency resolution after HTTP 429 responses. It produced no recording measurements.
 
+## Long synthetic input through the encoder
+
+The [four-hour paced run](https://github.com/fire17/ChronicleAtlas/actions/runs/50723795121) replaced microphone reads with generated PCM, leaving the foreground service and AAC encoder in place. It included a pause and resume, activity recreation, seeking, playback and torn-tail recovery. At revision `831b9be`, all 337,500 expected packets were present across 480 segments and 88,762,502 bytes. The largest sampled gap between encoded and synced positions was 1,792 ms. Maximum input read interval was 61 ms. Active process CPU averaged 3.15% of one core. The 717 sampled app PSS measurements had a median of 101,077 KiB and a peak of 107,074 KiB. The final quarter median was 16,507 KiB above the first quarter median.
+
+The [accelerated 24-hour baseline](https://github.com/fire17/ChronicleAtlas/actions/runs/50724343781) verified 2,025,000 AAC frames, 2,878 segments, 532,575,002 bytes, playback and recovery in 1,044 s on the test clock. Both runs preceded the encoder endpoint correction. Packet continuity measures the saved media timeline. Endpoint marker tests below check whether the final signal was fully represented. Both tests bypass AudioRecord, speaker analysis and speech recognition.
+
 ## Interrupted recordings
 
 The [ten-hour combined checkpoint run](https://github.com/fire17/ChronicleAtlas/actions/runs/50736023742) accelerated synthetic input, fragmented reads, revoked the test folder grant, force-stopped the app with a partial segment, appended four torn bytes on the runner, revoked the microphone permission and relaunched. The recovered media position was 36,004,394 ms. The archive contained 3,606 verified segments and one recovered tail, totaling 149,924,550 bytes. All six seeks passed and no encoded frame gaps were observed. The standard inference worker ran only during the initial paced section. This accelerated experiment measures media capacity and recovery. The filesystem cache survives process death, so a sudden power loss still needs device testing.
@@ -133,6 +139,20 @@ A [paired service benchmark](https://github.com/fire17/ChronicleAtlas/actions/ru
 The mean elapsed ratio was 3.10× (48.82 versus 15.73 s). A 12.06 s warmup preceded the measurement. Both original passes took longer than either prechecked pass. The large difference between original passes shows that host speed varied considerably. This benchmark excludes speech recognition, app queueing and capture, and the high proportion of digital silence limits how far this result can generalize.
 
 An [end-to-end three-minute check](https://github.com/fire17/ChronicleAtlas/actions/runs/50751784706) used the precheck with a virtual microphone, real worker, screen locks, acoustic review and six pairs of generated clips. Of 19 segments, 17 completed while locked. Median observed completion latency was 3.01 s and p95 was 20.28 s. The six repeated pairs had no token edits or fallback rows, with 15 of 96 tokens unassigned and 37 assigned inconsistently. The final quiet warning occurred during intentional silence. This test confirms the integration and still shows unreliable speaker distinctions.
+
+## Starting the primary model only when needed
+
+The [baseline](https://github.com/fire17/ChronicleAtlas/actions/runs/50753303669) and [deferred model](https://github.com/fire17/ChronicleAtlas/actions/runs/50754317982) used ten independent synthetic sessions on separate emulator hosts. Each job waited for the preceding WorkManager task to finish. The measurement included the journal, scheduling, AAC decode, any model work and the ledger commit. The optional review service was off.
+
+| Five 9.984 s all-zero inputs, median | Original worker | Deferred model |
+|---|---:|---:|
+| Wall time | 3,012 ms | 625 ms |
+| Process CPU | 1,716 ms | 359 ms |
+| Sampled native heap increase | 420.22 MiB | 6.15 MiB |
+
+The wall-time ratio was 4.82× and the sampled increase in native heap fell by 98.5% for these isolated zero windows. Earlier models loaded in a mixed worker stay in memory until that worker exits. Speech still needs a model. For ordinary speech the two hosts took 10,205 and 9,744 ms. For the eligible low-level clip they took 5,959 and 11,143 ms. Host variation, sampling gaps and the absence of a randomized trial limit comparisons. This result does not establish an improvement for active speech, whole recordings or peak app memory.
+
+Each run compared all ten results to a direct invocation using the original cutoff. The five zero inputs, 2,730-sample clip and 0.000953 peak clip had empty results. The 3,413-sample clip had one row. A clip with peak 0.001048 and an ordinary clip had three rows each. All comparisons matched across text, speaker, attribution, overlap, timestamps and word payloads. Agreement verifies that this small sample retained model output. It cannot determine whether the original cutoff misses quiet voices in general.
 
 ## Inference queue
 

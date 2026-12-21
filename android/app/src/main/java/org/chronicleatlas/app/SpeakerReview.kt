@@ -14,7 +14,7 @@ internal object SpeakerReview {
     }
 
     private fun blocker(row:JSONObject,speaker:String):String {
-        if (row.optInt("revision")!=0 || row.optBoolean("verified") || row.has("reviewedAt") ||
+        if (row.has("speakerTurns") || row.optInt("revision")!=0 || row.optBoolean("verified") || row.has("reviewedAt") ||
             row.optString("attribution")=="user_label") return "reviewed"
         if (row.optBoolean("overlap") || row.optString("attribution")=="overlap") return "overlap"
         if (row.optString("attribution")!="hypothesis" || row.optString("model")=="import" ||
