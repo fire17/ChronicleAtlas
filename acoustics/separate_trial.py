@@ -25,14 +25,18 @@ def vec(engine,x):
     return np.asarray(v,dtype="float32")
 
 
-def run(voices,worker,encoders):
+def run(voices,worker,encoders,*,sample=False):
     examples=Counter()
     timing=Counter()
     gains=[]
     anchors=[v[0][0] for v in voices]
     ids={id(audio):i for i,audio in enumerate(anchors)}
     profiles=[np.stack([vec(e,s) for s in anchors]) for e in encoders]
-    for kind,enrolled,x,y in scenes(voices):
+    for idx,(kind,enrolled,x,y) in enumerate(scenes(voices)):
+        # Two evenly spaced triples per corpus with one equal, one filtered
+        # and one late-entry mixture per triple. Always use the full roster.
+        if sample and idx//3 not in (0,len(voices)):
+            continue
         mix=x+y
         pair=[ids[id(v)] for v in enrolled]
         remaining=next(i for i in range(len(voices)) if i not in pair)
@@ -81,6 +85,7 @@ def main():
     p.add_argument("--allow-download",action="store_true",required=True)
     p.add_argument("--split",choices=["initial","held","more","fourth"],required=True)
     p.add_argument("--model",choices=list(MODELS),default="moss")
+    p.add_argument("--sample",action="store_true",help="Six mixtures per set")
     args=p.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
@@ -88,7 +93,8 @@ def main():
         model=Separator(fetch(root/name,url,size,sha,True).read_bytes(),model=args.model)
         workers=[encoder(fetch_encoder(root,name,True),1) for name in ["campplus","titanet"]]
         voices=sources(root,dict(initial=FILES,held=HELD,more=MORE,fourth=FOURTH)[args.split])
-        run(voices,model,workers)
+        print("Setup complete",args.model,args.split,len(voices),"sample",args.sample,flush=True)
+        run(voices,model,workers,sample=args.sample)
 
 
 if __name__=="__main__":
