@@ -284,6 +284,8 @@ class RecorderService : Service() {
         val pcmBytes = Adts.SAMPLES * 2
         val scratch = java.nio.ByteBuffer.allocateDirect(pcmBytes)
         var eos = false
+        var flushing = false
+        var remainingFlush = 0
         var lastProgress = SystemClock.elapsedRealtime()
         while (true) {
             if (!eos) {
@@ -294,7 +296,7 @@ class RecorderService : Service() {
                     val pts = samples * 1_000_000 / Adts.RATE
                     check(buffer.capacity() >= pcmBytes)
                     var count = 0
-                    while (!Capture.stopping && !Capture.pauseRequested && failure == null && count < pcmBytes) {
+                    while (!flushing && !Capture.stopping && !Capture.pauseRequested && failure == null && count < pcmBytes) {
                         scratch.clear()
                         val n = recorder.read(scratch, pcmBytes - count)
                         if (n < 0 || (n == 0 && SystemClock.elapsedRealtime() - lastProgress >= 8_000)) {
@@ -313,7 +315,7 @@ class RecorderService : Service() {
                             count += n
                         }
                     }
-                    if (count < pcmBytes && (Capture.stopping || Capture.pauseRequested || failure != null)) {
+                    if (!flushing && count < pcmBytes && (Capture.stopping || Capture.pauseRequested || failure != null)) {
                         // Flush the short low-pass lookahead without reading the microphone again.
                         scratch.clear()
                         val n = recorder.drain(scratch,pcmBytes-count)
@@ -326,9 +328,27 @@ class RecorderService : Service() {
                         }
                     }
                     if (count == 0) {
-                        runCatching { recorder.stop() }
-                        codec.queueInputBuffer(input, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        eos = true
+                        if (!flushing) {
+                            flushing = true
+                            runCatching { recorder.stop() }
+                            val delay = runCatching {
+                                codec.outputFormat.getInteger(MediaFormat.KEY_ENCODER_DELAY)
+                            }.getOrNull()
+                            remainingFlush = Adts.flushFrames(samples,delay)
+                        }
+                        // Drain the transform delay after the microphone has stopped. These zeros
+                        // never go to captions, the meter, mute detection or accepted sample counts.
+                        if (remainingFlush > 0) {
+                            repeat(Adts.SAMPLES) { buffer.putShort(0) }
+                            codec.queueInputBuffer(input,0,pcmBytes,pts,0)
+                            boundaries?.submit(0)
+                            journal.input.encoderFlush()
+                            samples += Adts.SAMPLES
+                            remainingFlush--
+                        } else {
+                            codec.queueInputBuffer(input,0,0,pts,MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            eos = true
+                        }
                     } else {
                         // Some encoders discard an incomplete final access unit on EOS.
                         // Deliver a single full frame, including when input reads were short.
@@ -361,6 +381,7 @@ class RecorderService : Service() {
                             LiveCaptions.offer(buffer)
                         codec.queueInputBuffer(input, 0, pcmBytes, pts, 0)
                         boundaries?.submit(peak)
+                        if (padding > 0) journal.input.partialPadding(padding)
                         journal.input.submit(count/2,peak == 0,policySilenced,samples == 0L,recorder.sourceRate)
                         samples += Adts.SAMPLES
                     }

@@ -26,6 +26,16 @@ class AdtsTest {
         assertThrows(IllegalArgumentException::class.java) { frame(8185) }
     }
 
+    @Test fun drainAtEndOfInputPreservesAnEmptyRecordingAndBoundsVendorHints() {
+        assertEquals(0,Adts.flushFrames(0,null))
+        assertEquals(0,Adts.flushFrames(0,4096))
+        for (hint in listOf(null,Int.MIN_VALUE,0,1024,2048)) {
+            assertEquals(2,Adts.flushFrames(1,hint))
+        }
+        assertEquals(3,Adts.flushFrames(1024,2049))
+        assertEquals(8,Adts.flushFrames(Long.MAX_VALUE,Int.MAX_VALUE))
+    }
+
     @Test fun preservePartialPcmAtEveryPossibleEndOffset() {
         for (clock in listOf(0L, 1024L * 1_000_000_000L)) {
             for (remainder in 0 until Adts.SAMPLES) {

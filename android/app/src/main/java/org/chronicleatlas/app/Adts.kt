@@ -12,6 +12,16 @@ internal object Adts {
     const val SYNC_FRAMES = 47 // 2.005 s
 
     fun paddingSamples(samples: Long): Int = (SAMPLES - (samples % SAMPLES).toInt()) % SAMPLES
+    /**
+     * Empty EOS can end this stream while the last two PCM frames are still in the encoder.
+     * Bound optional vendor metadata and never create a silent recording with no input.
+     */
+    fun flushFrames(submittedSamples: Long, delayHint: Int?): Int {
+        if (submittedSamples <= 0) return 0
+        val delay = (delayHint ?: 0).coerceIn(2*SAMPLES,8*SAMPLES)
+        return (delay+SAMPLES-1)/SAMPLES
+    }
+
     private const val FRAME_TICKS = SAMPLES * 1000L
     fun ms(frames: Long): Long =
         frames / RATE * FRAME_TICKS + frames % RATE * FRAME_TICKS / RATE

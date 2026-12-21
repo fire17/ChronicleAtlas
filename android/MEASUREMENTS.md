@@ -97,6 +97,19 @@ The [decoder-only study](https://github.com/fire17/ChronicleAtlas/actions/runs/5
 
 All 48 early-policy cuts in this study were inactive on the right. Each matched the continuous reference exactly in the first 100 ms. The two independent experiments both observed a 2,048-sample delay (85.33 ms) between submitted PCM and continuous AAC decode, with normalized correlation of 0.997 or higher in all eight copies. Each produced 8,064 output packets from 8,064 submitted PCM frames. The fixture ends in deliberate silence, so separate non-silent end markers are needed to determine whether speech can be lost at stop.
 
+## Ending a run with sound still present
+
+The [endpoint marker run](https://github.com/fire17/ChronicleAtlas/actions/runs/50750318106) exercised the foreground recorder before the encoder drain fix. Its input ended in two simultaneous synthetic frequency sweeps. Each session paused with 1,023, 1 and 511 samples in the final partial frame, then stopped at an exact packet boundary. A standalone probe of the platform AAC encoder sent EOS with the last data or as an empty packet. Both modes returned 48 packets for 48 submitted and left 2,048 signal samples (85.33 ms) past the decoded end after alignment. No encoder delay or padding key was reported.
+
+| Extra zero frames supplied by the fixture | Missing samples across the four endings | Lowest correlation in final 20 ms |
+|---|---|---:|
+| 0 | 2,047 / 1,025 / 1,535 / 2,048 | 0 |
+| 1 | 1,023 / 1 / 511 / 1,024 | 0 |
+| 2 | 0 / 0 / 0 / 0 | 0.9973 |
+| 3 | 0 / 0 / 0 / 0 | 0.9973 |
+
+Removing the first two packets of a padded copy aligned the marker in time but reduced first-20-ms correlation from 0.9985 to −0.0063. Keeping both opening packets and submitting two final zero packets preserved both ends on this encoder. New marker tests require at least 0.95 correlation at the first and last 20 and 100 ms and no unrepresented samples in every case, including the case where the fixture adds no zeros. The current implementation also handles larger reported delay hints up to eight packets. Physical device validation remains necessary.
+
 ## Review service precheck
 
 A [paired service benchmark](https://github.com/fire17/ChronicleAtlas/actions/runs/50749711453) used 40 synthetic windows from the fixed 10-second profile. The same warmed service received the original and prechecked requests in A/B/B/A order. Both paths decoded every file in the main process. The candidate skipped requesting review only when the primary engine's existing threshold excluded the input. Here all 28 excluded windows contained only decoded zero samples. The original service produced no spans in them. On the 12 eligible windows, the first pass generated 19 spans. All 36 comparisons with subsequent passes agreed exactly in time, masks and overlap flags.

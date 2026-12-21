@@ -184,6 +184,13 @@ class TailMarkersTest {
             check(audit.getString("state") == "verified" && audit.getInt("gaps") == 0)
             val input = audit.getJSONObject("inputSignal")
             check(input.getInt("runs") == chirps.size && input.getInt("inputSamples") == chirps.sumOf { it.total })
+            check(input.getInt("inputDurationMs") == chirps.sumOf { it.total }/(Adts.RATE/1000))
+            check(input.getInt("encoderFlushSamples") >= 2*Adts.SAMPLES*chirps.size)
+            check(input.getInt("partialPaddingSamples") == chirps.sumOf { Adts.paddingSamples(it.total.toLong()) })
+            report("input",JSONObject().put("extraInputFrames",padding)
+                .put("inputMs",input.getLong("inputDurationMs")).put("playableMs",audit.getLong("durationMs"))
+                .put("encoderFlushSamples",input.getInt("encoderFlushSamples"))
+                .put("partialPaddingSamples",input.getInt("partialPaddingSamples")))
             val parts = Archive.segments(ctx,id)
             check(parts.size == chirps.size && run.get() == chirps.size)
             for ((index,part) in parts.withIndex()) {
@@ -193,7 +200,11 @@ class TailMarkersTest {
                 val stats = compare(chirp,data)
                 report("marker",stats.put("action",if (index == parts.lastIndex) "stop" else "pause")
                     .put("packets",encoded.size))
-                if (padding >= 2 && chirp.remainder == 0) {
+                check(stats.getInt("unrepresentedSamples") == 0)
+                for (key in listOf("head20","head100","tail20","tail100")) {
+                    check(stats.getDouble(key) >= 0.95) { "Incomplete marker in $key" }
+                }
+                if (padding == 0 && chirp.remainder == 0) {
                     for (discard in 1..2) {
                         val trimmed = decodeProbe(encoded.asSequence().drop(discard),encoded.size-discard)
                         report("trim",compare(chirp,trimmed).put("discardedPackets",discard))
