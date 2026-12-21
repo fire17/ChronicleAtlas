@@ -1,9 +1,16 @@
 import unittest
 
-from speech.birth import Observation, compare, replay
+from speech.birth import Observation, aligned, compare, replay
 
 
 class ShortBirth(unittest.TestCase):
+    def test_agreement_needs_two_profiles_and_both_margins(self):
+        self.assertTrue(aligned([.29, .1], [.34, .2]))
+        self.assertFalse(aligned([.29, .1], [.2, .36]))
+        self.assertFalse(aligned([.29, .1], [.38, .36]))
+        self.assertFalse(aligned([.27, .23], [.36, .1]))
+        self.assertFalse(aligned([.29], [.52]))
+
     def test_a_second_encoder_may_never_create_links(self):
         voice, other = (1., 0.), (0., 1.)
         seed = Observation(0, 0, 5000, voice, voice)

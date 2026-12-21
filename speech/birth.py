@@ -8,7 +8,8 @@ import time
 from .core import UNKNOWN, cosine
 from .mobile_stride import assign
 
-POLICIES = ("original", "minimum", "novel", "cam")
+POLICIES = ("original", "minimum", "novel", "cam", "agreement")
+SECONDARY = ("cam", "agreement")
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,16 @@ class Observation:
     second_s: float = 0.
 
 
+def aligned(a, b):
+    """Both models independently point to the same existing profile. Only a veto."""
+    if len(a) < 2 or len(a) != len(b):
+        return False
+    i, j = sorted(range(len(a)), key=a.__getitem__, reverse=True)[:2]
+    k, m = sorted(range(len(b)), key=b.__getitem__, reverse=True)[:2]
+    return (i == k and a[i] >= .20 and b[i] >= .32 and
+            a[i]-a[j] >= .08 and b[i]-b[m] >= .08)
+
+
 def blocked(rule, sample, primary, secondary):
     if rule == "minimum":
         return True
@@ -30,6 +41,9 @@ def blocked(rule, sample, primary, secondary):
     if rule == "cam" and sample.second is not None:
         scores = sorted((cosine(sample.second, v) for v in secondary if v is not None), reverse=True)
         return bool(scores and scores[0] >= .55 and (len(scores) == 1 or scores[0]-scores[1] >= .08))
+    if rule == "agreement" and sample.second is not None and all(v is not None for v in secondary):
+        return aligned([cosine(sample.primary, v) for v in primary],
+                       [cosine(sample.second, v) for v in secondary])
     return False
 
 
@@ -42,7 +56,7 @@ def replay(initial, queries, rule):
     secondary = [obs.second for obs in eligible]
     originals = set(owners)
     stats = Counter(starting_profiles=len(primary))
-    stats["setup_s"] = sum(obs.primary_s+(obs.second_s if rule == "cam" else 0.) for obs in eligible)
+    stats["setup_s"] = sum(obs.primary_s+(obs.second_s if rule in SECONDARY else 0.) for obs in eligible)
     arrival, assigned, costs = {}, {}, []
     last = 0
     for sample in queries:
@@ -61,7 +75,7 @@ def replay(initial, queries, rule):
         if len(primary) > len(owners):
             # Account for an extra encoder only on a short birth decision, or to
             # prepare the reference of a new longer voice needed by later checks.
-            if rule == "cam":
+            if rule in SECONDARY:
                 cost += sample.second_s
                 stats["secondary_calls"] += 1
             short = sample.end_ms-sample.begin_ms < 2000

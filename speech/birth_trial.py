@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from itertools import islice
 from pathlib import Path
 import tempfile
 
@@ -33,9 +34,10 @@ def embedded(main, extra, jar, examples):
     return rows
 
 
-def natural(root, engines, shard, start):
+def natural(root, engines, shard, start, *, skip=0, count=3):
     import numpy as np
-    for pcm, truth in clips(root, True, shard=shard, start_s=start, end_s=start+180):
+    recordings = clips(root, True, count=skip+count, shard=shard, start_s=start, end_s=start+180)
+    for pcm, truth in islice(recordings, skip, None):
         gallery, requests = room_windows(pcm, truth)
         initial = embedded(*engines, [(who, 0, np.concatenate(parts)) for who, parts in gallery.items()])
         _, schedule = partition(truth)
@@ -48,19 +50,48 @@ def natural(root, engines, shard, start):
             yield kind, initial, embedded(*engines, rows)
 
 
-def arrivals(root, engines, further):
+def new_guests(root):
+    """Replay trial 49's exact ordering to exclude its 16 readers from the new guests."""
+    import pyarrow.parquet as pq
+    from .entry_fixtures import BASE, PREVIOUS, speech
+    from .models import fetch
+    path = fetch(root/"other_test.parquet", f"{BASE}/other/test/0000.parquet", 332873172,
+                 "38e0c86a8104585c577badd707ca4331e20fa2c645f46180af0b7bcdecff9249", True)
+    data = pq.ParquetFile(path)
+    rows, previous = defaultdict(list), None
+    for batch in data.iter_batches(batch_size=12, use_threads=False, columns=["speaker_id", "audio"]):
+        for record in batch.to_pylist():
+            key = record["speaker_id"]
+            if key in PREVIOUS or len(rows[key]) >= 4:
+                continue
+            pcm = speech(record["audio"]["bytes"])
+            if len(pcm) >= 62400:
+                rows[key].append(pcm)
+        if previous is None:
+            ready = [key for key, utterances in rows.items() if len(utterances) >= 3]
+            if len(ready) >= 16:
+                previous = set(ready[:16])
+        if previous:
+            guests = [items for key, items in rows.items() if key not in previous and len(items) == 4]
+            distractors = [items for key, items in rows.items() if key in previous and len(items) == 4]
+            if len(guests) >= 12 and len(distractors) >= 8:
+                return guests[:12]+distractors[:8]
+    raise ValueError("Expected twelve additional guest speakers")
+
+
+def arrivals(root, engines, further, *, audit=False):
     """Each reader is absent once. Two separate utterances, a 1 s introduction and a 3 s return."""
     import numpy as np
     def center(pcm, seconds):
         a = (len(pcm)-seconds*RATE)//2
         return pcm[a:a+seconds*RATE]
-    groups = reader_audio(root, further=further)
+    groups = new_guests(root) if audit else reader_audio(root, further=further)
     gallery = embedded(*engines, [
         (i, 0, np.concatenate([center(parts[k], n) for k, n in enumerate((3, 3, 2))]))
         for i, parts in enumerate(groups)])
     intros = embedded(*engines, [(i, 0, center(items[3], 1)) for i, items in enumerate(groups)])
     returns = embedded(*engines, [(i, 5000, center(items[0], 3)) for i, items in enumerate(groups)])
-    for i in range(len(groups)):
+    for i in range(12 if audit else len(groups)):
         # Never use the return utterance as a reference for the guest in this session.
         others = gallery[i+1:]+gallery[:i]
         for size in (3, 19):
@@ -94,17 +125,24 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--allow-download", action="store_true", required=True)
     p.add_argument("--jar", required=True, type=Path)
-    p.add_argument("--group", choices=("matched", "further", "heldout"), required=True)
+    p.add_argument("--group", choices=("matched", "further", "heldout", "audit"), required=True)
     args = p.parse_args()
     print("AMI Consortium SDM and LibriSpeech validation, Panayotov et al., CC BY 4.0.")
     print("Frozen chronological baseline b2dbb29 and Actions 50749187658, shared Kotlin signal guard.")
     print("Arrival delay starts with first eligible solo query, ends at first valid ID issuance.")
     print("Absent people with no ID are censored and counted. Cost excludes model loading, gate and IPC.")
     print("Hard guard requires no lost or delayed valid arrivals and no increase in incorrect claims.")
+    print("Agreement veto requires >=2 references, same top profile, .08 gaps and scores >=.20 / .32.")
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         engines = (encoder(fetch_encoder(root, "wespeaker", True), threads=1),
                    encoder(fetch_encoder(root, "campplus", True), threads=1), args.jar.resolve(strict=True))
+        if args.group == "audit":
+            print("AMI SDM test shard 0, fourth and fifth sessions at 240–420s.")
+            print("Twelve extra LibriSpeech test-other visitors, excluding trial 49 readers as guests.")
+            summarize("audit_test", natural(root, engines, 0, 240, skip=3, count=2))
+            summarize("audit_visitors", arrivals(root, engines, False, audit=True))
+            return
         if args.group != "heldout":
             further = args.group == "further"
             summarize("clean" if further else "other", arrivals(root, engines, further))

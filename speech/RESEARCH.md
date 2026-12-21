@@ -681,3 +681,62 @@ In a separate chronological AMI replay the first 90 s supplied all roles meeting
 | 3 s | 159 | 131 | 11 | 2 | 0 | 15 |
 
 Both methods gave the same totals. Trimming gained one correct one-second link in test shard 2 and lost one in validation shard 1. The clean enrollment cost was 1.96–2.03 times the full method. This ratio sums timed encoder calls per simulated update and excludes gate, startup and transfer time. Repeated comparisons reuse measured embeddings for identical material. The high residual guest error in one AMI group and the additional work argue against routine trimming.
+
+### 49 · Combining local confirmation with the surrounding voice check
+
+[Five-way rerun](https://github.com/fire17/ChronicleAtlas/actions/runs/50749823337) froze the [original separation, region and local model code](https://github.com/fire17/ChronicleAtlas/tree/5a8a330b3558b29de8dc077c0b389f24f20d1174/acoustics). All four earlier groups reproduced the predeclared [local counts](joint_baseline.py) and trial 47 assignment counts. The additional group contains sixteen [LibriSpeech test-other readers](NOTICES.md#independent-interruption-evaluation), excluding earlier test-clean reader IDs. Selection took the first sixteen groups with three utterances lasting at least 3.9 s each. Rules were fixed before scoring that group.
+
+Strict requires CAM++ and TitaNet to confirm the existing label on both shifted views of the isolated target, with cosine at least 0.43 and margin at least 0.105. Relaxed uses 0.32 and 0.06. Partial permits one encoder to confirm strongly in both shifts if no other view votes strongly for another identity, only at 600–1,100 ms. At 400 ms partial reverts to strict. Union accepts partial or relaxed confirmation. Joined adds trial 47's WeSpeaker veto against concatenated flanks. No method can create a label. Timing sums the measured separation, full-context encoding, required local checks and optional veto embeddings on one Linux CPU thread. It excludes model loading, ASR, scoring against reference sources and held-out roster replays.
+
+Every positive case offers two identity slots. Eligibility counts only slots surviving the region filter. Controls count events. The independent group yielded 86 eligible of 96 ordinary slots (600, 820 and 1,100 ms), 28 of 32 short slots (400 ms), 22 of 32 replacement slots and 21 of 48 controls. Loss is the number of formerly correct ordinary claims withheld relative to region alone. Control pairs are erroneous simultaneous claims. A wrong single is one claim to a person absent from that control interval. Alternating speech permits either actual voice individually.
+
+| Independent method | Ordinary correct / wrong | Lost | 400 ms correct / wrong | Replacement correct / wrong | Control pairs | Single controls, wrong / total | RTF |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Region | 60 / 0 | 0 | 13 / 0 | 2 / 8 | 8 | 2 / 13 | 0.3382 |
+| Joined | 52 / 0 | 8 | 2 / 0 | 2 / 0 | 6 | 1 / 14 | 0.3502 |
+| Strict | 8 / 0 | 52 | 0 / 0 | 2 / 0 | 0 | 0 / 10 | 0.3506 |
+| Strict + joined | 8 / 0 | 52 | 0 / 0 | 2 / 0 | 0 | 0 / 10 | 0.3526 |
+| Relaxed | 26 / 0 | 34 | 0 / 0 | 2 / 0 | 2 | 0 / 11 | 0.3506 |
+| Relaxed + joined | 23 / 0 | 37 | 0 / 0 | 2 / 0 | 2 | 0 / 11 | 0.3550 |
+| Partial | 28 / 0 | 32 | 0 / 0 | 2 / 0 | 2 | 0 / 13 | 0.3506 |
+| Partial + joined | 26 / 0 | 34 | 0 / 0 | 2 / 0 | 2 | 0 / 13 | 0.3552 |
+| Union | 34 / 0 | 26 | 0 / 0 | 2 / 0 | 2 | 0 / 14 | 0.3506 |
+| Union + joined | 31 / 0 | 29 | 0 / 0 | 2 / 0 | 2 | 0 / 14 | 0.3560 |
+
+The repeated forty readers yielded 196 eligible of 240 ordinary slots, 56 of 80 short slots, 72 of 80 replacement slots and 61 of 120 controls. With the second speaker deliberately removed from the roster the original region rule still proposed an identity for that channel on 18 repeated positives and five independent positives. No corroborated rule made such a proposal on either group.
+
+| Repeated method | Ordinary correct / wrong | Lost | 400 ms correct / wrong | Replacement correct / wrong | Control pairs | Single controls, wrong / total | RTF |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Region | 111 / 1 | 0 | 24 / 4 | 1 / 28 | 12 | 2 / 42 | 0.5012 |
+| Joined | 90 / 1 | 21 | 4 / 0 | 1 / 0 | 7 | 0 / 41 | 0.5206 |
+| Strict | 14 / 0 | 97 | 0 / 0 | 1 / 0 | 0 | 0 / 19 | 0.5198 |
+| Strict + joined | 14 / 0 | 97 | 0 / 0 | 1 / 0 | 0 | 0 / 18 | 0.5225 |
+| Relaxed | 45 / 0 | 66 | 1 / 0 | 1 / 0 | 1 | 0 / 39 | 0.5198 |
+| Relaxed + joined | 43 / 0 | 68 | 1 / 0 | 1 / 0 | 1 | 0 / 36 | 0.5267 |
+| Partial | 51 / 0 | 60 | 0 / 0 | 1 / 0 | 1 | 0 / 41 | 0.5198 |
+| Partial + joined | 48 / 0 | 63 | 0 / 0 | 1 / 0 | 1 | 0 / 39 | 0.5274 |
+| Union | 61 / 0 | 50 | 1 / 0 | 1 / 0 | 3 | 0 / 42 | 0.5198 |
+| Union + joined | 57 / 0 | 54 | 1 / 0 | 1 / 0 | 3 | 0 / 39 | 0.5287 |
+
+Across both groups joining the flank veto to the local checks took more work and discarded correct claims without reducing observed errors. The partial option recovered some longer utterances. Its false pairs on controls and its inability to retain a short interruption preclude treating these claims as verified words.
+
+### 50 · Fewer duplicate anonymous IDs at what cost to new voices?
+
+[Arrival and duplicate trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50750645603) froze the [waveform replay implementation](https://github.com/fire17/ChronicleAtlas/tree/b2dbb29d07510cf0534f438558572b41b558b70b/speech) and reproduced all eight original one- and three-second AMI result rows. Six additional recordings used the first three sessions of test and validation shard 2, seconds 420–510 for prior support and 510–600 for queries. The [evaluation](birth_trial.py) made no decisions from speaker annotations. They supplied the same ideal solo intervals as trial 48 and the labels needed to score outcomes.
+
+The [ablations](birth.py) affected proposed new IDs shorter than two seconds only when the gallery already contained a voice. Minimum refused every such proposal. Novelty required the best cosine to be below 0.20, instead of 0.32. CAM++ vetoed a new ID only when a second encoder identified a prior profile at 0.55 and a margin of 0.08. A veto leaves an observation unknown. New-voice coverage and latency are compared person by person to the frozen control. An increase in wrong links or any first IDs lost or delayed disqualified a method.
+
+| One-second AMI probes | Correct existing | Duplicates | Wrong | Unknown | First IDs / arrivals | Lost / delayed first IDs |
+|---|---:|---:|---:|---:|---:|---:|
+| Matched, original | 194 | 63 | 0 | 360 | 20 / 20 | 0 / 0 |
+| Matched, minimum | 182 | 0 | 0 | 455 | 0 / 20 | 20 / 0 |
+| Matched, novelty | 187 | 15 | 0 | 415 | 20 / 20 | 0 / 4 |
+| Matched, CAM++ | 194 | 63 | 0 | 360 | 20 / 20 | 0 / 0 |
+| Additional, original | 61 | 31 | 1 | 165 | 7 / 8 | 0 / 0 |
+| Additional, minimum | 52 | 0 | 0 | 213 | 0 / 8 | 7 / 0 |
+| Additional, novelty | 60 | 8 | 0 | 190 | 7 / 8 | 0 / 2 |
+| Additional, CAM++ | 61 | 31 | 1 | 165 | 7 / 8 | 0 / 0 |
+
+Time to first ID runs from the first eligible solo query's start to the end of the first correctly issued ID, in media time. Undetected arrivals were counted separately. For the additional test shard, p95 rose from 2.0 to 3.8 s with stricter novelty. In the additional validation shard it stayed at 1.0 s for the two detected people, while one remained missing. Estimated one-second service p95 on the two additional excerpt groups under Linux rose from 24.9 and 25.8 ms to 34.4 and 36.7 ms with CAM++. This sums required measured encoder and index calls and excludes loading, JVM transfer and gate costs.
+
+A second check gave each of forty public LibriSpeech validation readers a one-second introduction and a disjoint three-second return starting at second five. Against three prior profiles, the original method detected 39 of 40 guests. Novelty lost one and delayed eight, with delayed arrivals waiting until second eight. Against nineteen prior profiles, the original detected 30 of 40. Novelty lost nine and delayed eleven. CAM++ changed no decisions in either set. A broad novelty restriction or minimum duration would hide genuinely new voices. No change was adopted.
