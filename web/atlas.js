@@ -1762,7 +1762,8 @@ function refreshRealtime(){
   if(dialogMode==='recorder'){
     $('#counter').textContent=duration(state.elapsedMs);
     $('#saved').textContent=t('נשמר מקומית','Saved locally')+' · '+duration(state.savedMs);
-    $('#silence').textContent=state.muted?t('אין אות מהמיקרופון. בדקו אם אפליקציה אחרת משתמשת בו.','No microphone signal. Check whether another app is using it.'):'';
+    const warning=state.muted?t('אין אות מהמיקרופון. בדקו אם אפליקציה אחרת משתמשת בו.','No microphone signal. Check whether another app is using it.'):'';
+    if($('#silence').textContent!==warning)$('#silence').textContent=warning;
     $('#level').style.width=Math.min(100,Math.max(0,100*(state.level||0)))+'%';
   }
   if(dialogMode==='player'){
@@ -2161,6 +2162,13 @@ document.addEventListener('click',e=>{
   }
 });
 modal.addEventListener('cancel',e=>{e.preventDefault();if(returnWord)resumeWord();else close()});
+modal.addEventListener('toggle',e=>{
+  if(!recap||!e.target.open||!e.target.matches('#recap-stream details'))return;
+  // Reveal the opened word list without scrolling the dialog or its controls.
+  const stream=$('#recap-stream'),box=stream.getBoundingClientRect(),detail=e.target.getBoundingClientRect();
+  const room=detail.top-box.top-4,overflow=detail.bottom-box.bottom+6;
+  if(room<0||overflow>0)stream.scrollTop+=room<0?room:Math.min(room,overflow);
+},true);
 modal.addEventListener('change',e=>{
   if(e.target.id==='seek'&&native){previewEnd=null;call('play',{id:selectedSession,offsetMs:Number(e.target.value)})}
 });

@@ -96,6 +96,10 @@ module.exports=async(browser,pageFor,dir)=>{
   assert.equal((await ordered())[0],'Solar orbit','active inspection freezes replacement');
   await click('pause');await click('resume');
   assert.ok(await details.evaluate(el=>el.open));
+  assert.ok(await details.evaluate(el=>{
+    const box=el.closest('#recap-stream').getBoundingClientRect(),row=el.querySelector('li').getBoundingClientRect();
+    return row.top>=box.top-1&&row.bottom<=box.bottom+1;
+  }),'the first timing entry should be visible without scrolling the recorder');
   await fits();await screenshot('timing-he');
   await click('recapRefresh');
   assert.equal((await ordered())[0],'Draft 13');
