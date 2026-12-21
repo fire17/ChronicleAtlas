@@ -111,23 +111,26 @@ internal object Topics {
         // A future verb at the start of a truncated sentence cannot establish a commitment.
         val clipped = text.length > 8192
         val normalized = plain(text.take(8192))
-        val tokens = word.findAll(normalized).map { it.value }.toList()
-        if (tokens.isEmpty()) return TopicProposal("note", listOf(listOf("שיחה")), 0.0)
+        // A tag is an explicit pointer. Do not treat its text as a spoken promise or a second topic.
+        val result = linkedSetOf<List<String>>()
+        for (match in tag.findAll(normalized)) {
+            val label = match.groupValues[1]
+            if (label.length <= 80) result.add(listOf("תגיות", label))
+            if (result.size == 3) break
+        }
+        val hasTag = result.isNotEmpty()
+        val prose = if ('#' in normalized) tag.replace(normalized, " ") else normalized
+        val tokens = word.findAll(prose).map { it.value }.toList()
+        if (tokens.isEmpty() && !hasTag) return TopicProposal("note", listOf(listOf("שיחה")), 0.0)
         val distinct = tokens.toSet()
         val scores = IntArray(paths.size)
         for (token in distinct) for (id in categories(token)) scores[id]++
-        val result = linkedSetOf<List<String>>()
-        for (match in tag.findAll(normalized).take(3)) {
-            val label = match.groupValues[1]
-            if (label.length <= 80) result.add(listOf("תגיות", label))
-        }
-        val hasTag = result.isNotEmpty()
         val ranked = scores.indices.filter { scores[it] > 0 }.sortedByDescending { scores[it] }
         for (i in ranked) {
             if (result.size == 8) break
             result.add(paths[i].first)
         }
-        val kind = if (clipped) "note" else kind(normalized, tokens, distinct)
+        val kind = if (clipped) "note" else kind(prose, tokens, distinct)
         val base = when (kind) {
             "action", "decision" -> 0.88
             "vision" -> 0.78

@@ -72,6 +72,9 @@ class TopicsTest {
     @Test fun explicitTagsAreBoundedAndDeduplicated() {
         val result = Topics.propose("#Forest #forest #שלום #تجربة #four #five C# x#bad")
         assertEquals(listOf(listOf("תגיות","forest"),listOf("תגיות","שלום"),listOf("תגיות","تجربة")),result.topics)
+        assertEquals(listOf(listOf("תגיות","project")), Topics.propose("#Project").topics)
+        assertEquals("note", Topics.propose("#אשלח #I #will #send").kind)
+        assertEquals("action", Topics.propose("#idea I'll review the code.").kind)
         assertFalse(Topics.propose("C# foo#bar https://example.test/#demo").topics.any { it.first()=="תגיות" })
         val full = Topics.propose("code design research salary family project test security book school garden art beach")
         assertEquals(8, full.topics.size)
