@@ -39,3 +39,14 @@ class Projection(unittest.TestCase):
         signal[18000:]*=-1.
         modified=pair.separate(signal)[0]
         np.testing.assert_allclose(original[:17488],modified[:17488],atol=1e-6)
+
+    def test_disposable_pair_estimate(self):
+        from acoustics.pair_score import Score
+        model=Score.fit(self.a,self.b,n=144)
+        self.assertGreater(float(np.median(model.predict(self.a))),.2)
+        self.assertLess(float(np.median(model.predict(self.b))),-.2)
+        self.assertAlmostEqual(float(np.max(np.abs(model.predict(np.zeros_like(self.a))))),0.)
+        mix=self.a+self.b*.17
+        np.testing.assert_allclose(model.predict(mix),model.predict(mix*.15),atol=2.e-3)
+        with self.assertRaises(ValueError):
+            Score.fit(self.a,self.a)
