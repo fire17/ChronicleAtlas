@@ -294,8 +294,9 @@ function fakeNative(){
     if(!emit)return;
     window.atlasEvent({type:'restore',...restore});
     if(restore.state==='completed'){
-      recordings.unshift({id:restore.id,origin:'timeline',importedAt:Date.UTC(2026,10,20,10),
-        sourceSessionId:'earlier-source',startedAt:restore.startedAt,endedAt:restore.endedAt,durationMs:restore.durationMs,
+      recordings.unshift({id:restore.id,origin:'timeline',sourceType:restore.sourceType,importedAt:Date.UTC(2026,10,20,10),
+        sourceSessionId:restore.sourceType==='folder'?'folder-source':'earlier-source',
+        startedAt:restore.startedAt,endedAt:restore.endedAt,durationMs:restore.durationMs,
         retentionDays:restore.retentionDays,segments:restore.totalSegments,bytes:restore.totalBytes,status:'completed'});
       window.atlasEvent({type:'changed'});
     }
@@ -327,13 +328,14 @@ function fakeNative(){
     switch(r.action){
       case 'state':return JSON.stringify({...res,...state});
       case 'list':res.sessions=recordings;break;
-      case 'restoreStatus':Object.assign(res,restore);break;
-      case 'restoreTimeline':
+      case 'restoreStatus':Object.assign(res,restore,{folderSupported:window.withFolders===true});break;
+      case 'restoreTimeline':case 'restoreFolder':
         if(!r.consent||restore.state!=='idle')return JSON.stringify({ok:false,errorCode:'consent'});
         if(window.refuseRestore)return JSON.stringify({ok:false,errorCode:'recording',error:'Sensitive diagnostic'});
-        restore={state:'choosing'};break;
+        restore={state:'choosing',sourceType:r.action==='restoreFolder'?'folder':'zip'};break;
       case 'confirmRestore':
         if(!r.consent||restore.state!=='preview'||restore.previewId!==r.previewId||
+          (restore.sourceType==='folder'&&r.acceptPartial!==true)||
           restore.freeBytes<restore.requiredBytes||![0,1,7,30,90].includes(r.retentionDays))
           return JSON.stringify({ok:false,errorCode:'changed'});
         restore={...restore,state:'restoring',retentionDays:r.retentionDays};break;
@@ -462,6 +464,7 @@ async function restoreBridge(browser){
   await nav(page,'library');
   await click(page,'restoreArchive');
   assert.equal(await count('restoreTimeline'),0);
+  assert.equal(await select('folder').count(),0,'ZIP-only bridge');
   await select('choose').click();
   assert.equal(await count('restoreTimeline'),1);
   await update({state:'checking'});
@@ -526,6 +529,41 @@ async function restoreBridge(browser){
   await select('dismiss').click();
   assert.equal(await page.locator('.session').count(),2);
   assert.equal(await count('cancelRestore'),1);
+  await page.evaluate(()=>{window.withFolders=true});
+  await click(page,'restoreArchive');
+  await assertText(page,'dialog',/read-only access.*One recording folder inside ChronicleAtlas-v1/);
+  assert.equal(await count('restoreFolder'),0);
+  await select('folder').click();
+  assert.deepEqual(await page.evaluate(()=>window.calls.find(c=>c.action==='restoreFolder')),{action:'restoreFolder',consent:true});
+  await update({state:'checking'});
+  await assertText(page,'dialog',/Checking backup receipts/);
+  await update({...preview,previewId:'folder-one',unreferencedAudio:2,duplicateReceipts:1});
+  await assertText(page,'dialog',/Unreferenced audio skipped2.*Duplicate receipts1/);
+  assert.equal(await page.isChecked('#restore-partial'),false);
+  assert.ok(await select('confirm').isDisabled());
+  await page.locator('#restore-partial').press('Space');
+  assert.ok(await select('confirm').isEnabled());
+  await update({previewId:'folder-two'},false);
+  await select('confirm').click();
+  assert.equal(await count('confirmRestore'),1);
+  assert.equal(await page.isChecked('#restore-partial'),false);
+  assert.ok(await select('confirm').isDisabled());
+  await dialogClick(page,'close');
+  await click(page,'language');
+  await click(page,'restoreArchive');
+  await assertText(page,'.restore-consent',/סוף ההקלטה חסר/);
+  await page.check('#restore-partial');
+  await page.selectOption('#restore-days','0');
+  await select('confirm').scrollIntoViewIfNeeded();
+  assert.ok(await page.locator('dialog').evaluate(e=>e.scrollWidth===e.clientWidth));
+  await page.screenshot({path:dir+'/restore-folder.png'});
+  await select('confirm').click();
+  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.action==='confirmRestore').at(-1)),
+    {action:'confirmRestore',consent:true,previewId:'folder-two',retentionDays:0,acceptPartial:true});
+  await update({state:'completed',id:'folder-copy'});
+  await select('dismiss').click();
+  await assertText(page,'.session .restore-origin',/שוחזר מתיקיית גיבוי.*סוף ההקלטה חסר/);
+  for(const key of ['process','chooseBackup','play','export','delete'])assert.equal(await count(key),0);
   await page.close();
 }
 
