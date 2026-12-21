@@ -43,7 +43,7 @@ function build(){
     '   v=([1,i*0.01] if i!=7 else [1,0.01])+[0]*30',
     '   put(g,model="demo-policy",sources=group,vector=v);group=[]'
   ].join('\n'),db],JSON.stringify(rows));
-  rows[0].text+='out-of-date';
+  rows[0].text+='out-of-date';save();
   assert.throws(run,e=>e.status===1&&!e.stderr.toString().includes('out-of-date'));
   rows[0].text=rows[0].text.replace('out-of-date','');save();run();
   assert.throws(run);
