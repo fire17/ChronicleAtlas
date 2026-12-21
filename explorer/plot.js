@@ -96,9 +96,14 @@ function draw(now){
  }
  c.clearRect(0,0,w,h);view.marks=[];view.labels=[];
  const focusVoices=S.mode==='voices';
+ view.lens=false;
+ if(focusVoices){voiceClock(c,w,h);return}
  const levelEl=$('#zoom .level');
  const newText=Math.round(z*100)+'%';
  if(levelEl&&levelEl.textContent!==newText)levelEl.textContent=newText;
+ if(S.selection&&S.selection.type!=='topic'&&!S.trace&&!S.around&&!route&&z>(S.selection.type==='source'?5:2.5)){
+  view.lens=true;lens(c,S.selection,w,h,cam);return;
+ }
  c.save();
  c.lineWidth=1;c.strokeStyle='#8597b6';c.globalAlpha=.052;
  const sx=(d.w*.5-cam.x)*sc+w/2,sy=(d.h*.5-cam.y)*sc+h/2;

@@ -89,7 +89,7 @@ function play(){
  if(S.playing){pause();scrub(S.point);return}
  if(d.end<=d.start)return;
  stopAudio();
- if(S.point>=d.end-1){overview(true);scrub(d.start)}
+ if(S.point>=d.end-1){if(S.mode==='map')overview(true);scrub(d.start)}
  S.playing=true;lastTick=performance.now();readClock();
  function step(now){
   if(!S.playing)return;

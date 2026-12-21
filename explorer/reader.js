@@ -13,6 +13,9 @@ function pathName(n){
  return ancestors(n).filter(a=>a.type==='topic').map(a=>a.title).join(he?' ‹ ':' › ');
 }
 function renderTop(){
+ const isVoice=S.mode==='voices';
+ $('#zoom').hidden=isVoice;
+ sky.setAttribute('aria-label',isVoice?t('Estimated voice activity by time','פעילות קולית משוערת לפי זמן'):t('Interactive view of topics and evidence','גרף נושאים ומקורות'));
  $('#status').dataset.state=!appLive?'file':online?'live':'lost';
  $('#status').innerHTML=t(!appLive?'Snapshot':online?'Live graph':'Offline',!appLive?'תמונת מצב':online?'גרף חי':'מנותק');
  $('#status').setAttribute('aria-label',$('#status').textContent);
@@ -29,6 +32,11 @@ function renderTop(){
  $('#zoom').innerHTML=ib('minus','minus',t('Zoom out','התרחקות'))+btn('fit',Math.round(cam.z*100)+'%','','level',hint(t('Show the whole map','כל המפה')))+
   ib('plus','plus',t('Zoom in','התקרבות'))+ib('fit','fit',t('Fit everything','התאמה למסך'));
  $('#legend').innerHTML='<span><i class="spot" data-tone="#95c8fc"></i>'+t('Topic','נושא')+'</span><span><i class="spot squaremark" data-tone="#ffdfaa"></i>'+t('Insight','תובנה')+'</span><span>'+icon('link',14)+t('Linked evidence','קשר למקור')+'</span>';
+ if(isVoice){
+  $('#legend').innerHTML='<b>'+t('Outer → inner','מבחוץ פנימה')+'</b>'+[...d.voices.values(),{name:t('Overlap risk','חשד לחפיפה'),color:'#efba70'},{name:t('Unassigned','ללא שיוך'),color:'#758397'}].map(v=>'<span>'+dot(v)+bdi(v.name)+'</span>').join('');
+  $('#tools [data-act=route]').hidden=true;
+ }
+ $('#legend').classList.toggle('voiceLegend',isVoice);
  paintDOM($('#legend'));
 }
 function caption(){
@@ -39,6 +47,7 @@ function caption(){
   '<div class="subline">'+num(d.count.ns)+' '+t('excerpts','קטעים')+' · '+num(d.count.nc)+' '+t('insights','תובנות')+'</div>';
  $('#guide').textContent=S.trace?(S.selection?t('Select the second node','בחרו את הצומת השני'):t('Select a starting node','בחרו צומת התחלתי')):
   S.around?t('Dashed curves show text similarity','קווים מקווקווים מציינים דמיון בין טקסטים'):S.voice?t('Voice filter active','סינון לפי קול פעיל'):'';
+ if(S.mode==='voices')$('#crumbs').innerHTML='<div class="trail">'+btn('home',icon('back')+t('Map','מפה'))+t('Voice estimates','השערות קול')+'</div><div class="subline">'+t('Select a ring to read the source','בחירת טבעת תציג את המקור')+'</div>';
  if(S.voice&&!S.trace&&!S.around)$('#guide').innerHTML=btn('clearVoice',bdi(S.voice)+icon('close',14),'','',hint(t('Clear voice filter','ביטול סינון קול')));
  const peek=S.route?t('Connection path','מסלול הקשר'):s?nameOf(s,31):S.mode==='voices'?t('Voice evidence','ראיות קוליות'):S.mode==='library'?t('Wiki index','אינדקס ויקי'):t('Explore topics','בחירת נושא');
  $('#peek').innerHTML=bdi(peek)+'<small>'+num(s?s.type==='source'?s.members.length:s.hits:d.count.nt)+' '+t(s?(s.type==='source'?'links':'excerpts'):'topics',s?(s.type==='source'?'קשרים':'קטעים'):'נושאים')+' '+icon(S.drawer?'down':'up',17)+'</small>';

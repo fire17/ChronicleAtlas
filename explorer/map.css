@@ -220,5 +220,9 @@ mark{color:#f3d4a1;background:#f5be741c}
 #legend{background:#080e1799;padding:4px 6px;border-radius:7px}
 #guide:not(:empty){pointer-events:auto}
 #guide button{padding:1px 3px}
+#legend.voiceLegend{display:flex;flex-wrap:wrap;flex-direction:row;gap:5px 15px;max-width:95%;justify-content:center;align-items:center;inset-inline:3%;bottom:10px}
+#legend.voiceLegend span{display:flex;gap:5px}
+#legend.voiceLegend b{color:var(--brass)}
+@media(max-width:780px){#legend.voiceLegend{inset-inline:1%;max-width:98%;gap:5px 10px;bottom:4px}}
 @media(min-width:1000px){:root{--sidebar:clamp(344px,26vw,420px)}}
 @media(max-height:510px){#paneltop{max-height:43%;overflow-y:auto}.sheet #panel{height:96%}#peek{height:35px}}
