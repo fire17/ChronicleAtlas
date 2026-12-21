@@ -75,6 +75,21 @@ The [second experiment](patterns.py) combines 16 band energies, 16 measures of s
 | [100 ms](https://github.com/fire17/ChronicleAtlas/actions/runs/50754284219) | 0–3 | Vary gain and slope during training | .50 | .361 | .332 | .346 | 3.30% |
 | 100 ms | 0–3 | Relative energy in each band | .60 | .437 | .394 | .415 | 2.84% |
 
-[Relative energy](pattern_scale.py) subtracts two running log spectra, one with a 12-frame time scale and another with 200 frames. It initializes with the current observation. This reduces sensitivity to fixed channel gain. The relative model has 11,043 weights due to the extra 16 inputs. [Streaming checks](test_scale.py) test offsets and the lack of leakage from later samples. The reference measurement uses four frames per inference call. A call can wait an additional 60 ms for its block, plus the 32 ms from frame center to window end. The final missing frames count against recall.
+[Relative energy](pattern_scale.py) subtracts two running log spectra, one with a 12-frame time scale and another with 200 frames. It initializes with the current observation. This reduces sensitivity to fixed channel gain. The relative model has 10,827 weights due to the extra 16 inputs. [Streaming checks](test_scale.py) test offsets and the lack of leakage from later samples. The reference measurement uses four frames per inference call. A call can wait an additional 60 ms for its block, plus the 32 ms from frame center to window end. The final missing frames count against recall.
 
 The comparison on six additional rooms freezes the 100 ms relative version at .60. The reference segmenter uses two-second updates with up to two seconds of past audio. The two models have different temporal budgets. Neither the training procedure nor a trained network is installed on the phone. The temporary training job discards its parameters.
+
+[Results on the other two validation shards](https://github.com/fire17/ChronicleAtlas/actions/runs/50754643561) for the 100 ms version, three new excerpts in each row. A union flags when either model fires. Agreement requires both. Precision and recall count 20 ms frames at the same centers for all rules.
+
+| Shard | Rule | True flags / total flags | Recall | F1 | Solo frames flagged |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Relative | 335 / 672 | .230 | .315 | 2.11% |
+| 1 | Segmenter | 642 / 783 | .441 | .574 | 0.86% |
+| 1 | Union | 783 / 1,241 | .538 | .581 | 2.84% |
+| 1 | Agreement | 194 / 214 | .133 | .232 | 0.13% |
+| 2 | Relative | 192 / 981 | .321 | .243 | 3.71% |
+| 2 | Segmenter | 273 / 521 | .457 | .488 | 1.20% |
+| 2 | Union | 321 / 1,284 | .537 | .341 | 4.55% |
+| 2 | Agreement | 144 / 218 | .241 | .353 | 0.35% |
+
+The small model processed 1,080 s in 3.42 s. The segmenter took 5.50 s on the same hosted runner. Independently triggered alerts recovered missed overlap but raised the solo false-positive rate on both shards. Agreement missed 1,716 of 2,054 positive frames across those excerpts. Keep both combinations experimental. The 100 ms model has no authority to assign a name.
