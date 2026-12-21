@@ -151,6 +151,27 @@ module.exports=async browser=>{
     fs.writeFileSync(jsonl,'{"malformed":"sensitive-sentinel"}');
     assert.throws(()=>run('--force'),e=>/invalid evidence record/.test(e.message)&&!e.message.includes('sensitive-sentinel'));
     assert.ok(fs.readFileSync(html).includes('safe'));
+    // Manual boundaries attach to the exact text independently of model words.
+    const phrase=require('./turns.cjs').phrase,at=phrase.indexOf('“');
+    const row={id:'x',sessionId:'y',text:phrase,speaker:'unknown',attribution:'user_turns',startedAt:begin,
+      topics:[['A']],speakerTurns:[{start:0,speaker:'א'},{start:at,speaker:'B <img src=x>'}]};
+    const write=r=>fs.writeFileSync(jsonl,JSON.stringify(r)+'\n');
+    write(row);run('--force');
+    await page.goto('about:blank');await page.goto(uri+'#e-1');
+    await page.waitForSelector('#e-1 .spoken-turn');
+    assert.deepEqual(await page.locator('#e-1 .spoken-turn blockquote').allTextContents(),[phrase.slice(0,at),phrase.slice(at)]);
+    assert.equal(await page.locator('#e-1 img').count(),0);
+    await page.locator('nav [data-act=voices]').click();
+    assert.equal(await page.locator('#v-pick').count(),0);
+    assert.match(await page.locator('#v-current').textContent(),/הקטע מחולק/);
+    for(const change of [
+      {start:phrase.indexOf('🪐')+1},{start:phrase.indexOf('،עוד')},{start:phrase.indexOf('\u05b0ב')},
+      {start:at+1},{start:'9'},{speaker:'unknown'},{speaker:'א'},{speaker:'S001'},
+      {speaker:'\u202egap'},{extra:'untrusted-label-field'}
+    ]){
+      write({...row,speakerTurns:[row.speakerTurns[0],{...row.speakerTurns[1],...change}]});
+      assert.throws(()=>run('--force'),e=>/invalid evidence record/.test(e.message)&&!e.message.includes('untrusted-label-field'));
+    }
     assert.deepEqual(errors,[]);
     await require('./review.cjs')(browser,dir,wav);
     await require('./voices.cjs')(browser,dir);

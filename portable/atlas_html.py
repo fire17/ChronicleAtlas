@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import unicodedata
 
 HERE = Path(__file__).resolve().parent
 WEB = HERE.parent / "web"
@@ -69,6 +70,42 @@ def speaker_list(values):
     return values
 
 
+def speaker_turns(row):
+    """Validate the exact UTF-16 positions Android stored for manual labels."""
+    turns = row["speakerTurns"]
+    text = row["text"]
+    if (row.get("speaker") != "unknown" or row.get("attribution") not in ("user_turns", "imported_turns")
+            or not isinstance(turns, list) or not 2 <= len(turns) <= 16 or len(text.encode("utf-16-le")) > 16384):
+        raise ValueError
+    allowed = {0}
+    seen = False
+    offset = 0
+    # Python's \s also contains four C0 separators excluded by White_Space.
+    for i, char in enumerate(text):
+        if i == 0 or text[i-1].isspace() and text[i-1] not in "\x1c\x1d\x1e\x1f":
+            j = i
+            while j < len(text) and text[j] in "\"'([{«‹‘“‚„׳״":
+                j += 1
+            if j < len(text) and unicodedata.category(text[j])[0] in "LNS":
+                if seen:
+                    allowed.add(offset)
+                seen = True
+        offset += 1 + (ord(char) > 65535)
+    last, previous = -1, None
+    for i, turn in enumerate(turns):
+        if not isinstance(turn, dict) or set(turn) != {"start", "speaker"}:
+            raise ValueError
+        start, label = turn["start"], turn["speaker"]
+        if (type(start) is not int or start not in allowed or start <= last or i == 0 and start != 0
+                or not isinstance(label, str) or label == previous or len(label.encode("utf-16-le")) > 160
+                or label.strip() != label or not any(unicodedata.category(c)[0] in "LNS" for c in label)
+                or re.fullmatch(r"(?:s[0-9]{3,6}|unknown)", label, re.IGNORECASE)
+                or re.search(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]", label)):
+            raise ValueError
+        last, previous = start, label
+    return turns
+
+
 def word_record(original):
     if not isinstance(original, dict) or not isinstance(original.get("text"), str):
         raise ValueError
@@ -118,6 +155,8 @@ def validate(row, include_words=False):
             raise ValueError
         if not all(isinstance(name, str) and len(name) <= 512 and "\x00" not in name for name in path):
             raise ValueError
+    if "speakerTurns" in row:
+        obj["speakerTurns"] = speaker_turns(row)
     if include_words:
         for key in ("primary_speaker", "secondary_speaker", "cross_check"):
             if row.get(key) is not None:
@@ -234,7 +273,7 @@ def rows_to_html(src, out, include_words=False):
 
 def viewer_assets(local_clips=False):
     styles = "\n".join(p.read_text(encoding="utf-8") for p in (WEB / "atlas.css", HERE / "voices.css"))
-    paths = [HERE / "reader.js", HERE / "voices.js", WEB / "replay.js", WEB / "atlas.js"]
+    paths = [HERE / "reader.js", HERE / "voices.js", WEB / "replay.js", WEB / "turns.js", WEB / "atlas.js"]
     if local_clips:
         paths.insert(1, HERE / "clip_client.js")
     return styles, [p.read_text(encoding="utf-8") for p in paths]

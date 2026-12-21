@@ -9,6 +9,7 @@ let english=getPref('lang')==='en';
 const t=(he,en)=>english?en:he;
 const locale=()=>english?'en-GB':'he-IL';
 const esc=value=>String(value??'').replace(/[&<>"'\r]/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','\r':'&#13;'}[char]));
+const turns=window.createAtlasTurns(t,esc);
 const two=n=>String(n).padStart(2,'0');
 const formatters=new Map();
 const displayDate=(ms,opts={day:'numeric',month:'long',year:'numeric'})=>{
@@ -69,7 +70,7 @@ let replay=null,replayTimer=null,returnPoint=null,previewEnd=null,pinnedExcerpt=
 const activePageSize=()=>replay&&source==='device'?12:pageSize;
 const demoChanges=new Map();
 const audits=new Map();
-let reviewRow=null;
+let reviewRow=null,collectTurns=null;
 const modal=$('#modal');
 const finder=native&&window.createArchiveSearch?window.createArchiveSearch({
   modal,call,t,esc,icon,popup,displayDate,clock,withMs:value=>withMs(value),
@@ -146,12 +147,14 @@ const validItem=item=>item&&typeof item.text==='string'&&Number.isFinite(item.st
    Array.isArray(item.topics)&&item.topics.every(path=>Array.isArray(path)&&path.every(label=>typeof label==='string'));
 const voiceKey=i=>source==='demo'?i.speaker:JSON.stringify([i.sessionId,i.speaker||'unknown']);
 function voiceName(i){
+  if(turns.valid(i))return t('מספר קולות','Multiple voices');
   return !i.speaker||i.speaker==='unknown'?t('קול לא מזוהה','Unknown voice'):i.speaker;
 }
 function voiceOption(i){
-  if(source==='demo')return i.speaker;
+  const name=i.speaker==='unknown'?t('קול לא מזוהה או מספר קולות','Unknown or mixed voices'):voiceName(i);
+  if(source==='demo')return name;
   const start=sessions.find(s=>s.id===i.sessionId)?.startedAt;
-  return voiceName(i)+' · '+(start?displayDate(start)+' '+clock(start):i.sessionId.slice(-12));
+  return name+' · '+(start?displayDate(start)+' '+clock(start):i.sessionId.slice(-12));
 }
 function demoHistory(row){
   const first=sample.items.find(i=>i.id===row.id);
@@ -1089,7 +1092,7 @@ function sourceLine(row){
     (revision?t('גרסה ערוכה · לא מאומתת','Edited version · unverified'):t('תמלול משוער · לא מאומת','Transcript hypothesis · unverified'));
   const language=/^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/.test(row.language||'')?' lang="'+row.language+'"':'';
   return '<div class="original" role="group" aria-label="'+t('נוסח התמליל','Transcript wording')+'"><span class="source-label">'+(source==='demo'?t('דוגמה בדיונית · ','Fictional · '):'')+label+'</span>'+
-    (row.text.trim()?'<blockquote dir="auto"'+language+'>'+esc(row.text)+'</blockquote>':
+    (turns.valid(row)?turns.render(row,language,source==='file'):row.text.trim()?'<blockquote dir="auto"'+language+'>'+esc(row.text)+'</blockquote>':
     '<p class="subtle">'+t('זוהה קול ללא תמלול','Speech detected without a transcript')+'</p>')+'</div>';
 }
 function decisionTag(row){
@@ -1122,7 +1125,7 @@ function evidence(row,index){
   return '<article class="excerpt'+(pinned?' source-target':'')+'" tabindex="-1" aria-label="'+esc(voiceName(row)+' · '+replayClock(row.startedAt))+'" '+(archive?'id="e-'+row.anchor+'"':'')+'><div class="meta"><time dir="ltr">'+
     (whole||scale>2||cumulative?esc(displayDate(row.startedAt,{day:'numeric',month:'short',year:'2-digit'}))+' · ':'')+clock(row.startedAt)+':'+two(new Date(row.startedAt).getSeconds())+'</time>'+
     '<strong><bdi>'+esc(voiceName(row))+'</bdi></strong>'+
-    (row.attribution==='user_label'?'<span class="tag">'+t('כינוי ידני','User label')+'</span>':uncertain?'<span class="tag warn">'+t('שיוך משוער','Voice hypothesis')+'</span>':'')+
+    (turns.valid(row)?'':row.attribution==='user_label'?'<span class="tag">'+t('כינוי ידני','User label')+'</span>':uncertain?'<span class="tag warn">'+t('שיוך משוער','Voice hypothesis')+'</span>':'')+
     (row.overlap?'<span class="tag warn">'+t('חפיפה','Overlap')+'</span>':'')+
     fallbackLabel(row)+
     (source==='device'&&session&&!recording()?tool('listen','play',t('האזנה למקור','Play source'),'tiny','data-index="'+index+'"'):'')+'</div>'+
@@ -1130,7 +1133,7 @@ function evidence(row,index){
     sourceLine(row)+
     (typeof row.originalText==='string'&&row.originalText!==row.text?
       '<details class="raw compare"><summary>'+t('השוואה לתמלול הראשוני','Compare original transcript')+'</summary>'+
-        sourceLine({...row,text:row.originalText,verified:false,revision:0})+'</details>':'')+
+        sourceLine({...row,text:row.originalText,verified:false,revision:0,speakerTurns:undefined})+'</details>':'')+
     (row.summary||row.kind?'<div class="synthesis" role="group" aria-label="'+t('פרשנות וסיווג','Interpretation and category')+'"><span>'+icon('layers')+
      (row.summary?t('סיכום נגזר','Derived summary'):row.classification==='human'?t('סיווג ידני','User category'):t('סיווג מוצע','Suggested category'))+
      ' · '+(row.kind==='action'&&row.decision!=='accepted'?t('משימה מוצעת','Proposed action'):esc(kinds()[row.kind]||kinds().note))+
@@ -1452,7 +1455,7 @@ function close(){
   if(dialogMode==='player'&&native)call('pausePlayback',{},true);
   stopLocalAudio();
   dialogMode='';if(modal.open)modal.close();else modal.removeAttribute('open');
-  reviewRow=null;modal.replaceChildren();
+  reviewRow=null;collectTurns=null;modal.replaceChildren();
   if(deferredData&&!drag)render();
 }
 function popup(mode,title,html){
@@ -1549,6 +1552,7 @@ function reviewDialog(row){
     t('בדקתי מול ההקלטה שהתמליל מדויק','I checked this transcript against the recording')+'</label>'+
     '<label>'+t('כינוי לדובר בקטע זה בלבד','Speaker alias for this excerpt only')+
       '<input id="review-speaker" dir="auto" maxlength="100" autocomplete="off" value="'+esc(current.speaker)+'"></label>'+
+    '<section id="turn-editor"></section>'+
     '<label>'+t('פרויקט','Project')+
       '<input id="review-project" dir="auto" maxlength="100" autocomplete="off" value="'+esc(current.project)+'"></label>'+
     topicEditor(current)+
@@ -1569,11 +1573,13 @@ function reviewDialog(row){
   $('#review-relevance').addEventListener('input',e=>{
     e.target.dataset.dirty='true';$('#relevance-label').textContent=e.target.value+'%';markPending();
   });
+  collectTurns=turns.editor($('#turn-editor'),current);
 }
 function saveReview(){
   const row=reviewRow;
   if(!row||source==='file')return;
-  const changes={};
+  const changes=collectTurns?collectTurns():{};
+  if(!changes)return;
   const text=$('#review-text').dataset.dirty?$('#review-text').value:row.text;
   const alias=$('#review-speaker').value.trim();
   const projectName=$('#review-project').value.trim();
@@ -1604,6 +1610,11 @@ function saveReview(){
     const prior=demoChanges.get(row.id)||[];
     const attrs={...(changes.text!==undefined?{decision:undefined,classification:'rules-v2:prior-text'}:{}),
       ...(reclassified?{classification:'human',decision:undefined}:{}),...(changes.speaker?{attribution:'user_label'}:{})};
+    if(changes.speakerTurns){
+      attrs.speaker='unknown';
+      attrs.attribution=changes.speakerTurns.length?'user_turns':'insufficient';
+      if(!changes.speakerTurns.length)changes.speakerTurns=undefined;
+    }
     demoChanges.set(row.id,[...prior,{...attrs,...changes,reviewedAt:Date.now()}]);
   }else{
     const result=call('review',{id:row.id,sessionId:row.sessionId,baseRevision:revision,changes});
@@ -1739,7 +1750,7 @@ function evidenceDialog(row){
       (archive?'<a href="#e-'+row.anchor+'" class="anchor" dir="ltr">#e-'+row.anchor+'</a>':'')+'</div>'+
     excerptTime(row.startedAt,row.endAt)+
     (row.timing!=='window'&&Array.isArray(row.words)&&row.words.length?'<small class="word-estimate">'+wordEstimate(row)+'</small>':'')+
-    '<p><bdi>'+esc(voiceName(row))+'</bdi> '+wordLabel(row.attribution)+(row.overlap&&row.attribution!=='overlap'?' · '+t('חפיפה','Overlap'):'')+'</p>'+
+    '<p><bdi>'+esc(voiceName(row))+'</bdi> '+(turns.valid(row)?turns.provenance(row,source==='file'):wordLabel(row.attribution))+(row.overlap&&row.attribution!=='overlap'?' · '+t('חפיפה','Overlap'):'')+'</p>'+
     fallbackLabel(row,true)+candidates(row.candidates)+wordDetails(row,idx)+
     (source!=='demo'?'<p>'+t('שיוך קול משוער בתוך ההקלטה הזאת בלבד. המספר אינו מזהה אדם בהקלטות אחרות.','Voice labels are estimates within this recording. The same number in another recording need not be the same person.')+'</p>':'')+
     (row.model?'<small>'+t('מודל או מקור','Model or source')+'</small><code>'+esc(row.model)+'</code>':'')+
@@ -1850,7 +1861,7 @@ function recapWordDetails(row){
     (aligned?' · '+words.length:'')+'</summary>'+initial+body+'</details>';
 }
 function recapSource(row){
-  const voice=t('קול משוער','Estimated voice')+' · <bdi>'+esc(voiceName(row))+'</bdi>';
+  const voice=(turns.valid(row)?'':t('קול משוער','Estimated voice')+' · ')+'<bdi>'+esc(voiceName(row))+'</bdi>';
   return '<div class="recap-meta">'+recapTime(row)+'<span>'+voice+'</span></div>'+
     (row.overlap?'<span class="tag warn">'+t('חפיפה אפשרית','Possible overlap')+'</span>':'')+
     fallbackLabel(row)+sourceLine(row)+recapWordDetails(row);

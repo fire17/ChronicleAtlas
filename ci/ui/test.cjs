@@ -1127,6 +1127,7 @@ async function nativeBridge(browser){
     });
     await hebrewBridge(browser);
     await require('./finder.cjs')(browser,pageFor,dir);
+    await require('./turns.cjs')(browser,pageFor,dir);
     await require('./catalog.cjs')(browser,pageFor,dir);
     await require('./citations.cjs')(browser,pageFor,dir);
     await require('./portable.cjs')(browser);

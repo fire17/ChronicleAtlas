@@ -206,6 +206,8 @@ window.AtlasVoices=(()=>{
         'ASR scores measure word recognition. Neither generic confidence nor model agreement verifies identity.')+'</p></section>';
   }
   function panel(e){
+    if(e.row.speakerTurns)return '<small class="notice">'+t('הקטע מחולק בין דוברים. ניתן לערוך את החלוקה במכשיר המקורי.',
+      'This excerpt has separate speaker turns. Edit the split on the original device.')+'</small>';
     const r=e.row,draft=drafts.get(r.anchor),editable=!e.duplicate&&validString(r.sessionId,128)&&validString(r.id,256)&&
       (r.speaker==null||validString(r.speaker,128))&&(draft||drafts.size<4096);
     if(!editable)return '<small class="notice">'+t('העריכה אינה זמינה. בדקו את מזהי המקור ואת גודל הטיוטה.','Changes unavailable. Check source IDs and draft size.')+'</small>';
@@ -279,6 +281,7 @@ window.AtlasVoices=(()=>{
     if(focus)$('.v-queue').focus({preventScroll:true});
   }
   function stage(){
+    if(queue[cursor]?.row.speakerTurns)return;
     const e=queue[cursor],r=e.row,speaker=selection();
     if(!validLabel(speaker)||e.duplicate||speaker===unknown&&e.who===unknown)return;
     const change={sessionId:r.sessionId,id:r.id,baseRevision:r.revision??0,startedAt:r.startedAt,
