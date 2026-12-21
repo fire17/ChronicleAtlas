@@ -98,57 +98,8 @@ internal class PhaseSource(ctx: Context) : AudioInput {
     fun locate(parts: List<Segment>): JSONObject {
         val count = parts.sumOf { it.frames }.toInt()
         check(count in totalFrames..totalFrames+4)
-        decoded = ShortArray(count*Adts.SAMPLES)
-        val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        var written = 0
-        try {
-            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,Adts.RATE,1)
-            format.setByteBuffer("csd-0",ByteBuffer.wrap(byteArrayOf(0x13,0x08)))
-            codec.configure(format,null,null,0)
-            codec.start()
-            val info = MediaCodec.BufferInfo()
-            val frames = packets(parts).iterator()
-            val expires = SystemClock.elapsedRealtime()+180000
-            var sent = 0L
-            var ending = false
-            while (true) {
-                check(SystemClock.elapsedRealtime() < expires)
-                if (!ending) {
-                    val slot = codec.dequeueInputBuffer(2000)
-                    if (slot >= 0) {
-                        ending = !frames.hasNext()
-                        val size = if (ending) 0 else {
-                            val packet = frames.next()
-                            checkNotNull(codec.getInputBuffer(slot)).apply {
-                                clear()
-                                put(packet,Adts.HEADER,packet.size-Adts.HEADER)
-                            }
-                            packet.size-Adts.HEADER
-                        }
-                        codec.queueInputBuffer(slot,0,size,sent++*Adts.SAMPLES*1_000_000L/Adts.RATE,
-                            if (ending) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
-                    }
-                }
-                val output = codec.dequeueOutputBuffer(info,2000)
-                if (output >= 0) {
-                    try {
-                        if (info.size > 0) {
-                            val buffer = checkNotNull(codec.getOutputBuffer(output)).order(ByteOrder.LITTLE_ENDIAN)
-                            buffer.position(info.offset)
-                            buffer.asShortBuffer().get(decoded,written,info.size/2)
-                            written += info.size/2
-                        }
-                    } finally {
-                        codec.releaseOutputBuffer(output,false)
-                    }
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
-                }
-            }
-        } finally {
-            runCatching { codec.stop() }
-            codec.release()
-        }
-        check(written >= total && written <= decoded.size)
+        decoded = decodeProbe(packets(parts),count)
+        check(decoded.size >= total)
         val peak = (0..firstEnd-BLOCK step BLOCK).maxBy { rms(pcm,it) }
         val start = (peak-Adts.RATE/4).coerceIn(0,firstEnd-Adts.RATE/2)
         fun similarity(index: Int, shift: Int): Double {
@@ -171,6 +122,11 @@ internal class PhaseSource(ctx: Context) : AudioInput {
         return JSONObject().put("aacDelaySamples",delay).put("similarityPermille",JSONArray(fit))
             .put("inputFrames",totalFrames).put("encoderTailFrames",count-totalFrames)
             .put("cellFrames",FRAMES).put("cellCount",cells.size)
+    }
+
+    fun reference(frame: Long, length: Int): ShortArray {
+        val start = frame.toInt()*Adts.SAMPLES
+        return decoded.copyOfRange(start,start+length)
     }
 
     private fun rms(data: ShortArray, offset: Int): Int {
@@ -219,4 +175,61 @@ internal fun packets(parts: List<Segment>): Sequence<ByteArray> = sequence {
             cursor += length
         }
     }
+}
+
+
+/** Shared AAC-LC path for the continuous reference and the independent startup probes. */
+internal fun decodeProbe(data: Sequence<ByteArray>, count: Int): ShortArray {
+    val decoded = ShortArray(count*Adts.SAMPLES)
+    val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+    var written = 0
+    try {
+        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,Adts.RATE,1)
+        format.setByteBuffer("csd-0",ByteBuffer.wrap(byteArrayOf(0x13,0x08)))
+        codec.configure(format,null,null,0)
+        codec.start()
+        val info = MediaCodec.BufferInfo()
+        val frames = data.iterator()
+        val expires = SystemClock.elapsedRealtime()+180000
+        var sent = 0L
+        var ending = false
+        while (true) {
+            check(SystemClock.elapsedRealtime() < expires)
+            if (!ending) {
+                val slot = codec.dequeueInputBuffer(2000)
+                if (slot >= 0) {
+                    ending = !frames.hasNext()
+                    val size = if (ending) 0 else {
+                        val packet = frames.next()
+                        checkNotNull(codec.getInputBuffer(slot)).apply {
+                            clear()
+                            put(packet,Adts.HEADER,packet.size-Adts.HEADER)
+                        }
+                        packet.size-Adts.HEADER
+                    }
+                    codec.queueInputBuffer(slot,0,size,sent++*Adts.SAMPLES*1_000_000L/Adts.RATE,
+                        if (ending) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
+                }
+            }
+            val output = codec.dequeueOutputBuffer(info,2000)
+            if (output >= 0) {
+                try {
+                    if (info.size > 0) {
+                        val buffer = checkNotNull(codec.getOutputBuffer(output)).order(ByteOrder.LITTLE_ENDIAN)
+                        buffer.position(info.offset)
+                        buffer.asShortBuffer().get(decoded,written,info.size/2)
+                        written += info.size/2
+                    }
+                } finally {
+                    codec.releaseOutputBuffer(output,false)
+                }
+                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+            }
+        }
+    } finally {
+        runCatching { codec.stop() }
+        codec.release()
+    }
+    check(written > 0)
+    return if (written == decoded.size) decoded else decoded.copyOf(written)
 }

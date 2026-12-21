@@ -1736,7 +1736,9 @@ function pollCaption(){
   }
   const body=current.node.querySelector('.caption-text');
   current.node.querySelector('.caption-gap').hidden=!reply.interrupted;
-  const text=reply.text.slice(-512)||t('ממתינים לדיבור…','Waiting for speech…');
+  const text=reply.text.slice(-512)||(reply.interrupted?
+    t('הטיוטה נקטעה. הסתירו והציגו שוב כדי לנסות מחדש.','Draft interrupted. Hide and reopen text to retry.'):
+    t('ממתינים לדיבור…','Waiting for speech…'));
   if(body.textContent!==text){
     body.textContent=text;
     body.scrollTop=body.scrollHeight;

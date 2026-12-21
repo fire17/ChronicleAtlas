@@ -219,7 +219,12 @@ async function captions(browser,pageFor,dir){
   assert.match(await el('#caption-heading').textContent(),/טיוטה.*לא מאומתת.*לא נשמרת/);
   assert.ok(!((await el('#recap-stream').textContent()).includes('DRAFT_ONLY')));
   const y=await top();
+  await reply('',true);
+  await page.waitForFunction(()=>document.querySelector('.caption-text')?.textContent.includes('הטיוטה נקטעה'));
+  assert.ok(!(await el('.caption-text').textContent()).includes('DRAFT_ONLY'));
+  assert.equal(await top(),y);
   await reply('מילה '.repeat(150)+'תצפית בחלל',true);
+  await page.waitForFunction(()=>document.querySelector('.caption-text')?.textContent.endsWith('תצפית בחלל'));
   await page.waitForSelector('#live-caption .caption-gap:visible');
   assert.ok((await el('.caption-text').textContent()).endsWith('תצפית בחלל'));
   assert.equal(await top(),y,'draft size and interruptions do not move saved excerpts');
@@ -251,6 +256,10 @@ async function captions(browser,pageFor,dir){
   assert.ok(await el('dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
   assert.ok(await el('#transport').evaluate(d=>d.getBoundingClientRect().bottom<innerHeight));
   await page.screenshot({path:path.join(dir,'draft-caption-en.png')});
+  await reply('',true);
+  await page.waitForFunction(()=>document.querySelector('.caption-text')?.textContent.includes('Hide and reopen text to retry'));
+  assert.ok(await el('.caption-text').evaluate(n=>n.scrollHeight<=n.clientHeight+1),'retry hint fits two lines');
+  await page.screenshot({path:path.join(dir,'draft-interrupted-en.png')});
   await release(async()=>{
     await page.evaluate(()=>window.captionReply={ok:false,error:'DO_NOT_SHOW'});
     await page.waitForSelector('#live-caption',{state:'detached'});

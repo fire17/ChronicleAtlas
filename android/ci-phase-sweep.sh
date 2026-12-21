@@ -4,6 +4,7 @@ test "${GITHUB_ACTIONS:-}" = true
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 [[ "$(adb get-serialno)" == emulator-* ]]
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+case "$STUDY" in inference|decoder) ;; *) exit 1 ;; esac
 case "$MODE" in fixed|early|both) ;; *) exit 1 ;; esac
 case "$WINDOW" in 10|30|both) ;; *) exit 1 ;; esac
 timeout -k 3 60 adb install -t android/app/build/outputs/apk/debug/app-debug.apk
@@ -22,7 +23,7 @@ finish() {
 trap finish EXIT
 timeout --foreground -k 10 3850 adb shell am instrument -w \
   -e class org.chronicleatlas.app.PhaseSweepTest -e phaseSweep synthetic \
-  -e phaseWindow "$WINDOW" -e phaseMode "$MODE" \
+  -e phaseWindow "$WINDOW" -e phaseMode "$MODE" -e phaseStudy "$STUDY" \
   org.chronicleatlas.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$log"
 grep -F 'OK (1 test)' "$log"
 grep -F '"stage":"passed"' "$log"
@@ -38,7 +39,6 @@ policies = ["fixed","early"] if os.environ["MODE"] == "both" else [os.environ["M
 windows = ["10","30"] if os.environ["WINDOW"] == "both" else [os.environ["WINDOW"]]
 expected = {f"{p}-{w}" for p in policies for w in windows}
 profiles = {r["profile"]:r for r in rows if r["stage"] == "profile"}
-assert set(profiles) == expected
 print("### Android speech boundary experiment")
 print()
 print(f"One {source['mediaMs']/1000:.3f} s synthetic stream encoded on the device. "
@@ -47,6 +47,27 @@ print(f"One {source['mediaMs']/1000:.3f} s synthetic stream encoded on the devic
       f"{min(source['similarityPermille'])/1000:.3f}. Each policy receives the same AAC packets. "
       "A forced seal in silence after every cell resets the phase for the next cell.")
 print()
+if os.environ["STUDY"] == "decoder":
+    results = [r for r in rows if r["stage"] == "decoder"]
+    assert {(r["profile"],r["priorPackets"]) for r in results} == {(p,k) for p in expected for k in (0,1,2)}
+    print("| Policy | Prior packets | Active / measured | Skipped | First 20 ms | First 100 ms | After packet 1 | Relative 100 ms |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|")
+    for row in results:
+        active = row["rightActive"]
+        error = active["first100"]
+        ratio = f"{error['relativeRmsError']:.4%}" if "relativeRmsError" in error else "n/a"
+        def rms(key):
+            return f"{active[key]['rmsError']:.2f}" if active["probes"] else "n/a"
+        print(f"| {row['profile']} | {row['priorPackets']} | {active['probes']} / {row['all']['probes']} "
+              f"| {row['skipped']} | {rms('first20')} | {rms('first100')} | {rms('afterPacket')} | {ratio} |")
+    print()
+    print("No speech model was installed for this study. Each cut was decoded with zero to two prior AAC packets. "
+          "Prior PCM is discarded before scoring. Values are RMS differences in 24 kHz PCM16 samples relative "
+          "to the continuous decode. Columns use the first 20 ms, first 100 ms and the portion of the first "
+          "100 ms after sample 1,024. Active cuts require at least one of five 20 ms blocks in the next 100 ms "
+          "to reach 184 RMS. All-cut metrics and each probe are retained in the artifact.")
+    raise SystemExit(0)
+assert set(profiles) == expected
 print("| Policy | Segments | Active 20 / 100 ms | Token edits | Insert / omit / substitute | Repeated boundary words | Silent tokens | Elapsed / CPU |")
 print("|---|---:|---:|---:|---:|---:|---:|---:|")
 for p,r in profiles.items():

@@ -1,8 +1,14 @@
 name: Android phase sweep
-run-name: Identical AAC with ${{ inputs.mode }} policy at ${{ inputs.window }} second windows
+run-name: AAC ${{ inputs.study }} sweep (${{ inputs.mode }} policy, ${{ inputs.window }} profile)
 on:
   workflow_dispatch:
     inputs:
+      study:
+        description: End-to-end speech analysis or isolated AAC decoder startup
+        type: choice
+        required: true
+        default: inference
+        options: [inference,decoder]
       mode:
         description: Choose the maximum-only policy, experimental early cuts or both
         type: choice
@@ -17,13 +23,14 @@ on:
         options: ['10','30',both]
 permissions: {contents: read}
 concurrency:
-  group: phase-sweep-${{ inputs.mode }}-${{ inputs.window }}-${{ github.ref }}
+  group: phase-sweep-${{ inputs.study }}-${{ inputs.mode }}-${{ inputs.window }}-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   device:
     runs-on: ubuntu-24.04
     timeout-minutes: 77
     env:
+      STUDY: ${{ inputs.study }}
       MODE: ${{ inputs.mode }}
       WINDOW: ${{ inputs.window }}
     steps:

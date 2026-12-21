@@ -184,7 +184,7 @@ class PhaseSweepTest {
             .put("wordsPerSegment",JSONArray(words.map { it.size })).put("repeatedBoundaryWords",duplicate)
     }
 
-    private fun measure(base: List<Segment>, seconds: Int, adaptive: Boolean) {
+    private fun measure(base: List<Segment>, seconds: Int, adaptive: Boolean, decoderOnly: Boolean) {
         val profile = (if (adaptive) "early" else "fixed")+"-$seconds"
         val began = now()
         val cpu = Process.getElapsedCpuTime()
@@ -194,6 +194,12 @@ class PhaseSweepTest {
         val audit = AudioIntegrity.audit(ctx,id)
         check(audit.getString("state") == "verified" && audit.getInt("gaps") == 0)
         check(audit.getLong("durationMs") == Adts.ms(source.totalFrames.toLong()))
+        if (decoderOnly) {
+            check(!Integration.enabled(ctx))
+            DecoderStudy(source,::report).measure(profile,parts)
+            Archive.delete(ctx,id)
+            return
+        }
         var peak = 0L
         var pending = 0
         var last = 0L
@@ -253,15 +259,18 @@ class PhaseSweepTest {
         try {
             screen.onActivity { host = it }
             val base = capture()
-            call("installEngine")
-            until("installation",480) {
-                val state = call("engine").getString("state")
-                check(state != "error")
-                state == "ready"
+            val decoderOnly = args.getString("phaseStudy") == "decoder"
+            if (!decoderOnly) {
+                call("installEngine")
+                until("installation",480) {
+                    val state = call("engine").getString("state")
+                    check(state != "error")
+                    state == "ready"
+                }
             }
             for (seconds in windows) {
-                if (mode != "early") measure(base,seconds,false)
-                if (mode != "fixed") measure(base,seconds,true)
+                if (mode != "early") measure(base,seconds,false,decoderOnly)
+                if (mode != "fixed") measure(base,seconds,true,decoderOnly)
             }
             report("passed",JSONObject().put("mode",mode).put("windows",JSONArray(windows)))
         } finally {
