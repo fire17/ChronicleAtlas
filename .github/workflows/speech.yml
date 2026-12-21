@@ -1,0 +1,26 @@
+name: Speaker linking
+on:
+  push:
+    paths: ['speech/**','ci/speaker_holdout.py','.github/workflows/speech.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  public:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - run: python3 -m unittest discover -s speech/tests -v
+      - run: python3 -m speech.benchmark --seed 42
+  evaluation:
+    if: github.ref == 'refs/heads/main' && github.repository == 'fire17/ChronicleAtlas'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - run: python3 -m ci.speaker_holdout | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+        env:
+          SEEDS: ${{ secrets.LINK_EVALUATION_SEEDS }}
