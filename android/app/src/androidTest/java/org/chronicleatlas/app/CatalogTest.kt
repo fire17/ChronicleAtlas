@@ -145,6 +145,7 @@ class CatalogTest {
         val us = mutableListOf<Long>()
         var bytes = 0L
         var full = 0
+        var unchanged = 0
         val cpu = Process.getElapsedCpuTime()
         val start = now
         val row = checkNotNull(Archive.read(folder(0)))
@@ -156,13 +157,16 @@ class CatalogTest {
             us.add(result.getLong("bridgeUs"))
             bytes += result.getLong("bytes")
             if (result.getBoolean("full")) full++
+            if (result.getBoolean("unchanged")) unchanged++
         }
         val wall = now-start
         fun pct(q: Double) = us.sorted()[ceil(q*us.size).toInt()-1]
         report(if (changing) "edits" else "stable",JSONObject().put("trials",us.size)
-            .put("fullResponses",full).put("totalAsciiBytes",bytes).put("wallMs",wall)
+            .put("fullResponses",full).put("unchangedResponses",unchanged).put("totalAsciiBytes",bytes).put("wallMs",wall)
             .put("processCpuMs",Process.getElapsedCpuTime()-cpu)
             .put("bridgeP50Us",pct(0.5)).put("bridgeP95Us",pct(0.95)).put("bridgeMaxUs",us.maxOrNull()))
+        check(revision.isNotEmpty() && full == 0)
+        if (changing) check(unchanged == 0) else check(unchanged > 0)
     }
 
     private fun baseline() {

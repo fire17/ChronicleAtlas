@@ -20,6 +20,7 @@ private fun File.syncDirectory() {
 }
 
 internal object Archive {
+    private val changes = SessionChanges()
     private const val DAY = 86_400_000L
     private val validId = Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
     private fun root(context: Context) = File(context.filesDir, "recordings")
@@ -58,6 +59,7 @@ internal object Archive {
         val destination = dir(context,id)
         ensureRestore(!destination.exists(), "duplicate")
         ensureRestore(staging(context,token).renameTo(destination), "storage")
+        changes.mark(id)
     }
 
     fun syncAfterImport(context: Context) = root(context).syncDirectory()
@@ -102,6 +104,7 @@ internal object Archive {
         try {
             stream.write(json.toString().toByteArray())
             atomic.finishWrite(stream)
+            if (validId.matches(folder.name)) changes.mark(folder.name)
             folder.syncDirectory()
         } catch (e: Exception) {
             atomic.failWrite(stream)
@@ -133,21 +136,42 @@ internal object Archive {
         return json
     }
 
+    private fun present(row: JSONObject): JSONObject {
+        if (row.getString("id") == Capture.id) row.put("status", Capture.status)
+        if (row.optString("origin") != "timeline") {
+            if (!row.has("segmentSeconds")) row.put("segmentSeconds", 30)
+            if (!row.has("bitrateKbps")) row.put("bitrateKbps", 48)
+        }
+        return row
+    }
+
     /** Reads only small metadata, even for multi-day sessions. */
     fun list(context: Context): JSONArray {
         val sessions = root(context).listFiles().orEmpty().asSequence()
             .filter { validId.matches(it.name) }
             .mapNotNull { read(it) }.sortedByDescending { it.optLong("startedAt") }
-        return JSONArray().apply {
-            for (row in sessions) {
-                if (row.getString("id") == Capture.id) row.put("status", Capture.status)
-                if (row.optString("origin") != "timeline") {
-                    if (!row.has("segmentSeconds")) row.put("segmentSeconds", 30)
-                    if (!row.has("bitrateKbps")) row.put("bitrateKbps", 48)
-                }
-                put(row)
-            }
+        return JSONArray().apply { for (row in sessions) put(present(row)) }
+    }
+
+    /** Legacy requests still return the complete list. Incremental polls touch only changed IDs. */
+    fun catalog(context: Context, request: JSONObject): JSONObject {
+        val plan = changes.plan(request.opt("since") as? String,request.opt("refresh") == true,
+            Capture.id,Capture.status)
+        val result = JSONObject().put("ok",true).put("revision",plan.revision)
+        val ids = plan.ids ?: return result.put("sessions",list(context))
+        if (ids.isEmpty()) return result.put("unchanged",true)
+        val updated = JSONArray()
+        val removed = JSONArray()
+        for (id in ids) {
+            val row = read(dir(context,id))
+            if (row == null) removed.put(id) else updated.put(present(row))
         }
+        return result.put("changes",updated).put("removed",removed)
+    }
+
+    fun dropEmpty(context: Context, id: String) {
+        check(dir(context,id).deleteRecursively())
+        changes.mark(id)
     }
 
     // Hide the session before purging. If a crash interrupts the purge, the next startup retries.
@@ -158,6 +182,7 @@ internal object Archive {
         val trash = File(root(context), ".$id.deleting")
         BackupGate.exclusive {
             check(source.renameTo(trash))
+            changes.mark(id)
             BackupGate.cancel(id)
         }
         root(context).syncDirectory()
@@ -308,7 +333,7 @@ internal class Journal(private val context: Context, private val json: JSONObjec
             Archive.write(folder, json.put("status", "completed").put("stopReason", "completed"))
             runCatching { AudioBackup.onComplete(context,json) }
                 .onFailure { Capture.error("Audio saved. Retry folder backup in settings.") }
-        } else folder.deleteRecursively()
+        } else Archive.dropEmpty(context,id)
     }
 
     fun routeChanged() {

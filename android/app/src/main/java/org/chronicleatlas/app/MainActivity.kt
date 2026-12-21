@@ -228,7 +228,7 @@ class MainActivity : Activity() {
             val ok = JSONObject().put("ok", true)
             when (action) {
                 "state" -> return state()
-                "list" -> return ok.put("sessions", Archive.list(applicationContext))
+                "list" -> return Archive.catalog(applicationContext,request)
                 "start" -> {
                     if (!visible) return fail(getString(R.string.background_error))
                     if (request.opt("consent") != true) return fail("Recording consent is required")
