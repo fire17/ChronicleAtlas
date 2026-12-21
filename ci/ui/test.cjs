@@ -1106,6 +1106,7 @@ async function nativeBridge(browser){
       for(const r of results)if(r.status==='rejected')problems.push(r.reason.stack);
     });
     await hebrewBridge(browser);
+    await require('./finder.cjs')(browser,pageFor,dir);
     await require('./catalog.cjs')(browser,pageFor,dir);
     await require('./citations.cjs')(browser,pageFor,dir);
     await require('./portable.cjs')(browser);

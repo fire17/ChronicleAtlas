@@ -71,6 +71,11 @@ const demoChanges=new Map();
 const audits=new Map();
 let reviewRow=null;
 const modal=$('#modal');
+const finder=native&&window.createArchiveSearch?window.createArchiveSearch({
+  modal,call,t,esc,icon,popup,displayDate,clock,withMs:value=>withMs(value),
+  session:id=>sessions.find(s=>s.id===id),
+  jump:row=>{discardReplay();returnPoint=null;source='device';jumpToSource(row)}
+}):null;
 const names=native&&window.createSessionNames?window.createSessionNames({
   call,modal,t,esc,icon,displayDate,clock,popup,close,toast,refresh
 }):null;
@@ -558,6 +563,7 @@ function jumpToSource(row){
   if(el){el.focus({preventScroll:true});el.scrollIntoView({block:'center'})}
 }
 function changeSource(next){
+  finder?.forget();
   discardReplay();returnPoint=null;pinnedExcerpt=null;
   source=next;scale=2;clearFilters();cumulative=false;liveFollow=false;
   focus=source==='demo'?sample.pivot:source==='file'?imported.at(-1)?.startedAt||Date.now():Date.now();page='map';render();
@@ -682,7 +688,12 @@ function archiveIndex(){
       '<bdi>'+(start+1)+'–'+end+' / '+list.length+'</bdi>'+button('nextIndex',t('הבא','Next'),'soft',end<list.length?'':'disabled')+'</div>':'');
 }
 const hebrewActive=()=>engine.state==='ready'&&engine.hebrewState==='ready'&&engine.hebrewEnabled===true;
+function waitingForAnalysis(){
+  return t('כדי להתחיל תמלול אוטומטי במהלך ההקלטה, השהו והמשיכו. ניתן לתמלל שמע קודם דרך ניהול ההקלטה.',
+    'Pause and resume to start automatic transcription during recording. Process earlier audio from Manage recording.');
+}
 function processing(){
+  if(state.analysisWaitingForResume===true)return t('תמלול מההמשך הבא','Transcription on resume');
   if(engine.state==='ready')return (hebrewActive()?t('עברית בלבד','Hebrew only')+' · ':'')+t('מקטעים בתור לתמלול','Segments queued')+' · '+Number(engine.pending||0);
   if(engine.state==='loading')return t('המודלים בהכנה','Preparing models');
   if(engine.state==='error')return t('התמלול דורש בדיקה','Check speech settings');
@@ -1104,6 +1115,7 @@ function evidence(row,index){
     (row.overlap?'<span class="tag warn">'+t('חפיפה','Overlap')+'</span>':'')+
     fallbackLabel(row)+
     (source==='device'&&session&&!recording()?tool('listen','play',t('האזנה למקור','Play source'),'tiny','data-index="'+index+'"'):'')+'</div>'+
+    (pinned&&finder?.returnable()?button('returnFind',icon('search')+t('חזרה לתוצאות החיפוש','Back to results'),'link'):'')+
     sourceLine(row)+
     (typeof row.originalText==='string'&&row.originalText!==row.text?
       '<details class="raw compare"><summary>'+t('השוואה לתמלול הראשוני','Compare original transcript')+'</summary>'+
@@ -1215,7 +1227,10 @@ function library(){
   const privateOnly=!native;
   const actions='<div class="actions">'+(catalogRevision?tool('refreshLibrary','reset',t('רענון מהאחסון','Refresh from storage')):'')+
     button('record',icon('mic')+t('הקלטה חדשה','New recording'),'primary')+'</div>';
-  return heading(t('ארכיון','Library'),native?actions:'')+(restore?.panel()||'')+
+  return heading(t('ארכיון','Library'),native?actions:'')+
+    (finder?button('findArchive',icon('search')+'<span><strong>'+t('חיפוש בהקלטות','Search recordings')+'</strong><small>'+
+      t('לפי יום, נושא או מילים מהשיחה','By day, topic or words from the conversation')+'</small></span>'+icon(english?'next':'back'),'find-launch'):'')+
+    (restore?.panel()||'')+
     (privateOnly?'<div class="panel"><h2>'+t('תצוגה בדפדפן','Browser preview')+'</h2><p>'+t('הקלטה זמינה באפליקציית Android. אפשר לפתוח קובץ JSONL זמנית בדפדפן.','Recording is available in the Android app. Open a JSONL file temporarily in this browser.')+'</p>'+
       button('import',icon('download')+t('פתיחת JSONL','Open JSONL'),'primary')+'</div>':'')+
     (!sessions.length&&native?'<p class="empty">'+t('כאן יופיעו ההקלטות שיישמרו במכשיר.','Your on-device recordings will appear here.')+'</p>':'')+
@@ -1276,6 +1291,7 @@ function enginePanel(){
     (engine.message?' · '+esc(engine.message):'')+'</p><div class="actions">'+
     (engine.state==='absent'||engine.state==='error'?button('install',t('הורדה למכשיר','Download to phone'),'soft'):'')+
     (engine.state==='ready'||engine.state==='error'?button('remove',t('הסרת המודלים','Remove models'),'soft danger'):'')+'</div>'+
+    (state.analysisWaitingForResume===true?'<p class="hebrew-warning">'+waitingForAnalysis()+'</p>':'')+
     hebrewPanel(names)+reviewEnginePanel(names)+'</div>';
 }
 const supportsHebrew=e=>['absent','loading','ready','error'].includes(e.hebrewState);
@@ -1412,6 +1428,7 @@ function stopLocalAudio(){
 }
 function close(){
   clearRecap();
+  finder?.dismiss();
   names?.dismiss();
   if(dialogMode==='player'&&native)call('pausePlayback',{},true);
   stopLocalAudio();
@@ -1421,6 +1438,7 @@ function close(){
 }
 function popup(mode,title,html){
   clearRecap();
+  if(mode!=='archive-search')finder?.dismiss();
   if(!mode.startsWith('name-'))names?.dismiss();
   stopLocalAudio();
   if(dialogMode==='player'&&mode!=='player')call('pausePlayback',{},true);
@@ -1441,10 +1459,12 @@ function picker(){
     '<button class="primary">'+t('מעבר','Go')+'</button></form>');
 }
 function search(){
+  if(finder&&page==='library'){finder.open();return}
   popup('search',archive?t('חיפוש בקובץ המקומי','Search local snapshot'):t('חיפוש בטווח הנוכחי','Search this period'),'<form id="search"><label>'+esc(frameName())+
-    '<input id="search-input" type="search" maxlength="256" value="'+esc(query)+'" autocomplete="off" placeholder="'+t('מילים מתוך השיחה','Words from the conversation')+'"></label>'+
+    '<input id="search-input" type="search" maxlength="'+(source==='device'?200:256)+'" value="'+esc(query)+'" autocomplete="off" placeholder="'+t('מילים מתוך השיחה','Words from the conversation')+'"></label>'+
     (archive&&page!=='daily'?'<label class="check"><input id="all-time" type="checkbox" checked>'+t('חיפוש בכל התקופות','Search all dates')+'</label>':'')+
-    '<button class="primary">'+t('חיפוש','Search')+'</button></form>');
+    '<button class="primary">'+t('חיפוש','Search')+'</button></form>'+
+    (finder&&source==='device'?button('findArchive',icon('search')+t('חיפוש בכל ההקלטות','Search all recordings'),'link find-all'):''));
   $('#search-input').focus();
 }
 function filterPopup(){
@@ -1975,7 +1995,7 @@ function refreshRealtime(){
   if($('#elapsed'))$('#elapsed').textContent=duration(state.elapsedMs);
   if($('#live-saved'))$('#live-saved').textContent=duration(state.savedMs);
   if($('#processing'))$('#processing').textContent=state.muted?t('אין אות מהמיקרופון','No microphone signal'):processing();
-  if($('#queue'))$('#queue').textContent=processing();
+  if($('#queue'))$('#queue').textContent=state.analysisWaitingForResume===true?waitingForAnalysis():processing();
   if(dialogMode==='recorder'){
     syncCaption();
     $('#counter').textContent=duration(state.elapsedMs);
@@ -2065,6 +2085,7 @@ function refresh(list=false,force=false,paint=true){
   let catalog;
   if(list||changed){
     catalog=refreshCatalog(force);
+    if(!catalog.error)finder?.catalog();
     const r=call('engine',{},true);if(r.ok)engine=r;
     if(force&&catalog.error)toast(t('לא ניתן לרענן את הארכיון.','Could not refresh the library.'));
     if(!catalog.error&&recap&&!recap.live&&!sessions.some(s=>s.id===recap.id))close();
@@ -2124,6 +2145,7 @@ async function importFile(f){
   }catch{toast(t('קובץ JSONL לא תקין או גדול מ־8 MB','Invalid JSONL or file larger than 8 MB'))}
 }
 function go(next){
+  finder?.forget();
   if(next!==page||returnPoint){discardReplay();returnPoint=null;pinnedExcerpt=null}
   if(page==='daily'&&page!==next)decision='';
   close();page=next;indexPage=0;
@@ -2297,6 +2319,8 @@ function click(target){
     case 'project':project=value;break;
     case 'clear':close();clearFilters();break;
     case 'search':search();return;
+    case 'findArchive':finder?.open({q:$('#search-input')?.value||''});return;
+    case 'returnFind':finder?.restore();return;
     case 'clearSearch':query='';break;
     case 'clearProject':project='';if(modal.open)close();break;
     case 'clearSpeaker':speaker='';break;
@@ -2419,7 +2443,9 @@ function click(target){
       ask(t('כיבוי גיבוי','Disable backup'),t('התור יבוטל והגישה לתיקייה תוסר. עותקים קיימים וקבצים חלקיים עשויים להישאר אצל הספק.','This cancels queued copies and releases folder access. Existing copies and partial files may remain with the provider.'),t('כיבוי','Disable'),'disableBackup',true);
       return;
     case 'disableBackup':case 'retryBackup':close();call(action);refreshBackup();return;
-    case 'install':ask(t('התקנת מודלים','Install models'),t('הורדה מ־<bdi>GitHub</bdi> ומ־<bdi>Hugging Face</bdi>, כ־<bdi dir="ltr">191 MB</bdi>.','Download about 191 MB from GitHub and Hugging Face.'),t('הורדה','Download'),'installEngine');return;
+    case 'install':ask(t('התקנת מודלים','Install models'),t('הורדה מ־<bdi>GitHub</bdi> ומ־<bdi>Hugging Face</bdi>, כ־<bdi dir="ltr">191 MB</bdi>.','Download about 191 MB from GitHub and Hugging Face.')+
+      (state.status==='recording'?' '+waitingForAnalysis():state.status==='paused'?' '+t('התמלול האוטומטי יתחיל לאחר חידוש ההקלטה.','Automatic transcription starts when recording resumes.'):''),
+      t('הורדה','Download'),'installEngine');return;
     case 'remove':ask(t('הסרת מודלים','Remove models'),t('תמלול נוסף ידרוש הורדה מחדש.','More processing will require another download.')+
       (supportsHebrew(engine)&&engine.hebrewState!=='absent'?' '+t('גם חבילת העברית תוסר.','The Hebrew pack will also be removed.'):'')+
       (engine.reviewAvailable===true&&engine.reviewState!=='absent'?' '+t('גם חבילת בדיקת הקולות תוסר.','The speaker review pack will also be removed.'):''),
@@ -2502,7 +2528,7 @@ document.addEventListener('input',e=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseReplay()});
 document.addEventListener('keydown',e=>{
   if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey)return;
-  if(!modal.open&&e.key==='Escape'&&(returnPoint||replay)){e.preventDefault();window.atlasBack();return}
+  if(!modal.open&&e.key==='Escape'&&(returnPoint||replay||finder?.returnable())){e.preventDefault();window.atlasBack();return}
   if(replay?.history&&e.target.matches('.history-track')){
     const seek={ArrowLeft:'prev',ArrowRight:'next',Home:'first',End:'last'}[e.key];
     if(seek){e.preventDefault();seekLane(e.target,seek);return}
@@ -2638,6 +2664,7 @@ for(const type of ['pointerup','pointercancel','lostpointercapture'])document.ad
 window.atlasBack=()=>{
   if(modal.open&&returnWord){resumeWord();return true}
   if(modal.open){close();return true}
+  if(finder?.returnable()){finder.restore();return true}
   if(returnPoint){restoreReplay();return true}
   if(replay){discardReplay();render();return true}
   if(page!=='map'){go('map');return true}
@@ -2677,11 +2704,13 @@ if(native){
   },5000);
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){
+      finder?.forget();
+      if(finder?.active())close();
       if(recap?.live)clearRecap();
       else if(recap)close();
     }else{refresh(true);render();restore?.update()}
   });
-  window.addEventListener('pagehide',()=>{if(recap?.live)clearRecap()});
+  window.addEventListener('pagehide',()=>{finder?.forget();if(finder?.active())close();if(recap?.live)clearRecap()});
 }
 if(archive)window.addEventListener('hashchange',openAnchor);
 if(!archive||!openAnchor())render();
