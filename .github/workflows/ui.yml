@@ -28,6 +28,7 @@ jobs:
           node ci/ui/voice-map.cjs
           node ci/ui/annotate.cjs
           node ci/ui/overlaps.cjs
+          node ci/ui/connections.cjs
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: {name: 'interface-screens', path: web-previews, retention-days: 3}
