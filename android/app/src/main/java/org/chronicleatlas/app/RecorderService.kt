@@ -1,0 +1,285 @@
+package org.chronicleatlas.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
+import org.json.JSONObject
+import java.lang.ref.WeakReference
+import kotlin.concurrent.thread
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+/** Process-local controls. The microphone stays owned by just one service thread. */
+internal object Capture {
+    const val RESERVE_BYTES = 64L * 1024 * 1024
+    @Volatile var screen = WeakReference<MainActivity>(null)
+    @Volatile var status = "idle"
+    @Volatile var id: String? = null
+    @Volatile var startedAt = 0L
+    @Volatile var elapsedMs = 0L
+    @Volatile var savedMs = 0L
+    @Volatile var level = 0.0
+    @Volatile var muted = false
+    @Volatile var pauseRequested = false
+    private val signal = Object()
+    val stopping get() = status == "stopping"
+
+    fun changed() = screen.get()?.emit(JSONObject().put("type", "changed"))
+    fun error(message: String) = screen.get()?.emit(JSONObject().put("type", "error").put("error", message))
+
+    fun begin(): Boolean = synchronized(signal) {
+        if (status != "idle") return false
+        status = "starting"
+        true
+    }
+    fun reset() = synchronized(signal) {
+        id = null
+        startedAt = 0
+        elapsedMs = 0
+        savedMs = 0
+        level = 0.0
+        muted = false
+        pauseRequested = false
+        status = "idle"
+        signal.notifyAll()
+        changed()
+    }
+    fun command(action: String): Boolean = synchronized(signal) {
+        if (stopping || status == "idle") return false
+        when (action) {
+            "pause" -> if (status == "recording") pauseRequested = true else return false
+            "resume" -> if (status == "paused") pauseRequested = false else return false
+            "stop" -> status = "stopping"
+            else -> return false
+        }
+        signal.notifyAll()
+        true
+    }
+    fun transition(next: String) = synchronized(signal) {
+        if (!stopping) status = next
+        changed()
+    }
+    fun waitForResume() = synchronized(signal) {
+        while (pauseRequested && !stopping) signal.wait()
+    }
+}
+
+class RecorderService : Service() {
+    private val main = Handler(Looper.getMainLooper())
+    private var started = false
+    private val notifications get() = getSystemService(NotificationManager::class.java)!!
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action != "start") {
+            if (started && intent?.getStringExtra("id") == Capture.id) {
+                Capture.command(intent?.action.orEmpty())
+            } else if (!started) stopSelf()
+            return START_NOT_STICKY
+        }
+        if (started) return START_NOT_STICKY
+        if (Capture.status != "starting") {
+            stopSelf()
+            if (Capture.stopping) Capture.reset()
+            return START_NOT_STICKY
+        }
+        started = true
+        try {
+            notifications.createNotificationChannel(NotificationChannel(
+                "capture", getString(R.string.channel), NotificationManager.IMPORTANCE_LOW
+            ))
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else startForeground(1, notification())
+            thread(name = "atlas-mic", block = ::capture)
+        } catch (_: Exception) {
+            finishCapture(getString(R.string.interrupted))
+        }
+        return START_NOT_STICKY // never start or restart a microphone automatically
+    }
+
+    private fun notification(): Notification {
+        fun action(command: String, label: Int): Notification.Action {
+            val intent = Intent(this, RecorderService::class.java).setAction(command)
+                .putExtra("id", Capture.id)
+            val button = PendingIntent.getService(this, label, intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            return Notification.Action.Builder(null, getString(label), button).build()
+        }
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val paused = Capture.status == "paused"
+        val notification = Notification.Builder(this, "capture")
+            .setSmallIcon(R.drawable.ic_mic).setContentIntent(open)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(when {
+                paused -> R.string.paused
+                Capture.muted -> R.string.muted
+                else -> R.string.recording
+            }))
+            .setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setWhen(System.currentTimeMillis() - Capture.elapsedMs).setUsesChronometer(!paused)
+        if (Build.VERSION.SDK_INT >= 31) {
+            notification.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        if (Capture.status == "recording") notification.addAction(action("pause", R.string.pause))
+        if (paused) notification.addAction(action("resume", R.string.resume))
+        return notification.addAction(action("stop", R.string.stop)).build()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun updateNotification() {
+        main.post { if (started) runCatching { notifications.notify(1, notification()) } }
+    }
+
+    private fun finishCapture(error: String?) {
+        started = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        Capture.reset()
+        if (error != null) Capture.error(error)
+    }
+
+    private fun capture() {
+        var error: String? = null
+        var journal: Journal? = null
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            if (filesDir.usableSpace < Capture.RESERVE_BYTES) throw LowStorage()
+            val row = Archive.new(this)
+            Capture.startedAt = row.getLong("startedAt")
+            journal = Journal(this, row)
+            while (!Capture.stopping) {
+                encode(journal)
+                journal.seal()
+                Capture.level = 0.0
+                Capture.muted = false
+                if (!Capture.stopping) {
+                    Capture.transition("paused")
+                    updateNotification()
+                    Capture.waitForResume()
+                }
+            }
+            journal.finish()
+        } catch (ex: Exception) {
+            journal?.abandon()
+            Capture.command("stop")
+            error = getString(if (ex is LowStorage) R.string.low_storage else R.string.interrupted)
+            Capture.id = null
+            runCatching { Archive.maintain(applicationContext) }
+        } finally {
+            main.post { finishCapture(error) }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun encode(journal: Journal) {
+        check(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        val recorder = InputFactory.open()
+        try {
+            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            try {
+                val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, Adts.RATE, 1)
+                format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                format.setInteger(MediaFormat.KEY_BIT_RATE, Adts.BITRATE)
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                codec.start()
+                if (Capture.stopping) return
+                recorder.start()
+                Capture.transition("recording")
+                updateNotification()
+                pump(journal, recorder, codec)
+            } finally {
+                runCatching { codec.stop() }
+                codec.release()
+            }
+        } finally {
+            runCatching { recorder.stop() }
+            recorder.release()
+        }
+    }
+
+    private fun pump(journal: Journal, recorder: AudioInput, codec: MediaCodec) {
+        val firstFrame = journal.frames
+        val epoch = System.currentTimeMillis()
+        val frame = ByteArray(8191)
+        val info = MediaCodec.BufferInfo()
+        var samples = 0L
+        var lastSignal = 0L
+        var eos = false
+        var lastProgress = SystemClock.elapsedRealtime()
+        while (true) {
+            if (!eos) {
+                val input = codec.dequeueInputBuffer(10_000)
+                if (input >= 0) {
+                    val buffer = checkNotNull(codec.getInputBuffer(input))
+                    buffer.clear()
+                    val pts = samples * 1_000_000 / Adts.RATE
+                    if (Capture.stopping || Capture.pauseRequested) {
+                        recorder.stop()
+                        codec.queueInputBuffer(input, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        eos = true
+                    } else {
+                        // AudioRecord writes a direct buffer from byte zero without moving its position.
+                        val count = recorder.read(buffer, minOf(buffer.capacity(), Adts.SAMPLES * 2))
+                        check(count > 0 && count % 2 == 0)
+                        var peak = 0
+                        buffer.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        for (i in 0 until count step 2) peak = maxOf(peak, abs(buffer.getShort(i).toInt()))
+                        Capture.level = sqrt(peak / 32768.0)
+                        if (peak > 0) lastSignal = samples
+                        val muted = (samples - lastSignal) >= 10L * Adts.RATE
+                        if (muted != Capture.muted) {
+                            Capture.muted = muted
+                            if (muted) Capture.error(getString(R.string.muted))
+                            updateNotification()
+                        }
+                        codec.queueInputBuffer(input, 0, count, pts, 0)
+                        samples += count / 2
+                    }
+                }
+            }
+            while (true) {
+                val output = codec.dequeueOutputBuffer(info, if (eos) 10_000L else 0L)
+                if (output < 0) break
+                try {
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
+                        val data = checkNotNull(codec.getOutputBuffer(output))
+                        Adts.header(frame, info.size)
+                        data.position(info.offset)
+                        data.get(frame, Adts.HEADER, info.size)
+                        val wall = epoch + Adts.ms(journal.frames - firstFrame)
+                        journal.append(frame, Adts.HEADER + info.size, wall)
+                        lastProgress = SystemClock.elapsedRealtime()
+                    }
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return
+                } finally {
+                    codec.releaseOutputBuffer(output, false)
+                }
+            }
+            check(SystemClock.elapsedRealtime() - lastProgress < 8_000)
+        }
+    }
+
+    override fun onDestroy() {
+        if (started) Capture.command("stop")
+        super.onDestroy()
+    }
+}

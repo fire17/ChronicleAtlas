@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name" translatable="false">Chronicle Atlas</string>
+    <style name="AtlasTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#121510</item>
+        <item name="android:statusBarColor">#121510</item>
+        <item name="android:navigationBarColor">#121510</item>
+        <item name="android:colorAccent">#DDD2A1</item>
+    </style>
+    <string name="channel">Recording controls</string>
+    <string name="recording">Recording the microphone</string>
+    <string name="paused">Recording paused</string>
+    <string name="pause">Pause</string>
+    <string name="stop">Stop</string>
+    <string name="resume">Resume</string>
+    <string name="permission">Microphone access is required. Allow it in the app settings, then try again.</string>
+    <string name="interrupted">Recording stopped unexpectedly. Saved audio is in the library.</string>
+    <string name="muted">Microphone may be muted. Check audio input.</string>
+    <string name="low_storage">Recording stopped to avoid filling up storage.</string>
+    <string name="play_error">Could not play this recording.</string>
+    <string name="export_error">Export was interrupted. The local recording is still available.</string>
+    <string name="background_error">Open the app before starting a recording.</string>
+</resources>

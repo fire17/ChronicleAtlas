@@ -1,0 +1,301 @@
+package org.chronicleatlas.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowInsets
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequest
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+private const val HOME = "https://appassets.androidplatform.net/index.html"
+private const val MIC = 1400
+private const val EXPORT = 1401
+private val archiveTasks = Executors.newSingleThreadExecutor()
+
+// No network fallthrough, even for missing assets. No other HTML documents, frames or scripts.
+private class Assets(private val context: Context) : WebViewClient() {
+    private val accept = Regex("/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\\.(?:css|js|svg|woff2|png)")
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+        val uri = request.url
+        val path = uri.encodedPath.orEmpty()
+        val allowed = request.method == "GET" && uri.scheme == "https" &&
+            uri.encodedAuthority == "appassets.androidplatform.net" &&
+            if (request.isForMainFrame) uri.toString() == HOME else accept.matches(path)
+        if (allowed) {
+            val stream = runCatching { context.assets.open(path.removePrefix("/")) }.getOrNull()
+            if (stream != null) {
+                val mime = when (path.substringAfterLast(".")) {
+                    "css" -> "text/css"
+                    "js" -> "application/javascript"
+                    "woff2" -> "font/woff2"
+                    "svg" -> "image/svg+xml"
+                    "png" -> "image/png"
+                    else -> "text/html"
+                }
+                val headers = mapOf(
+                    "Content-Security-Policy" to "default-src 'none'; script-src 'self'; " +
+                        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; " +
+                        "frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                    "X-Content-Type-Options" to "nosniff",
+                    "Cache-Control" to "no-store"
+                )
+                return WebResourceResponse(mime, "utf-8", 200, "OK", headers, stream)
+            }
+        }
+        return WebResourceResponse("text/plain", "utf-8", 403, "Denied", emptyMap(), ByteArrayInputStream(byteArrayOf()))
+    }
+}
+
+class MainActivity : Activity() {
+    private lateinit var web: WebView
+    private lateinit var playback: Playback
+    @Volatile private var visible = false
+    @Volatile private var permissionPending = false
+    @Volatile private var exportId: String? = null
+    private var ready = false
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        web = WebView(this)
+        playback = Playback(applicationContext)
+        exportId = savedInstanceState?.getString("exportId")
+        web.setBackgroundColor(Color.rgb(11, 23, 26))
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            javaScriptCanOpenWindowsAutomatically = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            setGeolocationEnabled(false)
+            cacheMode = WebSettings.LOAD_NO_CACHE
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            web.setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or
+                    WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                WindowInsets.CONSUMED
+            }
+        }
+        web.webViewClient = Assets(applicationContext)
+        web.addJavascriptInterface(Bridge(), "AtlasNative")
+        setContentView(web)
+        Capture.screen = WeakReference(this)
+        archiveTasks.execute {
+            Archive.maintain(applicationContext)
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                Integration.onStartup(applicationContext)
+                ready = true
+                web.loadUrl(HOME)
+            }
+        }
+        WorkManager.getInstance(applicationContext).enqueueUniquePeriodicWork(
+            "expire-sessions", ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequest.Builder(ExpiryWorker::class.java, 6, TimeUnit.HOURS).build()
+        )
+    }
+
+    fun emit(event: JSONObject) {
+        val value = JSONObject.quote(event.toString())
+        runOnUiThread {
+            if (!isDestroyed && ready) web.evaluateJavascript(
+                "if(typeof window.atlasEvent==='function')window.atlasEvent(JSON.parse($value))", null)
+        }
+    }
+
+    private fun state(): JSONObject = JSONObject().put("ok", true)
+        .put("status", Capture.status).put("id", Capture.id ?: JSONObject.NULL)
+        .put("startedAt", Capture.startedAt).put("elapsedMs", Capture.elapsedMs)
+        .put("savedMs", Capture.savedMs).put("level", Capture.level).put("muted", Capture.muted)
+        .put("freeBytes", filesDir.usableSpace).put("retentionDays", Archive.days(this))
+        .put("playback", playback.state())
+
+    private fun fail(reason: String) = JSONObject().put("ok", false).put("error", reason)
+
+    private inner class Bridge {
+        @JavascriptInterface
+        fun call(raw: String): String = try {
+            require(raw.length <= 256 * 1024)
+            route(JSONObject(raw)).toString()
+        } catch (_: Exception) {
+            fail("Could not complete this action").toString()
+        }
+
+        private fun route(request: JSONObject): JSONObject {
+            val action = request.getString("action")
+            val id = request.optString("id")
+            val ok = JSONObject().put("ok", true)
+            when (action) {
+                "state" -> return state()
+                "list" -> return ok.put("sessions", Archive.list(applicationContext))
+                "start" -> {
+                    if (!visible) return fail(getString(R.string.background_error))
+                    if (request.opt("consent") != true) return fail("Recording consent is required")
+                    if (permissionPending || Capture.status != "idle") return fail("Already recording")
+                    if (filesDir.usableSpace < Capture.RESERVE_BYTES) return fail(getString(R.string.low_storage))
+                    playback.pause(clear = true)
+                    permissionPending = true
+                    runOnUiThread { requestMicrophone() }
+                }
+                "pause", "resume", "stop" -> {
+                    if (!Capture.command(action)) return fail("Recording state has changed")
+                }
+                "play" -> {
+                    if (!visible || permissionPending) return fail("Playback unavailable")
+                    playback.play(id, request.optLong("offsetMs"))
+                }
+                "pausePlayback" -> playback.pause()
+                "settings" -> Archive.setDays(applicationContext, request.getInt("retentionDays"))
+                "delete", "export" -> {
+                    if (!visible || id == Capture.id || !Archive.dir(applicationContext, id).isDirectory)
+                        return fail("Recording unavailable")
+                    if (exportId != null) return fail("Export already in progress")
+                    if (action == "delete") {
+                        if (playback.id == id) playback.pause(clear = true)
+                        Archive.delete(applicationContext, id)
+                        Capture.changed()
+                    } else {
+                        exportId = id
+                        runOnUiThread { chooseDestination(id) }
+                    }
+                }
+                else -> return Integration.call(this@MainActivity, request) ?: fail("Unknown action")
+            }
+            return ok
+        }
+    }
+
+    private fun requestMicrophone() {
+        if (!visible || isDestroyed) {
+            permissionPending = false
+            return
+        }
+        val permissions = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+        val requested = permissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (requested.isNotEmpty()) requestPermissions(requested.toTypedArray(), MIC)
+        else startRecording()
+    }
+
+    private fun startRecording() {
+        permissionPending = false
+        if (!visible) {
+            Capture.error(getString(R.string.background_error))
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Capture.error(getString(R.string.permission))
+            return
+        }
+        if (!Capture.begin()) return
+        try {
+            startForegroundService(Intent(this, RecorderService::class.java).setAction("start"))
+            Capture.changed()
+        } catch (_: Exception) {
+            Capture.reset()
+            Capture.error(getString(R.string.interrupted))
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == MIC && permissionPending) startRecording()
+    }
+
+    private fun chooseDestination(id: String) {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/aac")
+                .putExtra(Intent.EXTRA_TITLE, "Chronicle-$id.aac"), EXPORT)
+        } catch (_: Exception) {
+            exportId = null
+            Capture.error(getString(R.string.export_error))
+        }
+    }
+
+    private fun export(id: String, uri: Uri) {
+        archiveTasks.execute {
+            try {
+                val segments = Archive.segments(applicationContext, id)
+                check(segments.isNotEmpty() && uri.scheme == "content")
+                checkNotNull(contentResolver.openOutputStream(uri, "w")).buffered().use { output ->
+                    for (segment in segments) segment.file.inputStream().use { it.copyTo(output) }
+                }
+                emit(JSONObject().put("type", "exported").put("id", id))
+            } catch (_: Exception) {
+                Capture.error(getString(R.string.export_error))
+            } finally {
+                exportId = null
+            }
+        }
+    }
+
+    @Deprecated("Platform activity result callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == EXPORT) {
+            val uri = data?.data
+            val id = exportId
+            if (resultCode == RESULT_OK && uri != null && id != null) export(id, uri)
+            else exportId = null
+        } else if (!Integration.onActivityResult(this, requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("exportId", exportId)
+    }
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        web.onResume()
+    }
+    override fun onStop() {
+        visible = false
+        playback.pause()
+        web.onPause()
+        super.onStop()
+    }
+    override fun onDestroy() {
+        ready = false
+        if (Capture.screen.get() === this) Capture.screen.clear()
+        playback.release()
+        web.removeJavascriptInterface("AtlasNative")
+        web.destroy()
+        super.onDestroy()
+    }
+}
+
+class ExpiryWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+    override fun doWork(): Result {
+        Archive.maintain(applicationContext)
+        return Result.success()
+    }
+}

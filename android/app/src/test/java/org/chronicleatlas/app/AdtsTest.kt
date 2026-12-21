@@ -1,0 +1,90 @@
+package org.chronicleatlas.app
+
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import kotlin.random.Random
+
+class AdtsTest {
+    @get:Rule val temp = TemporaryFolder()
+    private fun frame(payload: Int = 255) = ByteArray(Adts.HEADER + payload) { 12 }.also {
+        Adts.header(it, payload)
+    }
+
+    @Test fun goldenHeaderAndLengthLimits() {
+        // ISO/IEC 13818-7 variable header for a 262 byte access unit, VBR.
+        assertArrayEquals(byteArrayOf(-1, -15, 0x58, 0x40, 0x20, 0xdf.toByte(), 0xfc.toByte()),
+            frame().copyOfRange(0, 7))
+        for (payload in 1..8184) {
+            val bytes = frame(payload)
+            assertEquals(payload + 7, Adts.size(bytes, 0))
+            assertEquals(0, Adts.size(bytes, 0, bytes.size - 1))
+        }
+        assertThrows(IllegalArgumentException::class.java) { frame(0) }
+        assertThrows(IllegalArgumentException::class.java) { frame(8185) }
+    }
+
+    @Test fun everyPossibleByteCutPreservesExactlyTheCompleteFrames() {
+        val sizes = listOf(11, 8, 300, 257, 898)
+        val bytes = sizes.fold(byteArrayOf()) { stream, size -> stream + frame(size - Adts.HEADER) }
+        val ends = sizes.runningFold(0, Int::plus)
+        for (cut in 0..bytes.size) {
+            val scan = Adts.scan(bytes.copyOf(cut))
+            assertEquals(ends.count { it <= cut } - 1, scan.frames.toInt())
+            assertEquals(ends.last { it <= cut }, scan.bytes)
+        }
+    }
+
+    @Test fun corruptHeaderCannotMakeScannerResynchronizeInsidePayload() {
+        val damaged = frame()
+        damaged[0] = 0
+        val bytes = frame() + damaged + frame()
+        assertEquals(Adts.Scan(1, frame().size), Adts.scan(bytes))
+        val random = Random(4217)
+        repeat(400) {
+            val trial = random.nextBytes(500)
+            val found = Adts.scan(trial)
+            assertTrue(found.bytes in 0..trial.size)
+        }
+    }
+
+    @Test fun lastPartialFrameRepairsIdempotently() {
+        val file = temp.newFile("zero.part")
+        val valid = frame() + frame(84)
+        file.writeBytes(valid + frame().copyOf(27))
+        repeat(2) {
+            assertEquals(Adts.Scan(2, valid.size), Adts.inspect(file, repair = true))
+            assertArrayEquals(valid, file.readBytes())
+        }
+    }
+
+    @Test fun wallClockGapsDoNotStretchMediaOffsets() {
+        val folder = temp.newFolder()
+        File(folder, "0000000000000003_1750000010000.aac").writeBytes(frame())
+        File(folder, "0000000000000000_1750000000000.aac").writeBytes(frame() + frame() + frame())
+        File(folder, "0000000000000004_1750000020000.part").writeBytes(frame())
+        val segments = Segment.read(folder)
+        assertEquals(2, segments.size)
+        assertEquals(10_000L, segments.last().startedAt - segments.first().startedAt)
+        assertEquals(128L, segments.last().offsetMs)
+        assertEquals(170L, segments.sumOf { it.durationMs })
+    }
+
+    @Test fun longSessionsStayOnOneClock() {
+        val hours = listOf(1, 10, 24, 24 * 365)
+        for (h in hours) {
+            val goal = 3_600_000L * h
+            val frames = Adts.frameAt(goal)
+            assertTrue(goal - Adts.ms(frames) in 0L..43L)
+            assertEquals((frames / 3) * 128L + (frames % 3) * 128 / 3, Adts.ms(frames))
+        }
+        var total = 0L
+        repeat(3000) { i ->
+            val start = i.toLong() * Adts.SEGMENT_FRAMES
+            total += Segment(File("unused"), start, Adts.SEGMENT_FRAMES.toLong(), 0).durationMs
+        }
+        assertEquals(Adts.ms(3000L * Adts.SEGMENT_FRAMES), total)
+    }
+}

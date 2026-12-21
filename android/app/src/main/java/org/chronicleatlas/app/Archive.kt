@@ -1,0 +1,193 @@
+package org.chronicleatlas.app
+
+import android.content.Context
+import android.util.AtomicFile
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+
+internal object Archive {
+    private const val DAY = 86_400_000L
+    private val validId = Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
+    private fun root(context: Context) = File(context.filesDir, "recordings")
+    fun dir(context: Context, id: String): File {
+        require(validId.matches(id))
+        return File(root(context), id)
+    }
+    fun segments(context: Context, id: String): List<Segment> = Segment.read(dir(context, id))
+    fun days(context: Context) = context.getSharedPreferences("archive", 0).getInt("days", 0)
+    fun setDays(context: Context, days: Int) {
+        require(days in setOf(0, 1, 7, 30, 90))
+        check(context.getSharedPreferences("archive", 0).edit().putInt("days", days).commit())
+    }
+
+    private fun meta(folder: File) = AtomicFile(File(folder, "session.json"))
+
+    @Synchronized
+    fun write(folder: File, json: JSONObject) {
+        val atomic = meta(folder)
+        val stream = atomic.startWrite()
+        try {
+            stream.write(json.toString().toByteArray())
+            atomic.finishWrite(stream)
+        } catch (e: Exception) {
+            atomic.failWrite(stream)
+            throw e
+        }
+    }
+
+    @Synchronized
+    private fun read(folder: File): JSONObject? = runCatching {
+        JSONObject(meta(folder).readFully().toString(Charsets.UTF_8))
+    }.getOrNull()
+
+    @Synchronized
+    fun new(context: Context): JSONObject {
+        val id = UUID.randomUUID().toString()
+        val folder = dir(context, id)
+        check(folder.mkdirs())
+        val json = JSONObject().put("id", id).put("startedAt", System.currentTimeMillis())
+            .put("durationMs", 0L).put("segments", 0).put("retentionDays", days(context))
+            .put("bytes", 0L).put("status", "recording").put("recovered", false)
+        write(folder, json)
+        Capture.id = id
+        return json
+    }
+
+    /** Reads only small metadata, even for multi-day sessions. */
+    fun list(context: Context): JSONArray {
+        val sessions = root(context).listFiles().orEmpty().asSequence()
+            .filter { validId.matches(it.name) }
+            .mapNotNull { read(it) }.sortedByDescending { it.optLong("startedAt") }
+        return JSONArray().apply {
+            for (row in sessions) {
+                if (row.getString("id") == Capture.id) row.put("status", Capture.status)
+                put(row)
+            }
+        }
+    }
+
+    // Hide the session before purging. If a crash interrupts the purge, the next startup retries.
+    @Synchronized
+    fun delete(context: Context, id: String) {
+        val source = dir(context, id)
+        check(id != Capture.id && source.isDirectory)
+        val trash = File(root(context), ".$id.deleting")
+        check(source.renameTo(trash))
+        finishDelete(context, id, trash)
+    }
+
+    private fun finishDelete(context: Context, id: String, trash: File) {
+        Integration.onDelete(context, id)
+        check(trash.deleteRecursively())
+    }
+
+    /** Run before starting capture in a new process, then periodically to enforce audio expiry. */
+    @Synchronized
+    fun maintain(context: Context) {
+        root(context).listFiles().orEmpty().forEach { folder ->
+            val id = folder.name
+            if (id == Capture.id) return@forEach
+            runCatching {
+                if (id.startsWith(".") && id.endsWith(".deleting")) {
+                    val old = id.removePrefix(".").removeSuffix(".deleting")
+                    if (validId.matches(old)) finishDelete(context, old, folder)
+                    return@runCatching
+                }
+                if (!validId.matches(id) || !folder.isDirectory) return@runCatching
+                val record = read(folder) ?: JSONObject().put("id", id)
+                val days = record.optInt("retentionDays")
+                val started = record.optLong("startedAt")
+                if (days in 1..90 && started > 0 && System.currentTimeMillis() >= started + days * DAY) {
+                    delete(context, id)
+                    return@runCatching
+                }
+                if (record.optString("status") in setOf("completed", "interrupted")) return@runCatching
+                // A crash can happen just before or just after a rename. Both cases are recoverable.
+                folder.listFiles().orEmpty().filter { it.extension == "part" }.forEach { file ->
+                    if (Adts.inspect(file, repair = true).frames > 0) {
+                        check(file.renameTo(File(folder, file.nameWithoutExtension + ".aac")))
+                    } else check(file.delete())
+                }
+                val chunks = Segment.read(folder)
+                if (chunks.isEmpty()) {
+                    delete(context, id)
+                    return@runCatching
+                }
+                val tail = chunks.last()
+                if (started <= 0) record.put("startedAt", chunks.first().startedAt)
+                record.put("segments", chunks.size).put("durationMs", tail.offsetMs + tail.durationMs)
+                    .put("bytes", chunks.sumOf { it.file.length() })
+                    .put("status", "interrupted").put("recovered", true)
+                write(folder, record)
+                runCatching {
+                    Integration.onSegment(context, id, tail.file, tail.offsetMs, tail.durationMs, tail.startedAt)
+                }
+            }.onFailure { Capture.error(context.getString(R.string.interrupted)) }
+        }
+    }
+}
+
+/** Single writer. Progress is measured in encoded frames rather than wall clock ticks. */
+internal class Journal(private val context: Context, private val json: JSONObject) {
+    val id: String = json.getString("id")
+    private val folder = Archive.dir(context, id)
+    private var stream: FileOutputStream? = null
+    private lateinit var partial: File
+    private var start = 0L
+    private var wall = 0L
+    var frames = 0L
+        private set
+
+    fun append(frame: ByteArray, length: Int, epochMs: Long) {
+        if (stream == null) {
+            start = frames
+            wall = epochMs
+            val name = start.toString().padStart(16, '0') + "_$wall.part"
+            partial = File(folder, name)
+            check(partial.createNewFile())
+            stream = FileOutputStream(partial)
+        }
+        stream!!.write(frame, 0, length)
+        frames++
+        Capture.elapsedMs = Adts.ms(frames)
+        if (frames - start >= Adts.SEGMENT_FRAMES) seal()
+        else if ((frames - start) % Adts.SYNC_FRAMES == 0L) {
+            stream!!.fd.sync()
+            Capture.savedMs = Adts.ms(frames)
+            if (folder.usableSpace < Capture.RESERVE_BYTES) throw LowStorage()
+        }
+    }
+
+    fun seal() {
+        val output = stream ?: return
+        stream = null
+        output.use { it.fd.sync() }
+        val file = File(folder, partial.nameWithoutExtension + ".aac")
+        check(partial.renameTo(file))
+        Capture.savedMs = Adts.ms(frames)
+        json.put("bytes", json.getLong("bytes") + file.length())
+            .put("segments", json.getInt("segments") + 1).put("durationMs", Capture.savedMs)
+        Archive.write(folder, json)
+        runCatching {
+            Integration.onSegment(context, id, file, Adts.ms(start), Adts.ms(frames) - Adts.ms(start), wall)
+        }.onFailure { Capture.error("Could not queue audio analysis") }
+        Capture.changed()
+    }
+
+    fun finish() {
+        seal()
+        if (frames > 0L) Archive.write(folder, json.put("status", "completed"))
+        else folder.deleteRecursively()
+    }
+
+    fun abandon() {
+        // Never promote a torn frame on I/O failure. Recovery validates the valid prefix.
+        runCatching { stream?.close() }
+        stream = null
+    }
+}
+
+internal class LowStorage : Exception()

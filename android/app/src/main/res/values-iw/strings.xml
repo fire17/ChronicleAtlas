@@ -1,0 +1,15 @@
+<resources>
+    <string name="channel">בקרת הקלטה</string>
+    <string name="recording">המיקרופון מקליט</string>
+    <string name="paused">ההקלטה מושהית</string>
+    <string name="pause">השהיה</string>
+    <string name="stop">עצירה</string>
+    <string name="resume">המשך</string>
+    <string name="permission">נדרשת גישה למיקרופון. יש לאפשר אותה בהגדרות האפליקציה ולנסות שוב.</string>
+    <string name="interrupted">ההקלטה נעצרה במפתיע. השמע שנשמר נמצא בספרייה.</string>
+    <string name="muted">ייתכן שהמיקרופון מושתק. כדאי לבדוק את מקור השמע.</string>
+    <string name="low_storage">ההקלטה הופסקה בגלל מחסור בשטח אחסון.</string>
+    <string name="play_error">לא ניתן לנגן את ההקלטה.</string>
+    <string name="export_error">הייצוא נקטע. ההקלטה המקומית עדיין שמורה.</string>
+    <string name="background_error">יש לפתוח את האפליקציה כדי להתחיל הקלטה.</string>
+</resources>
