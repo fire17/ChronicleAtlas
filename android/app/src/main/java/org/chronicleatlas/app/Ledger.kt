@@ -21,10 +21,11 @@ internal fun evidence(session:String, start:Long, end:Long, wall:Long, speaker:S
 }
 
 /** Derived rows have a stable media key. A single commit advances queue, evidence and voice state. */
-internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db",null,4) {
+internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db",null,5) {
     init { setWriteAheadLoggingEnabled(true) }
     override fun onConfigure(db: SQLiteDatabase) { db.rawQuery("PRAGMA secure_delete=ON",null).use { it.moveToFirst() } }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion:Int, newVersion:Int) {
+        if (oldVersion<5) ReplayIndex.create(db)
         if (oldVersion<2) addHistory(db)
         if (oldVersion<4) SpeakerReview.create(db)
         if (oldVersion<3) {
@@ -55,7 +56,7 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
         db.execSQL("CREATE TABLE segments(s TEXT, pos INTEGER, name TEXT, duration INTEGER, wall INTEGER, done INTEGER DEFAULT 0, PRIMARY KEY(s,pos))")
         db.execSQL("CREATE INDEX pending ON segments(done,wall)")
         db.execSQL("CREATE TABLE evidence(s TEXT, pos INTEGER, wall INTEGER, body TEXT, payload TEXT, PRIMARY KEY(s,pos))")
-        db.execSQL("CREATE INDEX timeline ON evidence(wall)")
+        ReplayIndex.create(db)
         db.execSQL("CREATE INDEX session_time ON evidence(s,wall)")
         db.execSQL("CREATE TABLE centroid(s TEXT, n INTEGER, vector BLOB, PRIMARY KEY(s,n))")
     }
@@ -281,6 +282,7 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
         }
         exact("decision","decision")
         exact("kind","kind")
+        if (r.optString("action")=="replayIndex") return ReplayIndex.page(readableDatabase,r,joined,where,params)
         if (rollup || r.optBoolean("tally")) {
             readableDatabase.rawQuery("SELECT count(*) FROM $joined WHERE $where",params.toTypedArray()).use {
                 it.moveToFirst()

@@ -102,7 +102,7 @@ internal object Integration {
             }
             "sessionSpeakers","speakerRows","labelSpeaker" -> return db(ctx).speakerReview(request)
             "rollup" -> return db(ctx).query(request,rollup=true)
-            "query" -> return db(ctx).query(request)
+            "query","replayIndex" -> return db(ctx).query(request)
             "review" -> return db(ctx).review(request)
             "history" -> return db(ctx).history(request)
             "exportEvidence","importEvidence" -> {
