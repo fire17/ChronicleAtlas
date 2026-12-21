@@ -756,6 +756,6 @@ dialog.archive-finder{width:min(95vw,630px);max-height:92vh;overscroll-behavior:
 #review-audio .icon{min-width:44px;min-height:44px}
 #review-audio bdi{font:12px var(--mono);color:#bed0cc;text-align:center;white-space:normal}
 @media(min-height:520px){
-  #review-audio{position:sticky;top:0;z-index:1}
-  #review:has(#review-audio) :is(button,input,textarea,select){scroll-margin-block-start:120px}
+  #review-audio{position:sticky;top:-22px;z-index:1;padding-top:12px}
+  #review:has(#review-audio) :is(button,input,textarea,select,#turn-words,[role=status]){scroll-margin-block-start:120px}
 }

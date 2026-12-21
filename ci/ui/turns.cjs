@@ -44,6 +44,12 @@ module.exports=async(browser,pageFor,dir)=>{
   const mixed=()=>el('.excerpt .spoken-turn blockquote').allTextContents();
   const media=()=>page.evaluate(()=>window.calls.filter(c=>c.action==='play'||c.action==='pausePlayback'));
   const fitting=async()=>assert.ok(await el('dialog').evaluate(d=>d.clientWidth+1>=d.scrollWidth));
+  const showWords=async()=>{
+    await el('#turn-words').evaluate(e=>e.scrollIntoView({block:'start'}));
+    const overlap=await cut.evaluate(e=>document.querySelector('#review-audio').getBoundingClientRect().bottom-e.getBoundingClientRect().top);
+    assert.ok(overlap<=1,'selected word hidden under replay controls by '+overlap+'px');
+    await fitting();
+  };
   await page.evaluate(setup,phrase);
   await el('nav [data-act=transcript]').click();
   await act('review');await turn('begin').press('Enter');
@@ -75,8 +81,7 @@ module.exports=async(browser,pageFor,dir)=>{
   assert.equal((await media()).at(-1).action,'pausePlayback');
   assert.equal(await b.inputValue(),'B <img src=x>');
   await act('reviewPrev');
-  await el('#turn-words').evaluate(e=>e.scrollIntoView({block:'start'}));
-  await fitting();await page.screenshot({path:dir+'/turns-he.png'});
+  await showWords();await page.screenshot({path:dir+'/turns-he.png'});
   await page.evaluate(()=>window.stale=true);
   const count=(await media()).length;
   await act('reviewPlay');
@@ -104,9 +109,7 @@ module.exports=async(browser,pageFor,dir)=>{
   assert.match(await el('#turn-editor').textContent(),/sets the voice to unknown/);
   await turn('undo').click();
   assert.equal(await b.inputValue(),'B <img src=x>');
-  await fitting();
-  await el('#turn-words').evaluate(e=>e.scrollIntoView({block:'start'}));
-  await page.screenshot({path:dir+'/turns-en.png'});
+  await showWords();await page.screenshot({path:dir+'/turns-en.png'});
   await turn('clear').click();await save();
   assert.deepEqual((await edits()).at(-1).changes,{speakerTurns:[]});
   assert.equal(await el('.excerpt .spoken-turn').count(),0);
