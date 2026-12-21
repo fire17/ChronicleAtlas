@@ -190,6 +190,11 @@ class MainActivity : Activity() {
         .put("savedMs", Capture.savedMs).put("level", Capture.level).put("muted", Capture.muted)
         .put("freeBytes", filesDir.usableSpace).put("retentionDays", Archive.days(this))
         .put("playback", playback.state())
+        .apply {
+            val profile = Archive.profile(this@MainActivity)
+            put("bitrateKbps", profile.bitrateKbps)
+            put("segmentSeconds", profile.segmentSeconds)
+        }
 
     private fun fail(reason: String) = JSONObject().put("ok", false).put("error", reason)
 
@@ -227,7 +232,7 @@ class MainActivity : Activity() {
                     playback.play(id, request.optLong("offsetMs"))
                 }
                 "pausePlayback" -> playback.pause()
-                "settings" -> Archive.setDays(applicationContext, request.getInt("retentionDays"))
+                "settings" -> Archive.configure(applicationContext, request)
                 "delete", "export", "exportTimeline" -> {
                     if (!visible || id == Capture.id || !Archive.dir(applicationContext, id).isDirectory)
                         return fail("Recording unavailable")

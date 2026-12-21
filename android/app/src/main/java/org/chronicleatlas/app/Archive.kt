@@ -29,9 +29,31 @@ internal object Archive {
     }
     fun segments(context: Context, id: String): List<Segment> = Segment.read(dir(context, id))
     fun days(context: Context) = context.getSharedPreferences("archive", 0).getInt("days", 0)
-    fun setDays(context: Context, days: Int) {
-        require(days in setOf(0, 1, 7, 30, 90))
-        check(context.getSharedPreferences("archive", 0).edit().putInt("days", days).commit())
+    fun profile(context: Context): RecordingProfile {
+        val prefs = context.getSharedPreferences("archive", 0)
+        return RecordingProfile.restored(prefs.getInt("segmentSeconds", 30), prefs.getInt("bitrateKbps", 48))
+    }
+
+    fun setDays(context: Context, days: Int) = configure(context, JSONObject().put("retentionDays", days))
+
+    @Synchronized
+    fun configure(context: Context, request: JSONObject) {
+        fun number(key: String, fallback: Int): Int {
+            if (!request.has(key)) return fallback
+            val value = request.get(key)
+            require(value is Number && value.toDouble() == value.toInt().toDouble())
+            return value.toInt()
+        }
+        require(request.has("retentionDays") || request.has("segmentSeconds") || request.has("bitrateKbps"))
+        val retention = number("retentionDays", days(context))
+        require(retention in setOf(0, 1, 7, 30, 90))
+        val old = profile(context)
+        val next = RecordingProfile(number("segmentSeconds", old.segmentSeconds),
+            number("bitrateKbps", old.bitrateKbps))
+        check(context.getSharedPreferences("archive", 0).edit()
+            .putInt("days", retention)
+            .putInt("segmentSeconds", next.segmentSeconds)
+            .putInt("bitrateKbps", next.bitrateKbps).commit())
     }
 
     private fun meta(folder: File) = AtomicFile(File(folder, "session.json"))
@@ -64,7 +86,9 @@ internal object Archive {
         val folder = dir(context, id)
         check(folder.mkdirs())
         root(context).syncDirectory()
+        val settings = profile(context)
         val json = JSONObject().put("id", id).put("startedAt", System.currentTimeMillis())
+            .put("segmentSeconds", settings.segmentSeconds).put("bitrateKbps", settings.bitrateKbps)
             .put("durationMs", 0L).put("segments", 0).put("retentionDays", days(context))
             .put("bytes", 0L).put("status", "recording").put("recovered", false)
         write(folder, json)
@@ -80,6 +104,8 @@ internal object Archive {
         return JSONArray().apply {
             for (row in sessions) {
                 if (row.getString("id") == Capture.id) row.put("status", Capture.status)
+                if (!row.has("segmentSeconds")) row.put("segmentSeconds", 30)
+                if (!row.has("bitrateKbps")) row.put("bitrateKbps", 48)
                 put(row)
             }
         }
@@ -151,6 +177,7 @@ internal object Archive {
 /** Single writer. Progress is measured in encoded frames rather than wall clock ticks. */
 internal class Journal(private val context: Context, private val json: JSONObject) {
     val id: String = json.getString("id")
+    val profile = RecordingProfile.restored(json.optInt("segmentSeconds"), json.optInt("bitrateKbps"))
     private val folder = Archive.dir(context, id)
     private var stream: FileOutputStream? = null
     private lateinit var partial: File
@@ -172,7 +199,7 @@ internal class Journal(private val context: Context, private val json: JSONObjec
         stream!!.write(frame, 0, length)
         frames++
         Capture.elapsedMs = Adts.ms(frames)
-        if (frames - start >= Adts.SEGMENT_FRAMES) seal()
+        if (frames - start >= profile.segmentFrames) seal()
         else if ((frames - start) % Adts.SYNC_FRAMES == 0L) {
             stream!!.fd.sync()
             Capture.savedMs = Adts.ms(frames)
