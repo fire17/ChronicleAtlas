@@ -14,6 +14,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -27,7 +28,19 @@ class LanguageTimingTest {
         val pack=VoicePack(ctx)
         check(!pack.dir.exists() && !Integration.enabled(ctx) && Archive.list(ctx).length()==0)
         try {
-            pack.install { true }
+            // An emulator can accept ADB before its resolver is available.
+            // Reuse completed, hash-checked files. All other failures propagate.
+            var retries=0
+            while (true) {
+                try {
+                    pack.install { true }
+                    break
+                } catch (e:UnknownHostException) {
+                    if (retries==2) throw e
+                    retries++
+                    SystemClock.sleep(10_000L*retries)
+                }
+            }
             check(DecoderTiming.prepare(pack.dir))
             hebrewMode(ctx)
             for (language in listOf("he","ar","en")) {
