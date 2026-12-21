@@ -17,7 +17,7 @@ function scenario(){
       speaker:i===11?'unknown':'S001',overlap:i===11,
       kind:i<11?'action':'note',decision:i===9?'accepted':i===8?'rejected':'pending',
       topics:[i>8?['תצפית','אסטרונומיה']:i>=6?['Studio','Sketch']:['תצפית','אסטרונומיה']],
-      timing:i===5?'window':'whisper-dtw-base-v1',
+      timing:i===5?'window':i===11?'zipformer-emission-estimate-v1':'whisper-dtw-base-v1',
       words:i===5?[]:tokens.map((token,j)=>({text:token,start_ms:offsetMs+200*j,end_ms:offsetMs+200*(j+1),
          speaker:i===11?'unknown':'S001',attribution:i===11?'overlap':'assigned',overlap_ms:i===11?91:0}))};
   };
@@ -89,6 +89,7 @@ module.exports=async(browser,pageFor,dir)=>{
   const details=loc('#recap-stream article').nth(1).locator('details');
   await details.locator('summary').click();
   assert.equal(await details.locator('li').count(),3);
+  assert.match(await details.textContent(),/זמני המילים בעברית משוערים/);
   assert.match(await details.textContent(),/00:00:11.000.*00:00:11.200.*חפיפה/);
   await event(13,'evidence');
   await page.waitForSelector('#recap-refresh:not([hidden])');

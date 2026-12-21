@@ -18,7 +18,8 @@ MAX_BYTES = 45 * 1024 * 1024
 MAX_ROWS = 100_000
 MAX_CHUNK = 1024 * 512
 STRINGS = {"id", "sessionId", "text", "originalText", "originalSpeaker", "attribution", "speaker", "language", "kind", "summary",
-           "project", "model", "decision", "classification"}
+           "project", "model", "decision", "classification", "timing"}
+TIMING_MODES = {"window", "whisper-dtw-base-v1", "zipformer-emission-estimate-v1"}
 TIMES = {"startedAt", "endAt", "offsetMs", "partOffsetMs", "revision", "reviewedAt"}
 FLOATS = {"confidence", "relevance"}
 FLAGS = {"overlap", "verified"}
@@ -96,6 +97,8 @@ def validate(row, include_words=False):
             raise ValueError
     for k, value in obj.items():
         if k in STRINGS and (not isinstance(value, str) or "\x00" in value):
+            raise ValueError
+        if k == "timing" and value not in TIMING_MODES:
             raise ValueError
         if k in TIMES and (type(value) is not int or not 0 <= value < 2**53):
             raise ValueError

@@ -71,6 +71,8 @@ Open Source details, then Word timing and attribution. The excerpt stays separat
 
 ASR probability describes word recognition. Speaker assignments, uncertain boundaries and model disagreements have separate labels. Missing timing stays missing. Candidate voices are never promoted to an identity. When verified media is available, a word can open an audio preview with up to 200 ms of neighboring context on each side, limited to its excerpt. No word timing is regenerated after a transcript edit.
 
+The optional `timing` field accepts `window`, `whisper-dtw-base-v1` and `zipformer-emission-estimate-v1`. Older rows without a timing tag remain readable. The reader marks word times as estimates, identifies Hebrew times derived from token emissions, and disables word previews for excerpt-only windows. Keep using `--include-words` to embed individual words.
+
 Use Back to word or Escape while listening to return to the exact word, even on a later page. Closing the dialog entirely releases the audio preview.
 
 ## Desktop review with short source clips

@@ -340,6 +340,11 @@ function fakeNative(){
   let recordings=[{id,startedAt:start,durationMs:210000,endedAt:start+211000,segments:9,bytes:400000,status:'interrupted',recovered:true,stopReason:'process_loss',signalWarnings:2,routeChanges:1}];
   let state={status:'idle',retentionDays:0,segmentSeconds:30,bitrateKbps:48,savedMs:0,freeBytes:1e9,level:.4};
   let engine={state:'absent',pending:0};
+  window.hebrewPack=(status,enabled=false,base=engine.state)=>{
+    Object.assign(engine,{state:base,hebrewState:status,hebrewEnabled:enabled});
+    Object.assign(rows.find(r=>r.id==='r108'),{timing:'zipformer-emission-estimate-v1',model:'zipformer2-he-66m-int8/fixture',language:'he'});
+    window.atlasEvent({type:'engine'});
+  };
   window.reviewPack=(status,fallback=false,base=engine.state)=>{
     Object.assign(engine,{state:base,reviewAvailable:true,reviewState:status,reviewFallback:fallback});
     if(fallback)rows.find(r=>r.id==='r108').reviewFallback=true;
@@ -498,7 +503,17 @@ function fakeNative(){
         versions.set(r.id,[...history,rows[n]]);res.item=rows[n];break;
       }
       case 'installEngine':engine.state='ready';break;
-      case 'removeEngine':engine.state='absent';break;
+      case 'removeEngine':
+        engine.state='absent';
+        if(engine.hebrewState)Object.assign(engine,{hebrewState:'absent',hebrewEnabled:false});
+        break;
+      case 'installHebrew':
+        if(r.consent!==true||engine.state!=='ready'||!['absent','error'].includes(engine.hebrewState))throw Error('Expected Hebrew pack consent');
+        engine.hebrewState='loading';engine.hebrewEnabled=false;break;
+      case 'selectHebrew':
+        if(typeof r.enabled!=='boolean'||engine.state!=='ready'||engine.hebrewState!=='ready')throw Error('Cannot select unavailable pack');
+        engine.hebrewEnabled=r.enabled;break;
+      case 'removeHebrew':engine.hebrewState='absent';engine.hebrewEnabled=false;break;
       case 'installReview':
         if(!engine.reviewAvailable||engine.state!=='ready'||r.consent!==true)throw Error('Review consent required');
         engine.reviewState='loading';engine.reviewFallback=false;break;
@@ -788,6 +803,83 @@ async function replayBridge(browser){
   console.log('Native history projection passed with simultaneous rows, shared topics, scoped voices, paging, cancellation and fallback.');
 }
 
+async function hebrewBridge(browser){
+  const page=await pageFor(browser,360,800,true);
+  const update=(...args)=>page.evaluate(args=>window.hebrewPack(...args),args);
+  const calls=action=>page.evaluate(action=>window.calls.filter(r=>r.action===action),action);
+  const mode=enabled=>page.locator('#hebrew-engine [data-act="chooseHebrew"][data-value="'+enabled+'"]');
+  const fits=async(selector)=>assert.ok(await page.locator(selector).evaluate(el=>el.scrollWidth<=el.clientWidth+1),selector+' fits');
+  await nav(page,'prefs');
+  assert.equal(await page.locator('#hebrew-engine').count(),0,'unsupported hosts hide Hebrew mode');
+  await update('absent');
+  await assertText(page,'#hebrew-engine',/תחילה יש להתקין את מנוע התמלול/);
+  assert.equal(await act(page,'offerHebrew').count(),0);
+  await click(page,'install');await dialogClick(page,'installEngine');
+  await click(page,'offerHebrew');
+  await assertText(page,'dialog',/Zipformer2 66M.*Yakov Kolani.*ivrit.ai.*CC BY 4\.0.*72\.32 MB.*Hugging Face.*אנגלית וערבית/);
+  await fits('dialog');
+  await page.screenshot({path:dir+'/hebrew-opt-in-he.png'});
+  await dialogClick(page,'close');
+  assert.deepEqual(await calls('installHebrew'),[]);
+  await click(page,'language');
+  await click(page,'offerHebrew');
+  await update('absent',false,'absent');
+  await dialogClick(page,'installHebrew');
+  assert.deepEqual(await calls('installHebrew'),[],'stale consent blocked');
+  await update('absent',false,'ready');
+  await click(page,'offerHebrew');
+  await assertText(page,'dialog',/when ready.*in the queue.*no automatic language detection.*English and Arabic.*estimates/);
+  await dialogClick(page,'installHebrew');
+  assert.deepEqual(await calls('installHebrew'),[{action:'installHebrew',consent:true}]);
+  await assertText(page,'#hebrew-engine',/Preparing.*Multilingual Whisper.*Cancel and remove/);
+  await click(page,'stopHebrew');await dialogClick(page,'removeHebrew');
+  await assertText(page,'#hebrew-engine',/Not installed/);
+  await update('error');
+  await assertText(page,'#hebrew-engine',/Error.*Download Hebrew/);
+  await click(page,'offerHebrew');await dialogClick(page,'installHebrew');
+  await update('ready',true);
+  assert.equal(await mode(true).getAttribute('aria-pressed'),'true');
+  assert.equal(await mode(true).isDisabled(),true);
+  await page.setViewportSize({width:320,height:744});
+  await fits('#hebrew-engine');
+  await mode(false).press('Enter');
+  await assertText(page,'dialog',/pack stays on the phone/);
+  await dialogClick(page,'selectHebrew');
+  assert.equal(await mode(false).getAttribute('aria-pressed'),'true');
+  await mode(true).click();await assertText(page,'dialog',/no automatic language detection/);
+  await update('ready',true);
+  await dialogClick(page,'selectHebrew');
+  assert.equal((await calls('selectHebrew')).length,1,'stale switch blocked');
+  await update('ready',false);
+  await mode(true).click();await dialogClick(page,'selectHebrew');
+  assert.deepEqual(await calls('selectHebrew'),[{action:'selectHebrew',enabled:false},{action:'selectHebrew',enabled:true}]);
+  assert.equal((await calls('installHebrew')).length,2);
+  assert.equal((await calls('removeHebrew')).length,1);
+  await page.locator('#hebrew-engine').evaluate(el=>el.scrollIntoView({block:'center'}));
+  await page.screenshot({path:dir+'/hebrew-selected-en.png'});
+  await nav(page,'record');
+  await assertText(page,'dialog',/Hebrew only is active.*mistranscribed/);
+  await dialogClick(page,'close');
+  await nav(page,'map');await click(page,'inspect');
+  await assertText(page,'dialog .word-estimate',/estimated from model token emissions/);
+  await page.locator('.word-details summary').click();
+  await page.locator('[data-act="wordClip"]').first().click();
+  await assertText(page,'dialog .word-context',/estimated from model token emissions/);
+  await dialogClick(page,'close');
+  await nav(page,'prefs');await click(page,'language');
+  assert.equal(await mode(true).getAttribute('aria-pressed'),'true','UI language does not change recognition');
+  await fits('#hebrew-engine');
+  await click(page,'stopHebrew');await dialogClick(page,'removeHebrew');
+  await assertText(page,'#hebrew-engine',/תמלול רב־לשוני פעיל/);
+  await update('ready',false);
+  await click(page,'remove');await assertText(page,'dialog',/חבילת העברית תוסר/);
+  await dialogClick(page,'removeEngine');
+  assert.equal(await mode(true).count(),0);
+  assert.equal((await calls('selectHebrew')).length,2);
+  await page.close();
+  console.log('Hebrew recognition opt-in, stale confirmations, switching, timing estimates and removal passed.');
+}
+
 async function reviewBridge(browser){
   const page=await pageFor(browser,360,800,true);
   const update=(...args)=>page.evaluate(args=>window.reviewPack(...args),args);
@@ -997,6 +1089,7 @@ async function nativeBridge(browser){
       require('./growth.cjs')(browser,pageFor,dir),require('./recap.cjs')(browser,pageFor,dir)]).then(results=>{
       for(const r of results)if(r.status==='rejected')problems.push(r.reason.stack);
     });
+    await hebrewBridge(browser);
     await require('./catalog.cjs')(browser,pageFor,dir);
     await require('./citations.cjs')(browser,pageFor,dir);
     await require('./portable.cjs')(browser);

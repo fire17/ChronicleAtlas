@@ -680,8 +680,9 @@ function archiveIndex(){
     (list.length>60?'<div class="paging">'+button('prevIndex',t('הקודם','Previous'),'soft',start?'':'disabled')+
       '<bdi>'+(start+1)+'–'+end+' / '+list.length+'</bdi>'+button('nextIndex',t('הבא','Next'),'soft',end<list.length?'':'disabled')+'</div>':'');
 }
+const hebrewActive=()=>engine.state==='ready'&&engine.hebrewState==='ready'&&engine.hebrewEnabled===true;
 function processing(){
-  if(engine.state==='ready')return t('מקטעים בתור לתמלול','Segments queued')+' · '+Number(engine.pending||0);
+  if(engine.state==='ready')return (hebrewActive()?t('עברית בלבד','Hebrew only')+' · ':'')+t('מקטעים בתור לתמלול','Segments queued')+' · '+Number(engine.pending||0);
   if(engine.state==='loading')return t('המודלים בהכנה','Preparing models');
   if(engine.state==='error')return t('התמלול דורש בדיקה','Check speech settings');
   return t('שמע בלבד · התמלול כבוי','Audio only · transcription off');
@@ -1267,7 +1268,56 @@ function enginePanel(){
     (engine.message?' · '+esc(engine.message):'')+'</p><div class="actions">'+
     (engine.state==='absent'||engine.state==='error'?button('install',t('הורדה למכשיר','Download to phone'),'soft'):'')+
     (engine.state==='ready'||engine.state==='error'?button('remove',t('הסרת המודלים','Remove models'),'soft danger'):'')+'</div>'+
-    reviewEnginePanel(names)+'</div>';
+    hebrewPanel(names)+reviewEnginePanel(names)+'</div>';
+}
+const supportsHebrew=e=>['absent','loading','ready','error'].includes(e.hebrewState);
+const hebrewSignature=e=>[e.state,e.hebrewState,e.hebrewEnabled===true].join('/');
+function hebrewWarning(){
+  return '<p class="hebrew-warning">'+t('במצב עברית בלבד אין זיהוי שפה אוטומטי. דיבור בשפות אחרות, כולל אנגלית וערבית, עלול להשתבש בתמלול. זמני המילים משוערים.',
+    'Hebrew-only mode has no automatic language detection. Other languages, including English and Arabic, may be mistranscribed. Word times are estimates.')+'</p>';
+}
+function hebrewScope(){
+  return '<p>'+t('הבחירה תחול על כל מקטע שיעובד מעכשיו, כולל מקטעים שבתור. תמלילים קיימים יישארו כפי שהם.',
+    'The choice applies to all newly processed segments, including those in the queue. Existing transcripts stay unchanged.')+'</p>';
+}
+function hebrewPanel(names){
+  if(!supportsHebrew(engine))return '';
+  const state=engine.hebrewState,ready=engine.state==='ready',enabled=hebrewActive();
+  const canInstall=state==='absent'||state==='error';
+  const mode=(on,label)=>button('chooseHebrew',label,'soft'+active(enabled===on),
+    'data-value="'+on+'" '+flag(enabled===on)+(enabled===on?' disabled':''));
+  const modes=ready&&state==='ready'?'<div class="recognizer" role="group" aria-label="'+t('מנוע תמלול פעיל','Active recognizer')+'">'+
+    mode(false,t('רב־לשוני','Multilingual'))+mode(true,t('עברית בלבד','Hebrew only'))+'</div>':'';
+  const current=!ready?t('תחילה יש להתקין את מנוע התמלול.','Install the speech engine first.'):
+    enabled?t('תמלול בעברית בלבד פעיל','Hebrew only is active'):t('תמלול רב־לשוני פעיל','Multilingual Whisper is active');
+  return '<section id="hebrew-engine" aria-labelledby="hebrew-heading"><h3 id="hebrew-heading">'+
+    t('תמלול בעברית','Hebrew recognition')+'</h3><p role="status">'+esc(names[state])+' · '+current+'</p>'+modes+
+    (state==='loading'?'<p>'+t('בסיום ההורדה יופעל מצב עברית בלבד.','Hebrew-only mode will activate when ready.')+'</p>':'')+
+    hebrewWarning()+'<div class="actions">'+(ready&&canInstall?
+      button('offerHebrew',t('הורדת עברית','Download Hebrew')+' · <bdi dir="ltr">72.32 MB</bdi>','soft'):'')+
+    (state==='absent'?'':button('stopHebrew',state==='loading'?t('ביטול והסרה','Cancel and remove'):
+      t('הסרת חבילת העברית','Remove Hebrew pack'),'soft danger'))+'</div></section>';
+}
+function hebrewDialog(action,value){
+  if(!native||!supportsHebrew(engine))return;
+  const install=action==='offerHebrew',remove=action==='stopHebrew',enable=value==='true';
+  const state=engine.hebrewState;
+  if(remove?state==='absent':engine.state!=='ready'||(install?!['absent','error'].includes(state):
+    state!=='ready'||enable===hebrewActive()))return;
+  const method=install?'installHebrew':remove?'removeHebrew':'selectHebrew';
+  const model='<p><bdi dir="ltr">Zipformer2 66M · Yakov Kolani · ivrit.ai · CC BY 4.0</bdi></p>';
+  const details=install?model+'<p>'+t('הורדה של <bdi dir="ltr">72.32 MB</bdi> מ־<bdi dir="ltr">Hugging Face</bdi>. בסיום ההורדה יופעל תמלול בעברית בלבד במכשיר.',
+    'Download 72.32 MB from Hugging Face. Hebrew-only recognition will activate on this device when ready.')+'</p>':
+    remove?'<p>'+t('הורדה פעילה תבוטל, קובצי העברית יוסרו והתמלול יחזור למצב רב־לשוני.',
+      'This cancels any active Hebrew download and removes the files. Recognition returns to multilingual Whisper.')+'</p>':
+    enable?model:'<p>'+t('חבילת העברית תישאר במכשיר. ניתן לחזור אליה ללא הורדה נוספת.',
+      'The Hebrew pack stays on the phone. You can switch back without downloading again.')+'</p>';
+  const title=install?t('התקנת תמלול בעברית','Install Hebrew recognition'):remove?t('הסרת חבילת העברית','Remove Hebrew pack'):
+    enable?t('מעבר לעברית בלבד','Switch to Hebrew only'):t('מעבר לתמלול רב־לשוני','Switch to multilingual Whisper');
+  const confirm=install?t('הורדה והפעלה','Download and activate'):remove?t('הסרה','Remove'):t('אישור מעבר','Confirm switch');
+  popup('recognizer-'+method,title,details+hebrewScope()+((install||enable)&&!remove?hebrewWarning():'')+
+    '<div class="actions">'+button(method,confirm,remove?'danger solid':'primary',
+      'data-value="'+enable+'" data-signature="'+esc(hebrewSignature(engine))+'"')+button('close',t('ביטול','Cancel'),'soft')+'</div>');
 }
 function reviewDescription(){
   return '<p><bdi dir="ltr">NVIDIA Nemotron-3-Diarization Q8</bdi><br>'+
@@ -1539,8 +1589,13 @@ const unresolvedWord=w=>!w||typeof w.speaker!=='string'||!w.speaker||w.speaker==
   !validWordTime(w)||w.review===true||(Number.isFinite(w.overlap_ms)&&w.overlap_ms>0)||
   ['insufficient','boundary','overlap','unconfirmed'].includes(w.attribution)||
   ['disagree','primary_uncertain','secondary_uncertain'].includes(w.cross_check);
+function wordEstimate(row){
+  return row.timing==='zipformer-emission-estimate-v1'?
+    t('זמני המילים בעברית משוערים לפי מועד הפקת הטקסט במודל.','Hebrew word times are estimated from model token emissions.'):
+    t('תזמון המילים משוער מתחילת השמע.','Word timing is estimated from the start of the audio.');
+}
 function wordSpan(row,w){
-  if(!validWordTime(w)||!Number.isSafeInteger(row.offsetMs)||!Number.isSafeInteger(row.endAt))return null;
+  if(row.timing==='window'||!validWordTime(w)||!Number.isSafeInteger(row.offsetMs)||!Number.isSafeInteger(row.endAt))return null;
   const start=row.offsetMs,end=start+row.endAt-row.startedAt;
   if(w.start_ms<start||w.end_ms>end)return null;
   const from=Math.max(start,w.start_ms-200);
@@ -1580,7 +1635,7 @@ function wordRows(row,index,page=0){
 }
 function wordDetails(row,index){
   const words=row.words;
-  if(!Array.isArray(words)||!words.length)return '<small class="no-words">'+
+  if(row.timing==='window'||!Array.isArray(words)||!words.length)return '<small class="no-words">'+
     t('אין תזמון למילים בודדות. הזמנים מתייחסים לקטע כולו.','No word-level timing. Times refer to this excerpt as a whole.')+'</small>';
   const raw=row.originalText??row.text;
   const mismatch=words.some(w=>!w||typeof w.text!=='string')||words.map(w=>w.text).join('')!==raw;
@@ -1604,6 +1659,7 @@ function playWord(row,index){
   modal.querySelector('.dialog-head').insertAdjacentHTML('afterend','<div class="word-context">'+
     button('backToWord',t('חזרה למילה','Back to word'),'link')+
     '<small>'+t('הצעת תמלול','Transcript hypothesis')+' · <bdi>'+withMs(word.start_ms)+'</bdi></small>'+
+    '<small class="word-estimate">'+wordEstimate(row)+'</small>'+
     '<div class="token-text" dir="auto">'+esc(word.text)+'</div></div>');
 }
 function resumeWord(){
@@ -1635,6 +1691,7 @@ function evidenceDialog(row){
       (extra?button(extra,icon('play')+t('קטע שמע','Listen to clip'),'soft','data-index="'+idx+'" data-clip="true"'):'')+
       (archive?'<a href="#e-'+row.anchor+'" class="anchor" dir="ltr">#e-'+row.anchor+'</a>':'')+'</div>'+
     excerptTime(row.startedAt,row.endAt)+
+    (row.timing!=='window'&&Array.isArray(row.words)&&row.words.length?'<small class="word-estimate">'+wordEstimate(row)+'</small>':'')+
     '<p><bdi>'+esc(voiceName(row))+'</bdi> '+wordLabel(row.attribution)+(row.overlap&&row.attribution!=='overlap'?' · '+t('חפיפה','Overlap'):'')+'</p>'+
     fallbackLabel(row,true)+candidates(row.candidates)+wordDetails(row,idx)+
     (source!=='demo'?'<p>'+t('שיוך קול משוער בתוך ההקלטה הזאת בלבד. המספר אינו מזהה אדם בהקלטות אחרות.','Voice labels are estimates within this recording. The same number in another recording need not be the same person.')+'</p>':'')+
@@ -1674,7 +1731,7 @@ function recapWordDetails(row){
       '<bdi dir="ltr">'+withMs(w.start_ms)+' – '+withMs(w.end_ms)+'</bdi>'+
       (unresolvedWord(w)?'<small>'+t('שיוך לבדיקה','Check attribution')+(w.overlap_ms>0?' · '+t('חפיפה','Overlap'):'')+'</small>':'')+'</li>').join('');
     body=(words.length>limit?t('24 המילים האחרונות · ','Last 24 words · '):'')+
-      t('תזמון משוער של התמלול הראשוני מתחילת השמע.','Estimated timing of the initial transcript from the start of the audio.')+
+      wordEstimate(row)+
       '<ol class="recap-words">'+entries+'</ol>';
   }
   return '<details><summary>'+(initial?t('נוסח ראשוני ותזמון','Initial wording and timing'):t('תזמון מילים','Word timing'))+
@@ -1801,6 +1858,7 @@ function recordPopup(){
     popup('consent',t('הקלטה חדשה','New recording'),'<p>'+t('ההקלטה תישמר במכשיר ותמשיך גם כשהמסך כבוי.','Audio is saved to the phone and recording continues with the screen off.')+'</p>'+
       (backup&&backup.state!=='off'?'<p>'+t('גיבוי לתיקייה הוגדר. עותקים עשויים להסתנכרן לענן ולהישאר לאחר מחיקה.','Folder backup configured. Copies may sync to the cloud and remain after deletion.')+'</p>':'')+
       '<p>'+t('שמירה','Retention')+' · '+keep+'</p><p>'+(engine.state==='ready'?t('תמלול אוטומטי במכשיר פעיל.','Local automatic transcription is on.'):processing())+'</p>'+
+      (hebrewActive()?'<p class="hebrew-warning">'+t('עברית בלבד פעילה. דיבור בשפות אחרות עלול להשתבש בתמלול.','Hebrew only is active. Other languages may be mistranscribed.')+'</p>':'')+
       '<p>'+t('יש לוודא שכל המשתתפים יודעים על ההקלטה ומסכימים לה.','Make sure everyone knows and agrees to be recorded.')+'</p>'+
       button('start',icon('mic')+t('יש הסכמה, התחלת הקלטה','Everyone agrees, start recording'),'record-start'));return;
   }
@@ -1826,7 +1884,7 @@ function manage(){
   startAudit(selectedSession);
   const opts=[['audit','shield',t('בדיקת שלמות השמע','Check audio integrity')],['export','share',t('ייצוא שמע (AAC)','Export audio (AAC)')],['exportTimeline','share',t('ייצוא שמע וציר זמן (ZIP)','Audio + timeline (ZIP)')],['exportEvidence','share',t('ייצוא תמליל','Export transcript')],
     ['importEvidence','download',t('צירוף תמליל JSONL','Attach JSONL transcript')],
-    ['process','waveform',t('תמלול במכשיר','Process on phone')],['removeSession','trash',t('מחיקה','Delete')]];
+    ['process','waveform',hebrewActive()?t('תמלול בעברית בלבד','Process in Hebrew only'):t('תמלול במכשיר','Process on phone')],['removeSession','trash',t('מחיקה','Delete')]];
   if(names&&!recording())opts.unshift(['nameVoice','voices',t('מתן שם לקול','Name a voice')]);
   const imported=restore?.provenance(sessions.find(s=>s.id===selectedSession),true)||'';
   popup('tools',t('ניהול הקלטה','Manage recording'),imported+auditPanel(selectedSession)+'<div class="actions">'+opts.map(([key,glyph,name])=>button(key,icon(glyph)+name,'soft'+(key==='removeSession'?' danger':''))).join('')+'</div>');
@@ -2284,9 +2342,20 @@ function click(target){
     case 'disableBackup':case 'retryBackup':close();call(action);refreshBackup();return;
     case 'install':ask(t('התקנת מודלים','Install models'),t('הורדה מ־<bdi>GitHub</bdi> ומ־<bdi>Hugging Face</bdi>, כ־<bdi dir="ltr">191 MB</bdi>.','Download about 191 MB from GitHub and Hugging Face.'),t('הורדה','Download'),'installEngine');return;
     case 'remove':ask(t('הסרת מודלים','Remove models'),t('תמלול נוסף ידרוש הורדה מחדש.','More processing will require another download.')+
+      (supportsHebrew(engine)&&engine.hebrewState!=='absent'?' '+t('גם חבילת העברית תוסר.','The Hebrew pack will also be removed.'):'')+
       (engine.reviewAvailable===true&&engine.reviewState!=='absent'?' '+t('גם חבילת בדיקת הקולות תוסר.','The speaker review pack will also be removed.'):''),
       t('הסרה','Remove'),'removeEngine',true);return;
     case 'installEngine':case 'removeEngine':close();call(action);refresh(true);return;
+    case 'offerHebrew':case 'chooseHebrew':case 'stopHebrew':hebrewDialog(action,value);return;
+    case 'installHebrew':case 'removeHebrew':case 'selectHebrew':{
+      if(!native||dialogMode!=='recognizer-'+action)return;
+      const current=call('engine',{},true);
+      close();
+      if(!current.ok||!supportsHebrew(current)||hebrewSignature(current)!==target.dataset.signature){
+        toast(t('הגדרות התמלול השתנו. בדקו שוב לפני ההמשך.','Speech settings changed. Review them before continuing.'));
+      }else call(action,action==='installHebrew'?{consent:true}:action==='selectHebrew'?{enabled:value==='true'}:{});
+      refresh(true);return;
+    }
     case 'offerReview':case 'stopReview':reviewEngineAction(action==='offerReview');return;
     case 'installReview':case 'removeReview':{
       const install=action==='installReview';
@@ -2516,7 +2585,7 @@ if(native){
   },350);
   setInterval(()=>{
     if(document.hidden)return;
-    if(page==='prefs'&&(engine.state==='loading'||engine.reviewAvailable===true&&engine.reviewState==='loading')){
+    if(page==='prefs'&&(engine.state==='loading'||engine.hebrewState==='loading'||engine.reviewAvailable===true&&engine.reviewState==='loading')){
       const next=call('engine',{},true);
       if(next.ok&&JSON.stringify(next)!==JSON.stringify(engine)){
         const focused=modal.open?null:document.querySelector('#engine :focus-visible');

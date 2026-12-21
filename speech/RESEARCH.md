@@ -520,3 +520,41 @@ Clean three-second current ResNet34 took Linux RTF 0.0219, versus 0.1376 for cur
 | Low speech with a fixed tone | 0 / 60 | 0 | 0 |
 
 Across 780 calls the median JVM time was 0.229 ms and p95 0.503 ms. This excludes JVM startup and packet transfer. Every same-reader pair reaching 0.55 in the seven ordinary conditions retained both observations. The short-clip rejection already follows from the phone's one-second minimum. Near-identical noise embeddings also occurred across independently generated noise samples. The test does not establish that varying interference, overlapping voices or whispered speech are distinguishable.
+
+### 40 · Disagreements across files in one recording
+
+[Session test](https://github.com/fire17/ChronicleAtlas/actions/runs/50742820065) repeated trial 37 and added two more clean groups with eight new readers and a 6,300 ms shift. The [causal table](session_veto.py) pairs anonymous IDs of the supported and independent strategies only during mutually asserted solo speech. Through the current sealed file it accumulates a 32 × 32 table of milliseconds, halving counts together when a cell reaches 120 s. This uses a 4 KiB counter payload on the tested platform. Each current pair needs at least 600 ms and more than 1.25 times the strongest competing row or column entry. Causal suppresses disputed pairs. Strict also requires a known companion. Joint combines the causal and full temporal vetoes. None can add a voice identity.
+
+| Group | Check | Assertion DER | Correct of solo | Wrong of assigned | Exposed overlap | Entrant on prior ID | Wall RTF |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Paired | Independent | 30.29% | 80.66% | 0.65% | 15.81% | 350 ms | 0.1039 |
+| Paired | Causal | 22.78% | 88.53% | 0.24% | 29.23% | 1,148 ms | 0.2439 |
+| Paired | Strict | 33.32% | 77.82% | 0.14% | 15.69% | 344 ms | 0.2439 |
+| Paired | Joint | 28.37% | 82.99% | 0.13% | 15.69% | 344 ms | 0.2440 |
+| Shifted | Independent | 29.71% | 82.69% | 0.21% | 10.01% | 880 ms | 0.1034 |
+| Shifted | Causal | 27.36% | 85.07% | 0.58% | 11.92% | 1,724 ms | 0.2398 |
+| Shifted | Strict | 32.60% | 79.66% | 0.20% | 9.67% | 526 ms | 0.2398 |
+| Shifted | Joint | 30.25% | 82.11% | 0.20% | 9.67% | 526 ms | 0.2398 |
+| Fresh | Independent | 44.76% | 66.46% | 0.06% | 16.61% | 0 ms | 0.0965 |
+| Fresh | Causal | 48.04% | 63.37% | 0.78% | 11.21% | 928 ms | 0.2351 |
+| Fresh | Strict | 64.64% | 46.15% | 0.06% | 6.21% | 0 ms | 0.2351 |
+| Fresh | Joint | 62.57% | 48.31% | 1.03% | 6.21% | 928 ms | 0.2351 |
+
+The shifted outlier from trial 37 dropped from 7.77% wrong assignments under local replay to 0.51% under the joint rule. Its formerly correct 2,211 ms returnee speech became unassigned. In the two new sessions the independent strategy retained all six opening anchors versus five in the supported strategy. The table itself cost under 0.1 ms p95 per file in all groups. Obtaining two separate indexes still required a second analysis. Independent review remains the better-supported choice.
+
+### 41 · Whisper, overlap and changing interference
+
+[Independent Kotlin validation](https://github.com/fire17/ChronicleAtlas/actions/runs/50744690027) and the [shared-source rerun](https://github.com/fire17/ChronicleAtlas/actions/runs/50745368692) used 16 quiet, 17 fan and 16 whispered English recordings from one consenting [Hey Lemon reader](NOTICES.md#voice-support-validation). Audio was cut into complete fixed windows. Counts measure eligibility for speaker evidence and include intra-message pauses. The dictation set was used only for signal checks. No ASR accuracy or word recall was measured.
+
+| Condition | Basic 1 s | Basic 3 s | Basic 8 s | Extra variation 3 s |
+|---|---:|---:|---:|---:|
+| Quiet dictation | 705 / 752 | 240 / 244 | 84 / 84 | 215 / 244 |
+| With fan | 514 / 515 | 167 / 167 | 55 / 55 | 7 / 167 |
+| Whispered | 656 / 656 | 214 / 214 | 75 / 75 | 211 / 214 |
+| Generated non-speech | 3 / 109 | 0 / 34 | 0 / 10 | 0 / 34 |
+
+The separate LibriSpeech validation used 20 readers new to the guard test, one enrollment clip and two disjoint queries each. The basic check retained 40 of 40 correct clean links, 20 of 20 correct links at 0.001× gain quantized to PCM16, and 25 of 26 correct links for one-second crops. All 40 quiet queries passed the signal check. A pass did not guarantee a successful speaker link.
+
+Static filtered noise, moving white noise and one second padded with two seconds of zeros each yielded 760 impostor pairs above the 0.55 diagnostic threshold. Basic removed them all. Moving filtered noise produced 760 high pairs with one common noise source and 760 with independent sources. All survived the basic check. An extra absolute lag-correlation spread of 0.10 removed them, with severe losses on fan-noise speech. Keep this extra condition out of the app.
+
+When the overlap indicator was deliberately omitted, 19 of 40 equal-level mixtures and 38 of 40 mixtures with one source at quarter amplitude received a single speaker claim. The basic gate preserved those mistakes. The phone uses the basic test only to skip profile extraction and updates from weak inputs. It keeps voice activity, transcript processing, overlap rules and unknown attributions independent of this decision.

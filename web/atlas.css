@@ -572,10 +572,17 @@ audio{max-width:100%}
 .restore-origin{padding:10px 13px;margin-block:13px;border-inline-start:2px solid #ffb392;background:#302824;border-radius:6px;font-size:14px;line-height:1.5}
 .restore-origin small{display:block;margin-top:4px;color:#ffceb9}
 .restore-origin p{margin:8px 0 0;font-size:14px}
-#review-engine{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
-#review-engine h3{font-size:16px;margin:0;color:var(--gold)}
-#review-engine p{margin:9px 0 13px}
-#review-engine p[role="status"]{color:var(--mint)}
+#review-engine,#hebrew-engine{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+#engine h3{font-size:16px;margin:0;color:var(--gold)}
+#engine section p{margin:9px 0 13px}
+#engine p[role="status"]{color:var(--mint)}
+#hebrew-engine .recognizer{display:flex;gap:5px;max-width:360px}
+#hebrew-engine .recognizer .soft{flex:1;padding:7px 6px}
+#hebrew-engine .recognizer .active:disabled{opacity:1}
+#hebrew-engine button{white-space:normal;overflow-wrap:anywhere}
+#hebrew-engine bdi{white-space:nowrap}
+#hebrew-engine p.hebrew-warning,dialog p.hebrew-warning{color:#ffceae;font-size:14px}
+dialog .word-estimate{display:block;margin:8px 0;color:#ffceae;line-height:1.5}
 #review-engine .review-fallback,dialog .review-fallback{color:#ffb392}
 
 /* Keyboard shortcuts are visible while their controls have keyboard focus. */

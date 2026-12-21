@@ -42,10 +42,13 @@ module.exports=async browser=>{
         relevance:.55,excludedMetadata:'never-embed-this-field'
       };
       if(i===0){
+        row.timing='zipformer-emission-estimate-v1';
         row.candidates=['S001','S002'];
         row.words=[{text:' <unsafe>&',speaker:'unknown',start_ms:0,end_ms:180,probability:.5,candidates:['S001','S002'],
           attribution:'overlap',overlap_ms:21,private_vector:'never-embed-this-field'}];
       }
+      if(i===1)row.timing='whisper-dtw-base-v1';
+      if(i===2)row.timing='window';
       fs.writeSync(fd,JSON.stringify(row)+'\n');
     }
     fs.closeSync(fd);
@@ -59,6 +62,8 @@ module.exports=async browser=>{
     assert.equal(fs.statSync(html).mode&0o077,0);
     const htmlBytes=fs.readFileSync(html);
     assert.ok(!htmlBytes.includes('never-embed-this-field'));
+    for(const mode of ['whisper-dtw-base-v1','window','zipformer-emission-estimate-v1'])
+      assert.ok(htmlBytes.includes('"timing":"'+mode+'"'),'preserve timing tag '+mode);
     assert.ok(!htmlBytes.includes('src="https:'));
     const uri=pathToFileURL(html).href;
     await page.goto(uri,{timeout:45000});
@@ -85,6 +90,7 @@ module.exports=async browser=>{
     assert.equal(await page.locator('.total').textContent(),'1');
     await click('preview');
     assert.equal(await page.locator('dialog blockquote').textContent(),text);
+    assert.match(await page.locator('dialog .word-estimate').textContent(),/estimated from model token emissions/);
     await page.locator('.word-details summary').click();
     assert.match(await page.locator('.word-details').textContent(),/Aligned words differ from the original/);
     assert.equal(await page.locator('.token-text').textContent(),' <unsafe>&');
@@ -138,6 +144,10 @@ module.exports=async browser=>{
     assert.ok(!fs.readFileSync(html).includes('private-word-marker'));
     assert.ok(!fs.readFileSync(html).includes('private-candidate-marker'));
     assert.equal(await page.locator('input[type=file],audio,[data-act="localAudio"]').count(),0);
+    for(const timing of ['untrusted-timing-marker',{type:'window'},7]){
+      fs.writeFileSync(jsonl,JSON.stringify({id:'x',sessionId:'y',text:'safe',topics:[['A']],startedAt:begin,timing})+'\n');
+      assert.throws(()=>run('--force'),e=>/invalid evidence record/.test(e.message)&&!e.message.includes('untrusted-timing-marker'));
+    }
     fs.writeFileSync(jsonl,'{"malformed":"sensitive-sentinel"}');
     assert.throws(()=>run('--force'),e=>/invalid evidence record/.test(e.message)&&!e.message.includes('sensitive-sentinel'));
     assert.ok(fs.readFileSync(html).includes('safe'));
