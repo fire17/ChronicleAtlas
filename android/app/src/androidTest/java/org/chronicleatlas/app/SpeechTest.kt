@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
-import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -122,7 +121,7 @@ class SpeechTest {
         check(fixture.size in 4*Adts.RATE*2..24*Adts.RATE*2 && fixture.size % 2 == 0)
         val input = Sample(fixture)
         InputFactory.synthetic = { input }
-        val screen = ActivityScenario.launch(MainActivity::class.java)
+        val screen = openTestScreen()
         var session: String? = null
         try {
             screen.onActivity { activity = it }
@@ -186,7 +185,7 @@ class SpeechTest {
             until("cleanup") { Capture.status == "idle" }
             session?.let { if (Archive.dir(ctx,it).exists()) Archive.delete(ctx,it) }
             if (Integration.enabled(ctx)) call("removeEngine")
-            screen.close()
+            screen.finishTestScreen()
             InputFactory.synthetic = null
         }
     }

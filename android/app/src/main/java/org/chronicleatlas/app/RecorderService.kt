@@ -223,6 +223,8 @@ class RecorderService : Service() {
         val info = MediaCodec.BufferInfo()
         var samples = 0L
         var lastSignal = 0L
+        var nextPolicyCheck = 0L
+        var policySilenced = false
         var eos = false
         var lastProgress = SystemClock.elapsedRealtime()
         while (true) {
@@ -252,7 +254,11 @@ class RecorderService : Service() {
                         for (i in 0 until count step 2) peak = maxOf(peak, abs(buffer.getShort(i).toInt()))
                         Capture.level = sqrt(peak / 32768.0)
                         if (peak > 0) lastSignal = samples
-                        val muted = (samples - lastSignal) >= 10L * Adts.RATE
+                        if (samples >= nextPolicyCheck) {
+                            policySilenced = recorder.isSilenced()
+                            nextPolicyCheck = samples + Adts.RATE
+                        }
+                        val muted = policySilenced || (samples - lastSignal) >= 10L * Adts.RATE
                         if (muted != Capture.muted) {
                             Capture.muted = muted
                             if (muted) Capture.error(getString(R.string.muted))

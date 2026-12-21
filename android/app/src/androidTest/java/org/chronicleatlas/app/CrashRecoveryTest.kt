@@ -6,7 +6,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -71,7 +70,7 @@ class CrashRecoveryTest {
         check(Archive.list(ctx).length() == 0 && !Integration.enabled(ctx))
         val input = InterruptedTone()
         InputFactory.synthetic = { input }
-        val screen = ActivityScenario.launch(MainActivity::class.java)
+        val screen = openTestScreen()
         try {
             screen.onActivity {
                 check(Capture.begin())
@@ -98,7 +97,7 @@ class CrashRecoveryTest {
             // Only reached on timeout or setup failure. A true process loss skips this block.
             Capture.command("stop")
             input.releaseRead.countDown()
-            screen.close()
+            screen.finishTestScreen()
         }
     }
 
@@ -110,7 +109,7 @@ class CrashRecoveryTest {
         val folder = Archive.dir(ctx, id)
         assertTrue(folder.listFiles().orEmpty().any { it.extension == "part" })
         assertEquals("idle", Capture.status)
-        val screen = ActivityScenario.launch(MainActivity::class.java)
+        val screen = openTestScreen()
         try {
             val deadline = SystemClock.elapsedRealtime() + 20_000
             var row = Archive.list(ctx).getJSONObject(0)
@@ -133,7 +132,7 @@ class CrashRecoveryTest {
             assertEquals("idle", Capture.status)
             signal("RECOVERED-$nonce mediaMs=$restored segments=${chunks.size} contiguousCRC=true")
         } finally {
-            screen.close()
+            screen.finishTestScreen()
             Archive.delete(ctx, id)
             marker.delete()
         }

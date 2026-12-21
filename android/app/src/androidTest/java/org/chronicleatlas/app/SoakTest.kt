@@ -8,7 +8,6 @@ import android.os.Debug
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
-import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -126,7 +125,7 @@ class SoakTest {
         val targetSamples = seconds * Adts.RATE
         sampleCeiling = targetSamples / 2
         InputFactory.synthetic = { Pcm() }
-        val screen = ActivityScenario.launch(MainActivity::class.java)
+        val screen = openTestScreen()
         var session: String? = null
         try {
             report("begin", null)
@@ -208,7 +207,7 @@ class SoakTest {
         } finally {
             Capture.command("stop")
             until("cleanup") { Capture.status == "idle" }
-            screen.close()
+            screen.finishTestScreen()
             session?.let { if (Archive.dir(ctx, it).isDirectory) Archive.delete(ctx, it) }
             InputFactory.synthetic = null
         }

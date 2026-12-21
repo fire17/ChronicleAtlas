@@ -4,10 +4,12 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import java.nio.ByteBuffer
 
 internal interface AudioInput {
     fun start()
+    fun isSilenced(): Boolean = false
     fun read(buffer: ByteBuffer, length: Int): Int
     fun stop()
     fun release()
@@ -23,6 +25,7 @@ internal class Microphone : AudioInput {
         check(minBuffer > 0)
         recorder = AudioRecord.Builder()
             .setAudioSource(MediaRecorder.AudioSource.MIC)
+            .apply { if (Build.VERSION.SDK_INT >= 30) setPrivacySensitive(true) }
             .setAudioFormat(AudioFormat.Builder().setSampleRate(Adts.RATE)
                 .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
@@ -33,6 +36,9 @@ internal class Microphone : AudioInput {
         recorder.startRecording()
         check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
     }
+    override fun isSilenced(): Boolean = Build.VERSION.SDK_INT >= 29 &&
+        runCatching { recorder.activeRecordingConfiguration?.isClientSilenced == true }.getOrDefault(false)
+
     override fun read(buffer: ByteBuffer, length: Int): Int {
         // A stalled input route must never prevent the user from stopping.
         val target = if (buffer.isDirect) buffer else scratch.apply { clear() }

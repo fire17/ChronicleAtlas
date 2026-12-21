@@ -58,14 +58,17 @@ class CaptureTest {
     @Before fun setup() {
         InputFactory.synthetic = { Tone() }
         originalRetention = Archive.days(ctx)
-        screen = ActivityScenario.launch(MainActivity::class.java)
+    }
+
+    private fun launch() {
+        screen = openTestScreen()
         awaitReady()
     }
 
     @After fun cleanup() {
         Capture.command("stop")
         await("capture cleanup") { Capture.status == "idle" }
-        if (::screen.isInitialized) screen.close()
+        if (::screen.isInitialized) screen.finishTestScreen()
         created.forEach { if (Archive.dir(ctx, it).isDirectory) Archive.delete(ctx, it) }
         Archive.setDays(ctx, originalRetention)
         InputFactory.synthetic = null
@@ -118,6 +121,7 @@ class CaptureTest {
     }
 
     @Test fun bridgeAndForegroundServicePersistAcrossActivityRecreation() {
+        launch()
         assertFalse(call("start").getBoolean("ok"))
         assertFalse(call("delete", "id" to "../").getBoolean("ok"))
         assertFalse(call("settings", "retentionDays" to -1).getBoolean("ok"))
@@ -200,6 +204,7 @@ class CaptureTest {
     }
 
     @Test fun stopStillWorksWhenTheAudioRouteStalls() {
+        launch()
         val starved = CountDownLatch(1)
         val tone = Tone()
         InputFactory.synthetic = {
@@ -226,7 +231,7 @@ class CaptureTest {
     }
 
     @Test fun tornFrameRecoveryAndRetention() {
-        ok("settings", "retentionDays" to 1)
+        Archive.setDays(ctx, 1)
         val record = Archive.new(ctx)
         val id = record.getString("id")
         created += id
@@ -239,7 +244,7 @@ class CaptureTest {
         repeat(2) { Archive.maintain(ctx) }
         val segment = Archive.segments(ctx, id).single()
         assertArrayEquals(header + header, segment.file.readBytes())
-        val rows = ok("list").getJSONArray("sessions")
+        val rows = Archive.list(ctx)
         val recovered = (0 until rows.length()).map { rows.getJSONObject(it) }.single { it.getString("id") == id }
         assertTrue(recovered.getBoolean("recovered"))
         assertEquals("interrupted", recovered.getString("status"))

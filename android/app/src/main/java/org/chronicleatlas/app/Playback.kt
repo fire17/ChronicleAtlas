@@ -64,6 +64,7 @@ internal class Playback(private val context: Context) {
 
     @Synchronized
     fun pause(clear: Boolean = false) {
+        if (!playing && (!clear || id == null)) return
         generation.incrementAndGet()
         playing = false
         if (clear) {

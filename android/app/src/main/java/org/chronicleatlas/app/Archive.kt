@@ -36,8 +36,10 @@ internal object Archive {
 
     private fun meta(folder: File) = AtomicFile(File(folder, "session.json"))
 
-    @Synchronized
-    fun write(folder: File, json: JSONObject) {
+    // Expiry can remove thousands of files. Never hold the capture writer behind that work.
+    private val metadata = Any()
+
+    fun write(folder: File, json: JSONObject) = synchronized(metadata) {
         val atomic = meta(folder)
         val stream = atomic.startWrite()
         try {
@@ -50,10 +52,11 @@ internal object Archive {
         }
     }
 
-    @Synchronized
-    private fun read(folder: File): JSONObject? = runCatching {
-        JSONObject(meta(folder).readFully().toString(Charsets.UTF_8))
-    }.getOrNull()
+    private fun read(folder: File): JSONObject? = synchronized(metadata) {
+        runCatching {
+            JSONObject(meta(folder).readFully().toString(Charsets.UTF_8)).put("id", folder.name)
+        }.getOrNull()
+    }
 
     @Synchronized
     fun new(context: Context): JSONObject {

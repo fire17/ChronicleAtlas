@@ -173,10 +173,14 @@ class MainActivity : Activity() {
     override fun onBackPressed() = handleBack()
 
     fun emit(event: JSONObject) {
+        if (!visible) return
         val value = JSONObject.quote(event.toString())
         runOnUiThread {
-            if (!isDestroyed && ready) web.evaluateJavascript(
-                "if(typeof window.atlasEvent==='function')window.atlasEvent(JSON.parse($value))", null)
+            // Do not re-enter the bridge while holding a service or playback lock.
+            if (!isDestroyed && visible && ready) web.post {
+                if (!isDestroyed && visible && ready) web.evaluateJavascript(
+                    "if(typeof window.atlasEvent==='function')window.atlasEvent(JSON.parse($value))", null)
+            }
         }
     }
 
@@ -341,7 +345,10 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             registerReceiver(headphonesUnplugged, action)
         }
-        if (ready) web.onResume()
+        if (ready) {
+            web.onResume()
+            Capture.changed()
+        }
     }
     override fun onStop() {
         visible = false
@@ -355,6 +362,7 @@ class MainActivity : Activity() {
         if (Capture.screen.get() === this) Capture.screen.clear()
         playback.release()
         if (::web.isInitialized) {
+            web.stopLoading()
             web.removeJavascriptInterface("AtlasNative")
             (web.parent as? FrameLayout)?.removeView(web)
             web.destroy()
