@@ -20,7 +20,7 @@ SETS=[
 ]
 
 
-def training(root,nsets):
+def training(root,nsets,*,extra_factory=None):
     import pyarrow.parquet as pq
     for part,size,oid in SETS[:nsets]:
         path=fetch(root/part,SOURCE+"/"+part,size,oid,True)
@@ -37,7 +37,7 @@ def training(root,nsets):
                      if e>start and s<end]
             records=[(max(a,0),min((end-start)*1000,b),i) for a,b,i in records if max(a,0)<min((end-start)*1000,b)]
             del rec
-            data=features(pcm)
+            data=features(pcm,extra_factory() if extra_factory else None)
             y=labels(records,len(data))
             report("train",dict(frames=len(y),overlap=int((y==2).sum()),elapsed=time.perf_counter()-t0))
             yield data,y
@@ -106,8 +106,8 @@ def train(train_set,*,seed=251,lag=5,steps=1000,view="all"):
     return params,mean,scale
 
 
-def infer(net,pcm,ref,lag,view="all"):
-    model=Stream(*net,relative_input=view=="relative")
+def infer(net,pcm,ref,lag,view="all",*,extra=None):
+    model=Stream(*net,relative_input=view=="relative",extra=extra)
     t=time.perf_counter()
     preds=np.concatenate([model.feed(pcm[i:i+4*HOP]) for i in range(0,len(pcm),4*HOP)])
     elapsed=time.perf_counter()-t

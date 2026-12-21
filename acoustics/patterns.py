@@ -16,7 +16,7 @@ CONTEXT=2*sum(OFFSETS)
 WIDTH=24
 
 
-def describe(frames):
+def describe(frames,extra=None):
     """Return 16 log energies, 16 peak-to-mean ratios and pitch evidence."""
     spec=np.fft.rfft(frames*WINDOW,FFT,axis=-1)[:,BINS]
     p=(spec.real**2+spec.imag**2).astype(np.float32)
@@ -34,12 +34,16 @@ def describe(frames):
     scores=np.stack([comb.max(1),alt.max(1),_dot(normalized,COS[b]),_dot(reverse,COS[a]),
                      after.sum(1),reverse.sum(1),comb.std(1),comb.min(1)],axis=1)
     pools=comb.reshape(len(p),26,5).max(axis=2)
-    return np.concatenate([level,flat,scores,pools],axis=1)
+    parts=[level,flat,scores,pools]
+    if extra is not None:
+        parts.append(extra(spec,normalized,a,b))
+    return np.concatenate(parts,axis=1)
 
 
 class Features:
-    def __init__(self):
+    def __init__(self,extra=None):
         self.tail=np.empty(0,dtype=np.float32)
+        self.extra=extra
 
     def feed(self,x):
         x=np.asarray(x,dtype=np.float32)
@@ -48,14 +52,14 @@ class Features:
         x=np.concatenate((self.tail,x))
         if len(x)<N:
             self.tail=x
-            return np.empty((0,66),dtype=np.float32)
+            return np.empty((0,66+(0 if self.extra is None else self.extra.dims)),dtype=np.float32)
         windows=np.lib.stride_tricks.sliding_window_view(x,N)[::HOP]
         self.tail=x[HOP*len(windows):].copy()
-        return describe(windows)
+        return describe(windows,self.extra)
 
 
-def features(pcm):
-    f=Features()
+def features(pcm,extra=None):
+    f=Features(extra)
     return np.concatenate([f.feed(pcm[i:i+32*HOP]) for i in range(0,len(pcm),32*HOP)])
 
 
@@ -107,11 +111,11 @@ def gradient(params,cache,dlogits):
 
 
 class Stream:
-    def __init__(self,params,mean,scale,*,relative_input=False):
+    def __init__(self,params,mean,scale,*,relative_input=False,extra=None):
         self.params=params
         self.mean=mean
         self.scale=scale
-        self.audio=Features()
+        self.audio=Features(extra)
         self.relative_input=relative_input
         self.levels=None
         self.history=np.zeros((CONTEXT,len(mean)),dtype=np.float32)
