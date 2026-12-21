@@ -192,3 +192,32 @@ The [upstream clustering code](https://github.com/microsoft/fastdiar/blob/e7f9bb
 ### 15 · A failed noisy transition heuristic
 
 The [noisy timing check](https://github.com/fire17/ChronicleAtlas/actions/runs/50725795804) used 6.5–9 s readings with sentence IDs disjoint from the earlier duration band. At a tolerance of 180 ms, the rapid language policy placed one correct boundary among twelve true changes in each condition. Adding acoustic pause screening and merging repeated language decisions placed none correctly. On the 120 ms gap set it reduced incorrect requested language duration among forced predictions from 27.62% to 18.93%, while correct requested duration over all speech slipped from 53.23% to 51.50%. The extra heuristic has no demonstrated net benefit.
+
+### 16 · Single-pass rolling speaker evidence
+
+The [direct-slot trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50727931041) verified that the tested segmentation and WeSpeaker binaries matched the phone manifest digests. It computes a local speaker's activity by summing the powerset classes containing that slot. A slot index is meaningful only inside one model call. Each call uses up to two seconds of preceding samples and the current two or four seconds. Only the current portion is emitted. A clean single-slot interior supplies at most 2.4 seconds of audio for an anonymous identity comparison. The 48-profile cap is the same as the worker's. A previous ID may be reused only by the optional continuity experiment. A confirmed boundary-spanning slot and pitch continuity both have to agree.
+
+The original and [additional reader tests](https://github.com/fire17/ChronicleAtlas/actions/runs/50728256887) compare delay, duration errors and compute with no ASR. All proportions in the table use time. “Wrong” is incorrect known assignment duration over assigned solo duration. DER includes overlap and counts unidentified speech as confusion.
+
+| Group | Method | Profiles | DER | Solo coverage | Wrong | CPU RTF |
+|---|---|---:|---:|---:|---:|---:|
+| Initial | Native 24 s | 13 / 14 | 14.19% | 92.82% | 4.20% | 0.1370 |
+| Initial | Direct WeSpeaker 2 s | 14 / 14 | 21.86% | 85.80% | 3.13% | 0.0342 |
+| Initial | Direct CAM++ 2 s | 14 / 14 | 21.98% | 84.11% | 1.05% | 0.0236 |
+| Initial | CAM++ 4 s, calibrated | 14 / 14 | 18.24% | 87.02% | 0.52% | 0.0151 |
+| Additional | Native 24 s | 19 / 21 | 18.78% | 88.11% | 5.55% | 0.1743 |
+| Additional | Direct WeSpeaker 2 s | 19 / 21 | 29.68% | 75.52% | 0.74% | 0.0419 |
+| Additional | Direct CAM++ 2 s | 21 / 21 | 26.30% | 79.64% | 1.51% | 0.0263 |
+| Additional | CAM++ 4 s, calibrated | 21 / 21 | 14.46% | 89.31% | 0.18% | 0.0188 |
+
+The 4 s policy uses a 0.32 link threshold, 0.20 margin and 0.30 novelty threshold. At 2 s that calibration instead produced 17.66% wrong assignments on the initial batch. Pitch continuity saved 10 of 111 calls while nudging that error rate up to 17.79%. It stays disabled in the live probe. The best result on one group cannot be projected to a different room.
+
+### 17 · Resolving an earlier unknown with a later observation
+
+[Revisit trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50728480511) reused the existing two-second history in the direct CAM++ policy. A slot must extend uninterrupted at least 650 ms into the new block. A correction needs at least 180 ms covering at least 65% of the earlier solo interval. Only the intersection can change. A previously known speaker can become unknown on conflict. Original overlapping intervals stay intact.
+
+On the additional recordings the first-pass DER was 26.30% at 79.64% solo coverage and 1.51% wrong among assigned. Filling unknowns reached 17.14% DER at 88.86% coverage and 1.36% wrong. Withholding direct conflicts as well reached 17.24% DER at 87.75% coverage and 0.24% wrong. All three policies consumed the same neural output. The revision takes one extra block of input to become available. Scored with the original identity permutation, the additional group gained 22,481 ms correct, zero observed wrong solo assignments and 1,969 ms assigned outside solo speech. On the initial group the changes added 72 ms of wrong assignments. These are tentative interpretations.
+
+### 18 · Android model stride
+
+The [one-parameter approximation](https://github.com/fire17/ChronicleAtlas/actions/runs/50728256915) used the phone's pinned model bytes with one CPU thread, 24 kHz mono 48 kbps AAC and 704-frame rollovers. It reproduces the Android interpolation and anonymous profile rules with FFmpeg and Python on Linux. The [Kotlin API](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/sherpa-onnx/kotlin-api/OfflineSpeakerDiarization.kt) exposes the segmentation window shift. Changing it from 0.10 to 0.50 cut diarization RTF from 0.1579 to 0.0553. On stress cases wrong assignments increased from 3.60% to 12.98%. A shift of 1.00 was faster still, but overall wrong assignments rose from 7.43% to 13.30%. No default change is justified by that trial.

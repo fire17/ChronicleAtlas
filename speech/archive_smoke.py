@@ -13,8 +13,13 @@ from .smoke import SCRIPT, synthesize
 
 
 def adts(pcm, aac):
-    run(["ffmpeg", "-v", "error", "-i", str(pcm), "-ar", "24000", "-ac", "1", "-b:a", "48k",
-         "-c:a", "aac", "-f", "adts", str(aac)], check=True)
+    if aac.exists():
+        raise FileExistsError("Refusing to reuse a previous AAC test output")
+    completed = run(["ffmpeg", "-nostdin", "-n", "-v", "error", "-i", str(pcm),
+                     "-ar", "24000", "-ac", "1", "-b:a", "48k",
+                     "-c:a", "aac", "-f", "adts", str(aac)], check=True, stderr=-1)
+    if completed.stderr.strip() or not aac.is_file():
+        raise RuntimeError("AAC fixture encoder failed")
     data = aac.read_bytes()
     frames = pos = 0
     while pos < len(data):

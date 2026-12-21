@@ -1,0 +1,67 @@
+name: Android virtual microphone
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Real time seconds of isolated synthetic tone capture
+        type: choice
+        options: ['120','3600']
+        required: true
+        default: '120'
+permissions: {contents: read}
+concurrency:
+  group: microphone-api33-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  device:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    env:
+      DURATION: ${{ inputs.seconds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+        with: {gradle-version: '8.11.1', cache-read-only: true}
+      - run: |
+          bash ci/android-runtime.sh
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build debug and test APKs before starting the emulator
+        run: |
+          set -eo pipefail
+          for delay in 0 20 45; do
+            sleep "$delay"
+            if gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest --parallel --build-cache --console=plain --no-daemon -Dorg.gradle.jvmargs=-Xmx2g 2>&1 | tee "$RUNNER_TEMP/microphone-build.log"; then
+              break
+            fi
+            if [[ "$delay" = 45 ]] || ! grep -Eq 'Received status code (429|502|503|504)' "$RUNNER_TEMP/microphone-build.log"; then
+              exit 1
+            fi
+          done
+          df -h /
+          free -h
+      - name: Set up a private generated signal without physical audio devices
+        run: bash android/ci-audio-source.sh
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          ram-size: 2048M
+          disk-size: 3072M
+          cores: 2
+          disable-animations: true
+          emulator-options: -no-window -gpu software -feature -Vulkan -no-boot-anim -no-snapshot
+          script: bash android/ci-microphone.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: microphone-metrics
+          path: |
+            microphone.jsonl
+            device-metrics.jsonl
+          retention-days: 3

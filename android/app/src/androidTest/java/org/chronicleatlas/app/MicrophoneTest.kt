@@ -1,0 +1,324 @@
+package org.chronicleatlas.app
+
+import android.Manifest
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.MediaCodec
+import android.media.MediaFormat
+import android.os.Build
+import android.os.Bundle
+import android.os.Debug
+import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.os.Process
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import android.webkit.WebView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONObject
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+/**
+ * No test AudioInput, no pre-granted permissions. A disposable emulator receives only a generated
+ * 997 Hz tone from its isolated runner. This exercise never runs in the ordinary device suite.
+ */
+@RunWith(AndroidJUnit4::class)
+@SdkSuppress(minSdkVersion = 33)
+class MicrophoneTest {
+    private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
+    private val inst get() = InstrumentationRegistry.getInstrumentation()
+    private val power get() = ctx.getSystemService(PowerManager::class.java)!!
+    private val guard get() = ctx.getSystemService(KeyguardManager::class.java)!!
+    private val notifications get() = ctx.getSystemService(NotificationManager::class.java)!!
+    private lateinit var screen: ActivityScenario<MainActivity>
+    private val cpu = Process.getElapsedCpuTime()
+    private var began = 0L
+    private var lockedMs = 0L
+    private var mediaWhileLocked = 0L
+    private var recreated = 0
+    private var previews = 0
+    private var nonzero = 0
+    private var largestSyncLag = 0L
+    private var lastProgress = 0L
+    private var lastCursor = 0L
+    private var nextReport = 0L
+    private fun now() = SystemClock.elapsedRealtime()
+    private fun elapsed() = if (began == 0L) 0L else now() - began
+
+    private fun report(stage: String, extra: JSONObject = JSONObject()) {
+        val runtime = Runtime.getRuntime()
+        val values = extra.put("stage",stage).put("wallMs",elapsed()).put("lockedMs",lockedMs)
+            .put("lockedMediaMs",mediaWhileLocked).put("recreated",recreated)
+            .put("elapsedMs",Capture.elapsedMs).put("savedMs",Capture.savedMs)
+            .put("signalChecks",previews).put("signalDetected",nonzero)
+            .put("maxSyncLagMs",largestSyncLag).put("cpuMs",Process.getElapsedCpuTime()-cpu)
+            .put("heapBytes",runtime.totalMemory()-runtime.freeMemory())
+            .put("nativeHeapBytes",Debug.getNativeHeapAllocatedSize()).put("freeBytes",ctx.filesDir.usableSpace)
+        inst.sendStatus(2,Bundle().apply { putString("stream","AtlasMic $values\n") })
+    }
+
+    private fun until(label: String, limitMs: Long = 30_000, predicate: () -> Boolean) {
+        val deadline = now() + limitMs
+        while (!predicate()) {
+            check(now() < deadline) { "Timeout at $label" }
+            Thread.sleep(150)
+        }
+    }
+
+    private fun evaluate(script: String): String {
+        val done = CountDownLatch(1)
+        var value = ""
+        screen.onActivity { host ->
+            val web = host.window.decorView.findViewWithTag<WebView>("atlas-shell")
+            if (web == null) done.countDown()
+            else web.evaluateJavascript(script) {
+                value = it.orEmpty()
+                done.countDown()
+            }
+        }
+        check(done.await(12,TimeUnit.SECONDS)) { "No WebView callback" }
+        return value
+    }
+
+    private fun ready() = until("visible recorder") {
+        evaluate("Boolean(window.AtlasNative && document.querySelector('[data-act=record]'))") == "true"
+    }
+
+    private fun click(action: String) = until("recording control") {
+        evaluate("(() => {const b=[...document.querySelectorAll('[data-act=$action]')]" +
+            ".find(el=>el.getClientRects().length&&!el.disabled);if(!b)return false;b.click();return true})()") == "true"
+    }
+
+    private fun granted(permission: String) =
+        ctx.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun authorize() {
+        val automation = inst.uiAutomation
+        until("Android permission dialogs") {
+            if (granted(Manifest.permission.RECORD_AUDIO) && granted(Manifest.permission.POST_NOTIFICATIONS))
+                return@until true
+            val window = automation.rootInActiveWindow ?: return@until false
+            val pkg = window.packageName?.toString()
+            if (pkg !in setOf("com.android.permissioncontroller","com.google.android.permissioncontroller"))
+                return@until false
+            if (window.findAccessibilityNodeInfosByText(ctx.getString(R.string.app_name)).isEmpty())
+                return@until false
+            for (label in listOf("While using the app","Allow")) {
+                val button = window.findAccessibilityNodeInfosByText(label).firstOrNull {
+                    it.isEnabled && it.isClickable && it.text?.toString()?.equals(label,true) == true
+                } ?: continue
+                if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    Thread.sleep(300)
+                    break
+                }
+            }
+            false
+        }
+        report("granted")
+    }
+
+    private fun device(command: String) {
+        ParcelFileDescriptor.AutoCloseInputStream(inst.uiAutomation.executeShellCommand(command))
+            .bufferedReader().use { it.readText() }
+    }
+
+    private fun wake() {
+        device("input keyevent KEYCODE_WAKEUP")
+        until("display wake") { power.isInteractive }
+        if (guard.isKeyguardLocked) device("wm dismiss-keyguard")
+        until("return from keyguard") {
+            var focused = false
+            inst.runOnMainSync { focused = Capture.screen.get()?.hasWindowFocus() == true }
+            !guard.isKeyguardLocked && focused
+        }
+    }
+
+    private fun foreground(): Boolean = notifications.activeNotifications.any {
+        it.id == 1 && it.notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0 &&
+            it.notification.actions.orEmpty().any { action -> action.title.toString() == ctx.getString(R.string.stop) }
+    }
+
+    private fun observe(id: String, locked: Boolean, deadline: Long) {
+        while (elapsed() < deadline) {
+            check(Capture.id == id && Capture.status == "recording") { "Capture lost while monitoring" }
+            if (locked) check(!power.isInteractive && guard.isKeyguardLocked) { "Unexpected unlock" }
+            val saved = Capture.savedMs
+            check(saved >= lastCursor)
+            if (saved > lastCursor) {
+                lastCursor = saved
+                lastProgress = now()
+            }
+            check(now()-lastProgress < 15_000) { "No durable recording progress" }
+            previews++
+            if (Capture.level > 0.06 && !Capture.muted) nonzero++
+            largestSyncLag = maxOf(largestSyncLag,Capture.elapsedMs-saved)
+            if (elapsed() >= nextReport) {
+                check(foreground()) { "Foreground notification missing" }
+                report(if (locked) "locked" else "progress")
+                nextReport = elapsed()+30_000
+            }
+            Thread.sleep(250)
+        }
+    }
+
+    private fun recreate(id: String) {
+        screen.recreate()
+        ready()
+        check(id == Capture.id && Capture.status == "recording")
+        check(evaluate("JSON.parse(AtlasNative.call(JSON.stringify({action:'state'}))).status==='recording'") == "true")
+        recreated++
+        report("recreated")
+    }
+
+    private fun lockUntil(id: String, deadline: Long) {
+        device("input keyevent KEYCODE_SLEEP")
+        until("screen off and keyguard") { !power.isInteractive && guard.isKeyguardLocked }
+        val start = elapsed()
+        val media = Capture.elapsedMs
+        report("sleep")
+        observe(id,true,deadline)
+        lockedMs += elapsed()-start
+        mediaWhileLocked += Capture.elapsedMs-media
+        wake()
+        report("awake")
+        recreate(id)
+    }
+
+    /** Decode short samples of the actual saved AAC. A timer advancing on silence cannot pass. */
+    private fun tone(segment: Segment): Int {
+        val bytes = segment.file.readBytes()
+        val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+        var positive = false
+        var cycles = 0
+        var seen = 0
+        var count = 0
+        var energy = 0.0
+        val info = MediaCodec.BufferInfo()
+        try {
+            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,Adts.RATE,1)
+            format.setByteBuffer("csd-0",ByteBuffer.wrap(byteArrayOf(0x13,0x08)))
+            codec.configure(format,null,null,0)
+            codec.start()
+            var cursor = 0
+            var sent = 0
+            val deadline = now()+10_000
+            while (count < Adts.RATE*2) {
+                check(now() < deadline) { "Decoder stalled" }
+                val input = codec.dequeueInputBuffer(5_000)
+                if (input >= 0) {
+                    val size = Adts.size(bytes,cursor)
+                    check(size > Adts.HEADER)
+                    checkNotNull(codec.getInputBuffer(input)).apply {
+                        clear()
+                        put(bytes,cursor+Adts.HEADER,size-Adts.HEADER)
+                    }
+                    codec.queueInputBuffer(input,0,size-Adts.HEADER,
+                        sent * Adts.SAMPLES * 1_000_000L / Adts.RATE,0)
+                    cursor += size
+                    sent++
+                }
+                val output = codec.dequeueOutputBuffer(info,5_000)
+                if (output >= 0) {
+                    try {
+                        val pcm = checkNotNull(codec.getOutputBuffer(output)).order(ByteOrder.LITTLE_ENDIAN)
+                        for (i in info.offset until info.offset+info.size step 2) {
+                            val value = pcm.getShort(i).toInt()
+                            if (seen++ < Adts.RATE / 2) continue
+                            if (value > 64 && !positive) { positive = true; cycles++ }
+                            if (value < -64) positive = false
+                            energy += value.toDouble()*value
+                            count++
+                        }
+                    } finally {
+                        codec.releaseOutputBuffer(output,false)
+                    }
+                }
+            }
+        } finally {
+            runCatching { codec.stop() }
+            codec.release()
+        }
+        val frequency = cycles * Adts.RATE / count
+        val rms = sqrt(energy/count).toInt()
+        report("tone",JSONObject().put("estimatedHz",frequency).put("rms",rms).put("offsetMs",segment.offsetMs))
+        check(frequency in 940..1050 && rms > 64) { "Tone mismatch in saved audio" }
+        return frequency
+    }
+
+    @Test fun foregroundMicAcrossLocks() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("isolatedMic") == "synthetic-997")
+        val seconds = args.getString("micSeconds")?.toLong() ?: error("Missing duration")
+        check(seconds in setOf(120L,3600L))
+        check(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
+        check(!guard.isDeviceSecure && InputFactory.synthetic == null && Archive.list(ctx).length() == 0)
+        check(!Integration.enabled(ctx) && AudioBackup.scope(ctx) == null)
+        check(!granted(Manifest.permission.RECORD_AUDIO) && !granted(Manifest.permission.POST_NOTIFICATIONS))
+        screen = openTestScreen()
+        var session: String? = null
+        try {
+            ready()
+            check(evaluate("JSON.parse(AtlasNative.call(JSON.stringify({action:'start'}))).ok") == "false")
+            click("record")
+            until("explicit in-app consent") { evaluate("!!document.querySelector('[data-act=start]')") == "true" }
+            check(Capture.status == "idle" && !granted(Manifest.permission.RECORD_AUDIO))
+            report("consent")
+            click("start")
+            authorize()
+            until("microphone foreground service") { Capture.status == "recording" && foreground() }
+            val id = checkNotNull(Capture.id)
+            session = id
+            began = now()
+            lastProgress = now()
+            val target = seconds*1000
+            observe(id,false,8_000)
+            check(nonzero > 0) { "No synthetic source reached AudioRecord" }
+            recreate(id)
+            lockUntil(id,target*35/100)
+            lockUntil(id,target*67/100)
+            lockUntil(id,target*94/100)
+            observe(id,false,target)
+            click("record")
+            click("stop")
+            val wall = elapsed()
+            until("finalize") { Capture.status == "idle" && !foreground() }
+            val audit = AudioIntegrity.audit(ctx,id)
+            check(audit.getString("state") == "verified")
+            val segments = Archive.segments(ctx,id)
+            val full = segments.filter { it.durationMs >= 6_000 }
+            check(full.size >= 3)
+            listOf(full.first(),full[full.size/2],full.last()).forEach { tone(it) }
+            val duration = audit.getLong("durationMs")
+            val values = JSONObject().put("recordingWallMs",wall).put("durationMs",duration)
+                .put("driftMs",duration-wall).put("segments",segments.size)
+                .put("frameGaps",audit.getInt("gaps")).put("bytes",segments.sumOf { it.file.length() })
+                .put("signalWarnings",audit.optInt("signalWarnings"))
+            report("verified",values)
+            check(recreated == 4 && lockedMs >= target*6/10 && mediaWhileLocked >= lockedMs*9/10)
+            check(abs(duration-wall) <= 1000 + wall/40) { "Excessive media clock drift" }
+            check(nonzero >= previews*9/10) { "Insufficient signal continuity" }
+            report("passed",values)
+        } finally {
+            if (!power.isInteractive || guard.isKeyguardLocked) runCatching { wake() }
+            Capture.command("stop")
+            until("cleanup") { Capture.status == "idle" }
+            session?.let { if (Archive.dir(ctx,it).exists()) Archive.delete(ctx,it) }
+            screen.finishTestScreen()
+        }
+    }
+}
