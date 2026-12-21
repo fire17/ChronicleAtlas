@@ -2,6 +2,7 @@ package org.chronicleatlas.app
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
@@ -249,6 +250,31 @@ class MicrophoneTest {
         }
     }
 
+    /** The synthetic input remains English. Inspect only the draft lifecycle and our child PSS. */
+    private fun exerciseCaptions(id: String, analyzer: LockedInference) {
+        click("recapToggle")
+        fun visible() = LiveCaptions.activeFor(id) && evaluate("Boolean(!document.hidden && " +
+            "document.querySelector('dialog[open] #live-caption .caption-text')?.getClientRects().length)") == "true"
+        until("visible preview",8_000L) { visible() }
+        val lease = checkNotNull(LiveCaptions.frameLease())
+        val opened = now()
+        observe(id,false,elapsed()+3250L)
+        check(visible() && LiveCaptions.frameLease() === lease && !lease.failed)
+        val manager = checkNotNull(ctx.getSystemService(ActivityManager::class.java))
+        val child = manager.runningAppProcesses.orEmpty().single { process ->
+            process.uid == Process.myUid() && process.processName == ctx.packageName+":captions"
+        }
+        val pss = manager.getProcessMemoryInfo(intArrayOf(child.pid)).single().totalPss
+        val visibleMs = now()-opened
+        click("recapToggle")
+        until("release preview",5_000L) {
+            !lease.alive() && !LiveCaptions.activeFor(id) &&
+                evaluate("!document.querySelector('#live-caption')") == "true"
+        }
+        analyzer.restoreMultilingual(id,visibleMs,pss)
+        report("caption-closed")
+    }
+
     private fun recreate(id: String) {
         screen.recreate()
         ready()
@@ -344,7 +370,8 @@ class MicrophoneTest {
         val seconds = args.getString("micSeconds")?.toLong() ?: error("Missing duration")
         if (source == "synthetic-english") {
             val period = checkNotNull(args.getString("micWindow")).toInt()
-            speech = LockedInference(ctx,seconds,period,args.getString("micReview") == "true")
+            speech = LockedInference(ctx,seconds,period,args.getString("micReview") == "true",
+                args.getString("micQuiet") == "true",args.getString("micCaptions") == "true")
         } else check(seconds in setOf(120L,3600L,14_400L))
         check(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
         check(!guard.isDeviceSecure && InputFactory.synthetic == null && Archive.list(ctx).length() == 0)
@@ -363,6 +390,11 @@ class MicrophoneTest {
                     analysis.prepareReview()
                     until("acoustic model installation",420_000) { analysis.reviewReady() }
                 }
+                if (analysis.captions) {
+                    analysis.prepareCaptions()
+                    until("caption model installation",420_000) { analysis.captionsReady() }
+                    Capture.changed()
+                }
                 report("installed")
             }
             check(evaluate("JSON.parse(AtlasNative.call(JSON.stringify({action:'start'}))).ok") == "false")
@@ -378,13 +410,16 @@ class MicrophoneTest {
             began = now()
             lastProgress = now()
             val target = seconds*1000
-            speech?.signal()
+            speech?.let { analyzer ->
+                analyzer.signal()
+                if (analyzer.captions) exerciseCaptions(id,analyzer)
+            }
             observe(id,false,8_000)
             check(nonzero > 0) { "No synthetic source reached AudioRecord" }
             recreate(id)
             // Finish the last lock just before stopping. Otherwise an automatic display timeout
             // can hide the visible stop control during an hour-scale final unlocked interval.
-            val locks = if (seconds == 14_400L) listOf(target/20,target*15/100,target/4,target/2,
+            val locks = if (seconds >= 10_800L) listOf(target/20,target*15/100,target/4,target/2,
                 target*9/10,target-8_000L) else listOf(target*35/100,target*67/100,target-8_000L)
             locks.forEach { deadline -> lockUntil(id,deadline) }
             observe(id,false,target)
@@ -434,7 +469,14 @@ class MicrophoneTest {
                 check(values.getInt("signalPairsMatched") == values.getInt("signalPairs"))
                 val scores = values.getJSONObject("scores")
                 check(scores.getInt("matchedTokens") > 0)
-                if (analyzer.review) check(scores.getInt("reviewedRows") > 0)
+                if (analyzer.review) {
+                    check(scores.getInt("reviewedRows") > 0)
+                    if (analyzer.quiet || analyzer.captions) {
+                        check(!values.getBoolean("reviewFallback"))
+                        check(scores.getInt("fallbackRows") == 0)
+                        check(scores.getInt("reviewedRows") == scores.getInt("evidenceRows"))
+                    }
+                }
             }
             report("passed",values)
         } finally {

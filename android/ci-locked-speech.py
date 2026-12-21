@@ -24,14 +24,14 @@ def main():
     require(subprocess.check_output(["adb", "get-serialno"]).startswith(b"emulator-"))
     require(subprocess.check_output(["adb", "shell", "getprop", "ro.kernel.qemu"]).strip() == b"1")
     seconds = int(env["DURATION"])
-    require(seconds in (180, 900, 3600))
+    require(seconds in (180, 900, 3600, 10800))
     clip = Path("android/app/src/debug/assets/pace.pcm").read_bytes()
     require(48000 < len(clip) < 480000 and len(clip) % 2 == 0)
     block = clip + bytes(30 * 48000 - len(clip))
 
     # The instrumentation publishes this empty request only once AudioRecord is running.
     # A line-oriented log reader could miss the event if one of the pipes buffers status lines.
-    deadline = time.monotonic() + 1020
+    deadline = time.monotonic() + 1500
     while time.monotonic() < deadline:
         ready = subprocess.run(["adb", "shell", "run-as", "org.chronicleatlas.app",
                                 "ls", "cache/atlas-voice-request"],

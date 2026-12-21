@@ -40,7 +40,7 @@ def reduce_rows(events, device):
     final = next((row for row in reversed(events) if row.get("stage") in {"passed", "verified"}), {})
     signal = next((row["inputSignal"] for row in reversed(events) if "inputSignal" in row), {})
     active = [row for row in events if row.get("stage") in
-              {"progress", "locked", "sleep", "awake", "recreated"} and row.get("elapsedMs", 0) > 0]
+              {"progress", "locked", "sleep", "awake", "recreated", "caption-closed"} and row.get("elapsedMs", 0) > 0]
     intervals = [(b["wallMs"] - a["wallMs"], b["elapsedMs"] - a["elapsedMs"])
                  for a, b in zip(active, active[1:]) if b["wallMs"] - a["wallMs"] >= 1000]
     lag = [row["wallMs"] - row["elapsedMs"] for row in active]
@@ -87,6 +87,7 @@ def reduce_rows(events, device):
         "activeProcessCpuFraction": None,
         "appPssKiB": span(pss),
         "acousticProcessPssKiB": span(nonempty(device, "acousticPssKiB")),
+        "captionProcessPssKiB": span(nonempty(device, "captionProcessPssKiB")),
         "appPssMedianByQuarterKiB": quarters(pss),
         "javaHeapBytes": span(nonempty(active, "heapBytes")),
         "nativeHeapBytes": span(nonempty(active, "nativeHeapBytes")),
@@ -99,6 +100,8 @@ def reduce_rows(events, device):
     if "windowSeconds" in final:
         overview["lockedSpeech"] = {key: final.get(key) for key in (
             "reviewRequested", "reviewFallback", "windowSeconds", "completedLive", "completedSegments", "doneThroughMs",
+            "quietCuts", "earlySeals", "minimumFullFrames", "maximumFullFrames",
+            "captionRequested", "captionClosed", "captionVisibleMs", "captionPssKiB", "captionCompletedAtMs",
             "lockedCompletions", "lockedEvidenceRows", "maxPending", "maxPendingMediaMs",
             "completionP50Ms", "completionP95Ms", "observedPollGapMaxMs", "drainMs",
             "peakNativeHeapBytes", "signalPairs", "signalPairsMatched", "firstPairStartMs",
@@ -127,7 +130,11 @@ if __name__ == "__main__":
     print("The Android app and instrumentation share a process. PSS includes shared memory proportionally.")
     if "lockedSpeech" in summary:
         print("Each pair repeats the same synthetic English speech every 30 seconds through the emulator.")
-        print("Process CPU is measured only for the main app. The optional acoustic service is separate.")
+        print("Process CPU covers the main app. The acoustic and caption processes have separate sampled PSS.")
+        if summary["lockedSpeech"]["captionRequested"]:
+            print("The optional Hebrew preview checks only lifecycle on the first synthetic English pair.")
+            print("The app returns to multilingual before the first seal. Preview text is never logged or scored.")
+            print("The captionPssKiB field comes from one same-UID Android sample while the preview is visible.")
         print("Silence between pairs is intentional. Saved audio is compared in 20 ms RMS envelopes.")
         print("The observed queue counters and synthetic token scores do not measure real conversation accuracy.")
     else:

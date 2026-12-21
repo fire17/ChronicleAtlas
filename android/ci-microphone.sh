@@ -16,11 +16,14 @@ case "${MIC_SOURCE_KIND:-tone}" in
     screen_timeout=60000
     ;;
   synthetic-english)
-    case "$DURATION" in 180|900|3600) ;; *) exit 1 ;; esac
+    case "$DURATION" in 180|900|3600|10800) ;; *) exit 1 ;; esac
     case "$WINDOW" in 10|30) ;; *) exit 1 ;; esac
     source_kind=synthetic-english
-    overhead=2400
-    screen_timeout=1200000
+    for option in "$MIC_REVIEW" "$MIC_QUIET" "$MIC_CAPTIONS"; do
+      case "$option" in true|false) ;; *) exit 1 ;; esac
+    done
+    overhead=3300
+    screen_timeout=1800000
     ;;
   *) exit 1 ;;
 esac
@@ -57,7 +60,9 @@ if [[ "$source_kind" == synthetic-english ]]; then
   speech_pid=$!
 fi
 timeout --foreground -k 10 "$((DURATION + overhead))" adb shell am instrument -w \
-  -e class org.chronicleatlas.app.MicrophoneTest -e isolatedMic "$source_kind" -e micReview "${MIC_REVIEW:-false}" -e micWindow "${WINDOW:-30}" -e micSeconds "$DURATION" -e micRate "$MIC_RATE" \
+  -e class org.chronicleatlas.app.MicrophoneTest -e isolatedMic "$source_kind" \
+  -e micReview "${MIC_REVIEW:-false}" -e micQuiet "${MIC_QUIET:-false}" -e micCaptions "${MIC_CAPTIONS:-false}" \
+  -e micWindow "${WINDOW:-30}" -e micSeconds "$DURATION" -e micRate "$MIC_RATE" \
   org.chronicleatlas.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/microphone.log"
 grep -F '"stage":"passed"' "$RUNNER_TEMP/microphone.log"
 if [[ -n "$speech_pid" ]]; then

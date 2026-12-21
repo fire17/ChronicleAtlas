@@ -16,7 +16,7 @@ import kotlin.math.sqrt
  * the isolated PulseAudio controller when to start generating speech. No microphone replacement.
  */
 internal class LockedInference(private val ctx: Context, private val seconds: Long, val period: Int,
-                               val review: Boolean) {
+                               val review: Boolean, val quiet: Boolean, val captions: Boolean) {
     private val request = File(ctx.cacheDir,"atlas-voice-request")
     private val database get() = Integration.db(ctx).readableDatabase
     private val pending = mutableMapOf<Long,Long>()
@@ -33,6 +33,13 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
     private var stopped = 0L
     private var liveCompletions = 0
     private var drainMs = 0L
+    private var captionVisibleMs = 0L
+    private var captionPssKiB = 0
+    private var captionClosed = false
+    private var captionCompletedAtMs = 0L
+    private val profile = RecordingProfile(period,48,quiet)
+    private val earliestSeal = Adts.ms((profile.segmentFrames - (if (quiet) 58 else 0)).toLong())
+
     private fun now() = SystemClock.elapsedRealtime()
 
     private fun call(action: String) = checkNotNull(Integration.call(checkNotNull(Capture.screen.get()),
@@ -40,8 +47,10 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
 
     fun prepare() {
         check(!request.exists())
-        check(seconds in setOf(180L,900L,3600L) && period in setOf(10,30))
-        Archive.configure(ctx,JSONObject().put("segmentSeconds",period).put("bitrateKbps",48))
+        check(seconds in setOf(180L,900L,3600L,10800L) && period in setOf(10,30))
+        Archive.configure(ctx,JSONObject().put("segmentSeconds",period).put("bitrateKbps",48)
+            .put("quietCuts",quiet))
+        check(Archive.profile(ctx) == profile)
         call("installEngine")
     }
 
@@ -65,6 +74,34 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
         return state == "ready"
     }
 
+    fun prepareCaptions() {
+        check(captions)
+        val request = JSONObject().put("action","installHebrew").put("consent",true)
+        check(Integration.call(checkNotNull(Capture.screen.get()),request)?.getBoolean("ok") == true)
+    }
+
+    fun captionsReady(): Boolean {
+        val status = call("engine")
+        val state = status.getString("hebrewState")
+        check(state != "error" && state != "absent")
+        return state == "ready" && status.getBoolean("hebrewEnabled") && status.getBoolean("captionAvailable")
+    }
+
+    /** Exercise lifecycle only. Do not mix preview-language processing into the English fixture. */
+    fun restoreMultilingual(id: String, visibleMs: Long, pss: Int) {
+        check(captions && visibleMs >= 3200 && pss > 0 && Capture.id == id && !LiveCaptions.activeFor(id))
+        val request = JSONObject().put("action","selectHebrew").put("enabled",false)
+        check(Integration.call(checkNotNull(Capture.screen.get()),request)?.getBoolean("ok") == true)
+        check(HebrewPack.activeDir(ctx) == null)
+        captionCompletedAtMs = Capture.elapsedMs
+        check(captionCompletedAtMs < earliestSeal)
+        check(checkNotNull(Archive.read(Archive.dir(ctx,id))).getInt("segments") == 0)
+        captionVisibleMs = visibleMs
+        captionPssKiB = pss
+        captionClosed = true
+        Capture.changed()
+    }
+
     fun signal() { check(request.createNewFile()) }
 
     fun stop() {
@@ -79,6 +116,7 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
 
     fun poll(id: String, locked: Boolean) {
         check(Integration.enabled(ctx))
+        if (captions && (locked || captionClosed)) check(captionClosed && !LiveCaptions.activeFor(id))
         val time = now()
         peakNative = maxOf(peakNative,Debug.getNativeHeapAllocatedSize())
         if (previous > 0 && stopped == 0L) pollGap = maxOf(pollGap,time-previous)
@@ -125,7 +163,10 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
 
     fun status(target: JSONObject) {
         fun p(q: Double) = if (latencies.isEmpty()) -1L else latencies.sorted()[ceil(q*latencies.size).toInt()-1]
-        target.put("reviewRequested",review).put("reviewFallback",reviewFallback)
+        target.put("reviewRequested",review).put("reviewFallback",reviewFallback).put("quietCuts",quiet)
+            .put("captionRequested",captions).put("captionVisibleMs",captionVisibleMs)
+            .put("captionPssKiB",captionPssKiB).put("captionClosed",captionClosed)
+            .put("captionCompletedAtMs",captionCompletedAtMs)
         target.put("windowSeconds",period).put("doneThroughMs",through).put("completedSegments",latencies.size)
             .put("completedLive",if (stopped == 0L) latencies.size else liveCompletions)
             .put("lockedCompletions",lockedCompletions).put("lockedEvidenceRows",lockedEvidence)
@@ -154,10 +195,12 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
         for (part in parts) {
             val data = pcm16k(part.file)
             val start = part.offsetMs*16
-            for (i in data.indices) {
-                val bin = ((start+i)/320).toInt()
-                if (bin < waveform.size) waveform[bin] += data[i].toDouble()*data[i]
-            }
+            try {
+                for (i in data.indices) {
+                    val bin = ((start+i)/320).toInt()
+                    if (bin < waveform.size) waveform[bin] += data[i].toDouble()*data[i]
+                }
+            } finally { data.fill(0f) }
         }
         for (i in waveform.indices) waveform[i] = sqrt(waveform[i]/320)
         val referencePower = ref.sumOf { it*it }
@@ -194,6 +237,16 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
 
     fun measure(id: String, parts: List<Segment>, target: JSONObject) {
         val start = now()
+        val metadata = checkNotNull(Archive.read(Archive.dir(ctx,id)))
+        check(metadata.getBoolean("quietCuts") == quiet)
+        check(!captions || captionClosed)
+        val full = parts.dropLast(1)
+        val limit = profile.segmentFrames.toLong()
+        check(full.isNotEmpty() && full.all { it.frames in limit-58..limit })
+        val early = full.count { it.frames < limit }
+        check((early > 0) == quiet) { "No observed change in the selected recording policy" }
+        target.put("earlySeals",early).put("minimumFullFrames",full.minOf { it.frames })
+            .put("maximumFullFrames",full.maxOf { it.frames })
         val offsets = anchors(parts,target)
         if (target.getInt("signalPairsMatched") < offsets.size) return
         val split = ctx.assets.open("pace.split").bufferedReader().use { it.readText().trim().toLong() }
@@ -206,6 +259,7 @@ internal class LockedInference(private val ctx: Context, private val seconds: Lo
                 val begin = item.getLong("start_ms")
                 val end = item.getLong("end_ms")
                 check(!item.getBoolean("verified") && item.getString("sessionId") == id)
+                if (captions) check(item.getString("model").startsWith("whisper-base-int8/"))
                 check(begin >= 0 && end > begin && end <= through)
                 val i = parts.binarySearchBy(begin) { it.offsetMs }
                 val index = if (i >= 0) i else -i-2

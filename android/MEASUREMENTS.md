@@ -18,6 +18,12 @@ The two forced-rate tests used the normal AudioRecord reader and converted every
 
 A [four-hour attempt](https://github.com/fire17/ChronicleAtlas/actions/runs/50740159148) was cancelled during Gradle dependency resolution after HTTP 429 responses. It produced no recording measurements.
 
+### Locked speech with quiet boundaries and an optional preview
+
+The [locked workflow](../.github/workflows/locked-inference.yml) accepts `180`, `900`, `3600` or `10800` wall-clock seconds. The longest profile schedules six lock intervals, seven activity recreations and 360 repetitions. The `quiet` input turns on the production boundary preference. The check reads it back from the saved archive, verifies the recorded limits and requires at least one actual early seal in quiet mode. With `review` plus either `quiet` or `captions`, the test requires review on every evidence row with no fallback.
+
+The optional `captions` check enables the Hebrew preview while the first generated English pair plays. This checks lifecycle only. The WebView must show the same active preview through a renewal of its three-second lease. A [same-UID diagnostic sample](https://developer.android.com/reference/android/app/ActivityManager#getProcessMemoryInfo(int%5B%5D)) records caption-process proportional memory while visible. The view closes and returns to multilingual analysis before the first file seals. Every stored row must then come from the multilingual model. The preview must remain closed while locked. The ordinary 20-second memory samples can miss brief processes. The artifacts contain aggregate counters and resource readings, with no audio or recognized text.
+
 ## Long synthetic input through the encoder
 
 The [four-hour paced run](https://github.com/fire17/ChronicleAtlas/actions/runs/50723795121) replaced microphone reads with generated PCM, leaving the foreground service and AAC encoder in place. It included a pause and resume, activity recreation, seeking, playback and torn-tail recovery. At revision `831b9be`, all 337,500 expected packets were present across 480 segments and 88,762,502 bytes. The largest sampled gap between encoded and synced positions was 1,792 ms. Maximum input read interval was 61 ms. Active process CPU averaged 3.15% of one core. The 717 sampled app PSS measurements had a median of 101,077 KiB and a peak of 107,074 KiB. The final quarter median was 16,507 KiB above the first quarter median.

@@ -1,12 +1,12 @@
 name: Android locked speech inference
-run-name: Capture ${{ inputs.seconds }} seconds of locked synthetic speech at ${{ inputs.rate }} Hz and ${{ inputs.window }} second windows (review ${{ inputs.review }})
+run-name: Capture ${{ inputs.seconds }} seconds of locked synthetic speech at ${{ inputs.rate }} Hz and ${{ inputs.window }} second windows (review ${{ inputs.review }}, quiet ${{ inputs.quiet }}, captions ${{ inputs.captions }})
 on:
   workflow_dispatch:
     inputs:
       seconds:
         description: Real time seconds of isolated synthetic speech capture
         type: choice
-        options: ['180','900','3600']
+        options: ['180','900','3600','10800']
         required: true
         default: '180'
       window:
@@ -25,17 +25,27 @@ on:
         description: Include the optional acoustic service and its separate model
         type: boolean
         default: false
+      quiet:
+        description: Prefer quiet boundaries in the production recorder
+        type: boolean
+        default: false
+      captions:
+        description: Exercise visible Hebrew preview then return to multilingual before the first seal
+        type: boolean
+        default: false
 permissions: {contents: read}
 concurrency:
-  group: locked-speech-api33-${{ inputs.review }}-${{ inputs.window }}-${{ inputs.rate }}-${{ github.ref }}
+  group: locked-speech-api33-${{ inputs.captions }}-${{ inputs.quiet }}-${{ inputs.review }}-${{ inputs.window }}-${{ inputs.rate }}-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   device:
     runs-on: ubuntu-24.04
-    timeout-minutes: 125
+    timeout-minutes: 255
     env:
       MIC_SOURCE_KIND: synthetic-english
       MIC_REVIEW: ${{ inputs.review }}
+      MIC_QUIET: ${{ inputs.quiet }}
+      MIC_CAPTIONS: ${{ inputs.captions }}
       WINDOW: ${{ inputs.window }}
       MIC_RATE: ${{ inputs.rate }}
       DURATION: ${{ inputs.seconds }}
