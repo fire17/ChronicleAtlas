@@ -2,11 +2,22 @@ package org.chronicleatlas.app
 
 import android.content.Context
 import android.util.AtomicFile
+import android.system.Os
+import android.system.OsConstants
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+
+// File data and its directory entry have separate durability requirements.
+// Some Android filesystems do not support fsync on directories.
+private fun File.syncDirectory() {
+    runCatching {
+        val fd = Os.open(path, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+        try { Os.fsync(fd) } finally { Os.close(fd) }
+    }
+}
 
 internal object Archive {
     private const val DAY = 86_400_000L
@@ -32,6 +43,7 @@ internal object Archive {
         try {
             stream.write(json.toString().toByteArray())
             atomic.finishWrite(stream)
+            folder.syncDirectory()
         } catch (e: Exception) {
             atomic.failWrite(stream)
             throw e
@@ -48,6 +60,7 @@ internal object Archive {
         val id = UUID.randomUUID().toString()
         val folder = dir(context, id)
         check(folder.mkdirs())
+        root(context).syncDirectory()
         val json = JSONObject().put("id", id).put("startedAt", System.currentTimeMillis())
             .put("durationMs", 0L).put("segments", 0).put("retentionDays", days(context))
             .put("bytes", 0L).put("status", "recording").put("recovered", false)
@@ -76,6 +89,7 @@ internal object Archive {
         check(id != Capture.id && source.isDirectory)
         val trash = File(root(context), ".$id.deleting")
         check(source.renameTo(trash))
+        root(context).syncDirectory()
         finishDelete(context, id, trash)
     }
 
@@ -120,6 +134,7 @@ internal object Archive {
                 if (started <= 0) record.put("startedAt", chunks.first().startedAt)
                 record.put("segments", chunks.size).put("durationMs", tail.offsetMs + tail.durationMs)
                     .put("bytes", chunks.sumOf { it.file.length() })
+                    .put("endedAt", tail.startedAt + tail.durationMs)
                     .put("status", "interrupted").put("recovered", true)
                 write(folder, record)
                 runCatching {
@@ -148,6 +163,7 @@ internal class Journal(private val context: Context, private val json: JSONObjec
             val name = start.toString().padStart(16, '0') + "_$wall.part"
             partial = File(folder, name)
             check(partial.createNewFile())
+            folder.syncDirectory()
             stream = FileOutputStream(partial)
         }
         stream!!.write(frame, 0, length)
@@ -170,6 +186,7 @@ internal class Journal(private val context: Context, private val json: JSONObjec
         Capture.savedMs = Adts.ms(frames)
         json.put("bytes", json.getLong("bytes") + file.length())
             .put("segments", json.getInt("segments") + 1).put("durationMs", Capture.savedMs)
+            .put("endedAt", wall + Adts.ms(frames) - Adts.ms(start))
         Archive.write(folder, json)
         runCatching {
             Integration.onSegment(context, id, file, Adts.ms(start), Adts.ms(frames) - Adts.ms(start), wall)

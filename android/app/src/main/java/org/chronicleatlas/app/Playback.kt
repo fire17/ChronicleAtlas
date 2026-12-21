@@ -116,7 +116,15 @@ internal class Playback(private val context: Context) {
         var written = 0L
         var eof = false
         var progress = SystemClock.elapsedRealtime()
-        fun head(): Long = track.playbackHeadPosition.toLong() and 0xffffffffL
+        // AudioTrack wraps after ~49.7h at 24 kHz.
+        var previous = 0L
+        var wraps = 0L
+        fun head(): Long {
+            val now = track.playbackHeadPosition.toLong() and 0xffffffffL
+            if (now < previous) wraps += 1L shl 32
+            previous = now
+            return wraps + now
+        }
         fun position() {
             if (token == generation.get()) offset = Adts.ms(start) + head() * 1000 / Adts.RATE
         }

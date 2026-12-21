@@ -15,6 +15,7 @@ android {
         versionName = "0.1.$versionCode"
     }
     sourceSets["main"].assets.srcDir(rootProject.file("../web"))
+    packaging { jniLibs.useLegacyPackaging = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

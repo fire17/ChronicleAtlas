@@ -37,7 +37,7 @@ internal fun evidence(session:String, start:Long, end:Long, wall:Long, speaker:S
 /** Derived rows have a stable media key. A single commit advances queue, evidence and voice state. */
 internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db",null,1) {
     init { setWriteAheadLoggingEnabled(true) }
-    override fun onConfigure(db: SQLiteDatabase) { db.execSQL("PRAGMA secure_delete=ON") }
+    override fun onConfigure(db: SQLiteDatabase) { db.rawQuery("PRAGMA secure_delete=ON",null).use { it.moveToFirst() } }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion:Int, newVersion:Int) = error("Unknown schema")
     override fun onCreate(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE segments(s TEXT, pos INTEGER, name TEXT, duration INTEGER, wall INTEGER, done INTEGER DEFAULT 0, PRIMARY KEY(s,pos))")
@@ -91,7 +91,7 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
                     db.execSQL("INSERT OR REPLACE INTO centroid VALUES(?,?,?)",arrayOf(chunk.session,n,buf.array()))
                 }
             }
-            db.execSQL("UPDATE segments SET done=? WHERE s=? AND pos=?",arrayOf(state,chunk.session,chunk.offset))
+            db.execSQL("UPDATE segments SET done=? WHERE s=? AND pos=?",arrayOf<Any>(state,chunk.session,chunk.offset))
         }
     }
     fun delete(id:String) {

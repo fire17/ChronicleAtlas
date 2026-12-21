@@ -107,11 +107,17 @@ class MainActivity : Activity() {
         web.addJavascriptInterface(Bridge(), "AtlasNative")
         setContentView(web)
         Capture.screen = WeakReference(this)
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) { handleBack() }
+        }
         archiveTasks.execute {
             Archive.maintain(applicationContext)
+            runCatching { Integration.onStartup(applicationContext) }
+                .onFailure { Capture.error("Audio analysis could not start") }
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
-                Integration.onStartup(applicationContext)
                 ready = true
                 web.loadUrl(HOME)
             }
@@ -121,6 +127,19 @@ class MainActivity : Activity() {
             PeriodicWorkRequest.Builder(ExpiryWorker::class.java, 6, TimeUnit.HOURS).build()
         )
     }
+
+    private fun handleBack() {
+        if (!ready) {
+            moveTaskToBack(true)
+            return
+        }
+        web.evaluateJavascript("typeof window.atlasBack==='function' && window.atlasBack()===true") {
+            if (it != "true" && !isDestroyed) moveTaskToBack(true)
+        }
+    }
+
+    @Deprecated("Compatibility for Android 8 through 12")
+    override fun onBackPressed() = handleBack()
 
     fun emit(event: JSONObject) {
         val value = JSONObject.quote(event.toString())
