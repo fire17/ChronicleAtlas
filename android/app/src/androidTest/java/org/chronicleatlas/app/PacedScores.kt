@@ -202,8 +202,8 @@ internal class PacedScores(
         return values.sorted()[ceil(values.size*p).toInt()-1]
     }
 
-    fun summary(cuts: FixtureCuts? = null): JSONObject {
-        check(nonempty > 0)
+    fun summary(cuts: FixtureCuts? = null, allowEmpty: Boolean = false): JSONObject {
+        check(allowEmpty || nonempty > 0)
         var errors = hypotheses.last().size
         val edits = Edits().apply { inserted = errors; afterLast = errors }
         var early = 0
