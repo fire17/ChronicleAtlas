@@ -1226,7 +1226,8 @@ function library(){
 function sessionCard(s){
   return '<article class="panel session" data-session="'+esc(s.id)+'"><div class="row"><div><h2>'+displayDate(s.startedAt)+' · <bdi>'+clock(s.startedAt)+'</bdi></h2>'+
       '<small dir="ltr">'+duration(s.durationMs)+' · '+size(s.bytes)+' · '+s.segments+' '+t('מקטעים','segments')+'</small>'+
-      (s.bitrateKbps&&s.segmentSeconds?'<small><bdi>'+Number(s.bitrateKbps)+' kbps · '+Number(s.segmentSeconds)+' s</bdi></small>':'')+
+      (s.bitrateKbps&&s.segmentSeconds?'<small><bdi>'+Number(s.bitrateKbps)+' kbps · '+Number(s.segmentSeconds)+' s</bdi>'+
+        (s.quietCuts===true?' · '+t('העדפת הפסקות בדיבור','Quiet boundaries preferred'):'')+'</small>':'')+
       retentionLabel(s)+'</div>'+
       (s.recovered||s.status==='interrupted'?'<span class="tag warn">'+t('נקטעה','Interrupted')+'</span>':'')+'</div>'+
       (restore?.provenance(s)||'')+
@@ -1240,6 +1241,12 @@ function sessionCard(s){
 }
 function captureSettings(){
   const segment=state.segmentSeconds||30,bitrate=state.bitrateKbps||48;
+  const quiet=typeof state.quietCuts!=='boolean'?'':'<strong id="quiet-label">'+t('חלוקה בהפסקות בדיבור','Prefer quiet boundaries')+'</strong>'+
+    '<div class="actions" role="group" aria-labelledby="quiet-label">'+[false,true].map(on=>
+      button('quietCuts',on?t('מופעל','On'):t('כבוי','Off'),'soft'+active(state.quietCuts===on),
+        'data-value="'+on+'" '+flag(state.quietCuts===on))).join('')+'</div>'+
+    '<small>'+t('כדי להימנע מחלוקה באמצע הדיבור, מקטע עשוי להסתיים בשקט עד כ־2.5 שניות לפני הזמן המרבי. כל השמע נשמר.',
+      'To avoid splitting speech, a segment can end during a quiet moment up to about 2.5 seconds before the maximum. All audio is kept.')+'</small>';
   const group=(field,values,current,unit)=>'<div class="actions">'+values.map(n=>
     button(field,'<bdi>'+n+' '+unit+'</bdi>','soft'+active(n===current),'data-value="'+n+'" '+flag(n===current))).join('')+'</div>';
   return '<section class="panel capture-options"><h2>'+icon('waveform')+t('איכות וקצב העיבוד','Quality and processing')+'</h2>'+
@@ -1247,7 +1254,7 @@ function captureSettings(){
     '<strong>'+t('קצב נתונים','Audio bitrate')+'</strong>'+group('bitrateKbps',[32,48,64],bitrate,'kbps')+
     '<small>'+t('נפח שמע משוער לשעה','Estimated audio per hour')+' · <bdi>~'+Math.ceil(bitrate*.45)+' MB</bdi></small>'+
     '<strong>'+t('אורך מקטע','Segment length')+'</strong>'+group('segmentSeconds',[10,15,30],segment,'s')+
-    '<small>'+t('מקטעים קצרים זמינים לעיבוד מוקדם יותר ועשויים להגדיל את עומס המעבד.','Shorter segments become available sooner and can increase CPU use.')+'</small></section>';
+    '<small>'+t('מקטעים קצרים זמינים לעיבוד מוקדם יותר ועשויים להגדיל את עומס המעבד.','Shorter segments become available sooner and can increase CPU use.')+'</small>'+quiet+'</section>';
 }
 function settings(){
   const values=[0,1,7,30,90];
@@ -2398,6 +2405,9 @@ function click(target){
       ask(t('מחיקה אוטומטית','Auto-delete'),t('הקלטות חדשות יימחקו אוטומטית אחרי ','New recordings will be deleted automatically after ')+value+t(' ימים.',' days.'),t('אישור','Confirm'),'retain'+value,true);return;
     case 'bitrateKbps':case 'segmentSeconds':
       if(call('settings',{[action]:Number(value)}).ok)refresh(true);
+      return;
+    case 'quietCuts':
+      if(typeof state.quietCuts==='boolean'&&['true','false'].includes(value)&&call('settings',{quietCuts:value==='true'}).ok)refresh(true);
       return;
     case 'backupConsent':backupConsent();return;
     case 'chooseBackup':{

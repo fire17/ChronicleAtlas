@@ -339,6 +339,7 @@ function fakeNative(){
   })).reverse();
   let recordings=[{id,startedAt:start,durationMs:210000,endedAt:start+211000,segments:9,bytes:400000,status:'interrupted',recovered:true,stopReason:'process_loss',signalWarnings:2,routeChanges:1}];
   let state={status:'idle',retentionDays:0,segmentSeconds:30,bitrateKbps:48,savedMs:0,freeBytes:1e9,level:.4};
+  window.quietAvailable=()=>{state.quietCuts=false;window.atlasEvent({type:'changed'})};
   let engine={state:'absent',pending:0};
   window.hebrewPack=(status,enabled=false,base=engine.state)=>{
     Object.assign(engine,{state:base,hebrewState:status,hebrewEnabled:enabled});
@@ -519,6 +520,10 @@ function fakeNative(){
         engine.reviewState='loading';engine.reviewFallback=false;break;
       case 'removeReview':engine.reviewState='absent';engine.reviewFallback=false;break;
       case 'settings':
+        if(Object.hasOwn(r,'quietCuts')){
+          if(typeof state.quietCuts!=='boolean'||typeof r.quietCuts!=='boolean')throw Error('Invalid quiet setting');
+          state.quietCuts=r.quietCuts;
+        }
         for(const k of ['retentionDays','segmentSeconds','bitrateKbps'])if(Object.hasOwn(r,k))state[k]=r[k];
         break;
       case 'start':
@@ -1030,6 +1035,17 @@ async function nativeBridge(browser){
   assert.equal(await page.locator('[data-act="segmentSeconds"].active').getAttribute('data-value'),'10');
   assert.equal(await page.locator('[data-act="bitrateKbps"].active').getAttribute('data-value'),'32');
   await assertText(page,'.capture-options',/15 MB/);
+  assert.equal(await page.locator('[data-act=quietCuts]').count(),0,'older hosts have fixed lengths');
+  await page.evaluate(()=>window.quietAvailable());
+  await assertText(page,'.capture-options',/2\.5 seconds.*All audio is kept/);
+  for(const on of [true,false]){
+    const mode=page.locator('[data-act=quietCuts][data-value="'+on+'"]');
+    assert.equal(await mode.getAttribute('aria-pressed'),'false');
+    await mode.press('Enter');
+    assert.equal(await mode.getAttribute('aria-pressed'),'true');
+    assert.deepEqual(await page.evaluate(()=>window.calls.filter(r=>r.action==='settings').at(-1)),{action:'settings',quietCuts:on});
+    assert.equal(await page.locator('[data-act="segmentSeconds"].active').getAttribute('data-value'),'10');
+  }
   await click(page,'backupConsent');
   await assertText(page,'dialog',/sync audio off this device/);
   await assertText(page,'dialog',/app cannot remove them/);
