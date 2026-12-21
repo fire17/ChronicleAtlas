@@ -71,7 +71,17 @@ module.exports=async browser=>{
     await click('language');
     await click('allTime');
     assert.equal(await page.locator('.total').textContent(),'50000');
+    const replayStart=Date.now();
     await click('replay');
+    assert.equal(await page.locator('.history-row').count(),6);
+    assert.equal(await page.locator('#bars').count(),0);
+    assert.match(await page.locator('#summary-state').textContent(),/Derived summary/);
+    await click('summaryInspect');
+    assert.equal(await page.locator('dialog .inspect-summary p').textContent(),'An interpretation');
+    await page.locator('dialog .dialog-head [data-act="close"]').click();
+    const seekStart=Date.now();
+    for(let i=0;i<6;i++)await page.locator('#replay-range').press(i%2?'Home':'End');
+    console.log(JSON.stringify({projectionRows:n,indexAndPreviewMs:seekStart-replayStart,sixFullRangeSeeksMs:Date.now()-seekStart}));
     assert.equal(await page.locator('.total').textContent(),'1');
     await click('preview');
     assert.equal(await page.locator('dialog blockquote').textContent(),text);

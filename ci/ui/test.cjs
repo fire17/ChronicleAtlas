@@ -167,7 +167,7 @@ async function demo(browser){
   await page.keyboard.press('ArrowRight');
   assert.notEqual(await act(page,'calendar').textContent(),anchor,'dial keys changed day');
   await click(page,'today');
-  for (let i of [4,3,2,1,0]){
+  for (let i of [5,4,3,2,1,0]){
     await page.locator('[data-act="scale"][data-value="'+i+'"]').click();
     assert.equal(await page.locator('.scale.active').getAttribute('data-value'),String(i));
   }
@@ -544,7 +544,8 @@ async function nativeBridge(browser){
   fs.mkdirSync(dir,{recursive:true});
   const browser=await chromium.launch();
   try {
-    await Promise.allSettled([responsive(browser),demo(browser),nativeBridge(browser)]).then(results=>{
+    await Promise.allSettled([responsive(browser),demo(browser),nativeBridge(browser),
+      require('./growth.cjs')(browser,pageFor,dir)]).then(results=>{
       for(const r of results)if(r.status==='rejected')problems.push(r.reason.stack);
     });
     await require('./portable.cjs')(browser);

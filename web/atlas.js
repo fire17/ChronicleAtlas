@@ -19,8 +19,8 @@ const displayDate=(ms,opts={day:'numeric',month:'long',year:'numeric'})=>{
 const clock=ms=>{const d=new Date(ms);return two(d.getHours())+':'+two(d.getMinutes())};
 const duration=ms=>{const s=Math.floor((ms||0)/1000);return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(two).join(':')};
 const size=b=>b>1e9?(b/1e9).toFixed(1)+' GB':b>1e6?(b/1e6).toFixed(1)+' MB':Math.round(b/1e3)+' KB';
-const scales=['minute','hour','day','month','year'];
-const scaleNames=()=>[t('דקה','Min'),t('שעה','Hour'),t('יום','Day'),t('חודש','Month'),t('שנה','Year')];
+const scales=['minute','hour','day','week','month','year'];
+const scaleNames=()=>[t('דקה','Min'),t('שעה','Hour'),t('יום','Day'),t('שבוע','Week'),t('חודש','Month'),t('שנה','Year')];
 const kinds=()=>({action:t('משימה','Action'),idea:t('רעיון','Idea'),vision:t('חזון','Vision'),decision:t('החלטה','Decision'),question:t('שאלה','Question'),note:t('הערה','Note')});
 const paths={
   voices:'M2 10v4m4-8v12m4-15v18m4-14v10m4-8v6m4-5v4',
@@ -91,10 +91,10 @@ function call(action,params={},silent=false){
 function shift(instant,unit,steps){
   const d=new Date(instant);
   if(unit<2)return instant+steps*(unit?3600000:60000);
-  if(unit===2)d.setDate(d.getDate()+steps);
+  if(unit===2||unit===3)d.setDate(d.getDate()+steps*(unit===3?7:1));
   else {
     const day=d.getDate();d.setDate(1);
-    d.setMonth(d.getMonth()+steps*(unit===3?1:12));
+    d.setMonth(d.getMonth()+steps*(unit===4?1:12));
     d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));
   }
   return +d;
@@ -107,17 +107,21 @@ function frame(ms=focus,unit=scale){
     const start=Math.floor((ms-zone)/length)*length+zone;
     return [start,start+length];
   }
-  if(unit===4)d.setMonth(0);
-  if(unit>=3)d.setDate(1);
-  if(unit>=2)d.setHours(0);
-  if(unit>=1)d.setMinutes(0);
-  d.setSeconds(0,0);
+  if(unit===3)d.setDate(d.getDate()-(d.getDay()+6)%7);
+  if(unit===5)d.setMonth(0);
+  if(unit>=4)d.setDate(1);
+  d.setHours(0,0,0,0);
   return [+d,shift(+d,unit,1)];
 }
 function frameName(){
   if(whole)return t('כל התקופות','All time');
-  if(scale===4)return String(new Date(focus).getFullYear());
-  if(scale===3)return displayDate(focus,{month:'long',year:'numeric'});
+  if(scale===5)return String(new Date(focus).getFullYear());
+  if(scale===4)return displayDate(focus,{month:'long',year:'numeric'});
+  if(scale===3){
+    const [a,b]=frame(),showYear=new Date(a).getFullYear()!==new Date(b-1).getFullYear();
+    return displayDate(a,{day:'numeric',month:'short',year:showYear?'numeric':undefined})+' – '+
+      displayDate(b-1,{day:'numeric',month:'short',year:'numeric'});
+  }
   return displayDate(focus)+(scale<2?' · '+clock(frame()[0]):'');
 }
 const validItem=item=>item&&typeof item.text==='string'&&Number.isFinite(item.startedAt)&&
@@ -217,7 +221,7 @@ function loadItems(){
       [i.text,i.summary,i.speaker,i.project,...i.topics.flat()].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase())));
   }
   allItems=archive||replay?.base?found:found.sort((a,b)=>a.startedAt-b.startedAt);
-  if(!tally)tally=countReviews(allItems);
+  if(!tally&&!replay)tally=countReviews(allItems);
   items=replay?.base||!(decision||pickedKind||speaker||project||relevance||topic.length||related.length)?allItems:allItems.filter(i=>
     (!decision||vote(i)===decision)&&(!pickedKind||i.kind===pickedKind)&&(!speaker||voiceKey(i)===speaker)&&
     (!project||i.project===project)&&(!relevance||(i.relevance??-1)>=relevance)&&
@@ -251,6 +255,11 @@ function makeReplay(at,pace){
     toast(t('אין קטעים לשחזור בתקופה שנבחרה.','No excerpts to replay in the selected interval.'));return null;
   }
   cursor.key=contextKey();cursor.base=local?items:null;
+  cursor.seek(Math.max(cursor.first,Math.min(cursor.at,cursor.last)));
+  if(local&&source!=='device'){
+    cursor.history=new AtlasTopicHistory(items,topic,children(items,topic),
+      name=>children(items,[...topic,name]),from,cursor.first,cursor.last);
+  }
   return cursor;
 }
 function pauseReplay(){
@@ -286,7 +295,19 @@ function replayPanel(){
     '<div dir="ltr">'+tool('zoomOut','minus',t('הרחבת טווח','Zoom out'))+tool('zoomIn','plus',t('צמצום טווח','Zoom in'))+'</div></div>'+
     '<small>'+t('הצגה מצטברת של הגרסאות הנוכחיות עד לרגע זה.','Current revisions shown up to this point.')+
     (source==='device'&&replay.base?' '+t('בעמוד הנוכחי בלבד.','Current page only.'):'')+'</small>'+
-    button('preview','<small id="preview-origin"></small><bdi id="preview-voice"></bdi><span id="preview-text" dir="auto"></span>'+icon('focus'),'preview')+'</section>';
+    '<div class="replay-pair">'+button('preview','<small id="preview-origin"></small><bdi id="preview-voice"></bdi><span id="preview-text" dir="auto"></span>'+icon('focus'),'preview')+
+    button('summaryInspect','<small id="summary-state"></small><span id="summary-text" dir="auto"></span>'+icon('layers'),'preview preview-summary')+
+    '</div></section>';
+}
+function summaryStatus(row){
+  if(staleRow(row)||row.summary&&row.originalText!=null&&row.originalText!==row.text)return t('נדרשת בדיקה מחדש','Recheck needed');
+  return vote(row)==='accepted'?t('הצעה אושרה','Proposal accepted'):vote(row)==='rejected'?
+    t('הצעה נדחתה','Proposal rejected'):t('לבדיקה','Pending');
+}
+function summaryBlock(row){
+  if(!row.summary)return '';
+  return '<section class="synthesis inspect-summary"><span>'+icon('layers')+
+    t('סיכום נגזר','Derived summary')+' · '+summaryStatus(row)+'</span><p dir="auto">'+esc(row.summary)+'</p></section>';
 }
 function syncReplay(){
   if(!replay||!$('#replay'))return;
@@ -299,13 +320,21 @@ function syncReplay(){
   $('#play-replay').setAttribute('aria-label',$('#play-replay').title);
   $('#replay [data-act="previousEvent"]').disabled=r.at<=r.first;
   $('#replay [data-act="nextEvent"]').disabled=r.at>=r.last;
-  $('#replay [data-act="zoomIn"]').disabled=scale===0;
-  $('#replay [data-act="zoomOut"]').disabled=scale===4||whole;
+  $('#replay [data-act="zoomIn"]').disabled=!whole&&scale===0;
+  $('#replay [data-act="zoomOut"]').disabled=scale===scales.length-1||whole;
   const row=items.at(-1);
   $('#preview-origin').textContent=row?.verified?t('תמליל','Transcript'):t('תמליל משוער','ASR draft');
   $('#replay [data-act="preview"]').disabled=!row;
   $('#preview-voice').textContent=row?voiceName(row):'';
   $('#preview-text').textContent=row?.text||t('ללא תמלול','No transcript');
+  const derived=row?.summary||row?.topics?.[0]?.join(' / ');
+  const summary=$('[data-act="summaryInspect"]');
+  summary.hidden=!derived;
+  if(derived){
+    $('#summary-state').textContent=(row.summary?t('סיכום נגזר','Derived summary'):t('שיוך לנושא','Topic label'))+' · '+summaryStatus(row);
+    $('#summary-text').textContent=derived;
+    summary.title=source==='file'?t('הצגת המקור','View source'):t('בדיקת הצעה','Review proposal');
+  }
 }
 function stepReplay(forward){
   pauseReplay();
@@ -314,7 +343,7 @@ function stepReplay(forward){
 function zoomReplay(change){
   if(!replay)return;
   pauseReplay();
-  const next=Math.max(0,Math.min(4,whole?4:scale+change));
+  const next=Math.max(0,Math.min(scales.length-1,whole?scales.length-1:scale+change));
   jump(replay.at,next);
   $('#replay-range')?.focus({preventScroll:true});
 }
@@ -324,6 +353,12 @@ function paintCursor(){
   const before=new Set([...document.querySelectorAll('.node[data-path]')].map(el=>el.dataset.path));
   loadItems();
   $('.chart').outerHTML=graphPanel();
+  const history=$('#topic-history');
+  if(history){
+    const keep=document.activeElement?.closest('.history-track')?.dataset.value;
+    history.outerHTML=topicHistory();
+    if(keep!=null)document.querySelector('.history-track[data-value="'+keep+'"]')?.focus({preventScroll:true});
+  }
   for(const node of document.querySelectorAll('.node[data-path]'))if(!before.has(node.dataset.path))node.classList.add('appearing');
   $('#readings').innerHTML=readings();
   syncReplay();
@@ -552,7 +587,11 @@ function sharedEdges(branches,positions){
   if(related.length||assignments)return '';
   const links=[],counts=new Uint32Array(36);
   const ids=new Map(branches.map(([name],i)=>[name,i]));
-  for(const row of items){
+  if(replay?.history){
+    for(let a=0;a<branches.length;a++)for(let b=a+1;b<branches.length;b++){
+      counts[6*a+b]=replay.history.edge(branches[a][2],branches[b][2],items.length);
+    }
+  }else for(const row of items){
     let mask=0;
     for(const path of row.topics){
       const bit=ids.get(path[topic.length]);
@@ -568,7 +607,7 @@ function sharedEdges(branches,positions){
     if(count)links.push({a,b,pair,count});
   }
   return links.sort((x,y)=>y.count-x.count).slice(0,3).map(({a,b,pair,count})=>{
-    const [x,y]=positions[a],[u,v]=positions[b];
+    const [x,y]=positions[branches[a][2]??a],[u,v]=positions[branches[b][2]??b];
     const mx=(x+u)/2,my=(y+v)/2;
     const distance=Math.max(1,Math.hypot(u-x,v-y));
     const away=(v-y)*(mx-250)+(x-u)*(my-160)>0?1:-1;
@@ -580,10 +619,14 @@ function sharedEdges(branches,positions){
       '<g transform="translate('+((mx+cx)/2)+' '+((my+cy)/2)+')"><circle r="19" fill="transparent"/><circle r="'+(count>99?15:11)+'" class="orb"/><text y="4" class="count" style="font-size:'+Math.min(12,43/String(count).length)+'px">'+count+'</text></g></g>';
   }).join('');
 }
+function topicTotal(){
+  return replay?.history?replay.history.total(items.length):children(items,topic).length;
+}
 function chart(){
-  const branches=children(items,topic);
   if(!items.length)return emptyReadings();
   if(treeView)return '<ul class="tree">'+(tree(items,topic)||'<li>'+button('evidence',t('לקריאת הקטעים','Read excerpts'),'soft')+'</li>')+'</ul>';
+  const history=replay?.history;
+  const branches=history?history.active(items.length):children(items,topic);
   const positions=[[355,87],[135,230],[124,85],[366,233],[250,36],[250,282]];
   let paths='',nodes='',stars='';
   let seed=42;
@@ -592,10 +635,12 @@ function chart(){
     const x=Math.round(random()*498),y=Math.round(random()*318);
     stars+='<circle cx="'+x+'" cy="'+y+'" r="'+(i%5===0?1.2:.6)+'" opacity="'+(.12+random()*.42).toFixed(2)+'"/>';
   }
-  branches.slice(0,6).forEach(([label,n],index)=>{
-    const [x,y]=positions[index],path=[...topic,label],shade=palette[index],r=12+8*Math.sqrt(Math.min(1,n/Math.max(1,matchedCount)));
+  branches.slice(0,6).forEach(([label,n,slot],rank)=>{
+    const index=slot??rank;
+    const capacity=history?history.lanes[index].positions.length:matchedCount;
+    const [x,y]=positions[index],path=[...topic,label],shade=palette[index],r=12+8*Math.sqrt(Math.min(1,n/Math.max(1,capacity)));
     let satellites='';
-    const leaves=children(items,path);
+    const leaves=history?history.children(index,items.length):children(items,path);
     const direction=Math.atan2(x-250,160-y);
     leaves.slice(0,5).forEach(([leaf,count],j)=>{
       const angle=direction+(j-(Math.min(5,leaves.length)-1)/2)*.69;
@@ -606,7 +651,7 @@ function chart(){
         satellites+='<g class="node" tabindex="0" role="button" aria-label="'+esc(leaf)+'" data-act="branch" '+attrPath([...path,leaf])+' transform="translate('+point.join(' ')+')"><title>'+esc(leaf)+' · '+count+'</title><circle r="16" fill="transparent"/><circle r="'+(3+Math.min(count,4))+'" fill="#102528" stroke="'+shade+'" stroke-width="1.7"/><circle r="1.6" fill="'+shade+'"/></g>';
       }
     });
-    paths+='<path stroke="'+shade+'" stroke-width="'+(1+n/items.length*2)+'" stroke-opacity=".6" d="M250 160 Q'+(250+(x-250)*.63)+' '+(160+(y-160)*.24)+' '+x+' '+y+'"/>';
+    paths+='<path stroke="'+shade+'" stroke-width="'+(1+Math.min(1,n/Math.max(1,capacity))*2)+'" stroke-opacity=".6" d="M250 160 Q'+(250+(x-250)*.63)+' '+(160+(y-160)*.24)+' '+x+' '+y+'"/>';
     const labelY=y>160?-r-10:r+22;
     nodes+=satellites+'<g class="node" role="button" tabindex="0" aria-label="'+esc(label)+' · '+n+'" data-act="branch" '+attrPath(path)+' transform="translate('+x+' '+y+')" style="--ink:'+shade+'"><title>'+esc(label)+'</title><circle r="'+(r+13)+'" fill="url(#aura'+index+')"/><circle class="orb" r="'+r+'"/><text class="count" y="5" style="font-size:'+Math.min(15,2.8*r/String(n).length)+'px">'+n+'</text><text y="'+labelY+'" class="node-label">'+esc(short(label,10))+'</text></g>';
   });
@@ -619,7 +664,7 @@ function chart(){
     '<g class="node hub" role="button" tabindex="0" data-act="evidence" aria-label="'+t('קריאת קטעי המקור','Read source excerpts')+'" transform="translate(250 160)">'+
     '<circle r="54" fill="url(#aura0)"/><circle r="46" fill="none" stroke="#eabb70" stroke-width="3" stroke-dasharray="1 5"/><circle class="orb" r="39"/>'+
     '<text y="3" class="total" style="font-size:'+Math.min(29,110/String(matchedCount).length)+'px">'+matchedCount+'</text><text y="21" class="unit">'+esc(short(center,8))+'</text></g></svg>'+
-    (branches.length>6?button('tree','+'+(branches.length-6)+' '+t('נושאים','topics'),'link extra'):'');
+    (topicTotal()>Math.min(6,branches.length)?button('tree','+'+(topicTotal()-Math.min(6,branches.length))+' '+t('נושאים','topics'),'link extra'):'');
 }
 function graphPanel(){
   const paths=assignments&&(assignmentMore||assignmentOffset);
@@ -628,9 +673,9 @@ function graphPanel(){
     (related.length?button('clearRelated','+ '+esc(short(related.at(-1)))+icon('close'),'link'):''):
     '<span class="subtle">'+(assignments?t('במרכז קטעים, בענפים שיוכי נושא','Excerpts in center, topic links on branches'):t('בחירת נושא מציגה מקורות','Select a topic to trace its sources'))+'</span>')+'</div>'+
     tool('tree',treeView?'map':'list',treeView?t('מפה','Map'):t('היררכיית נושאים','Topic hierarchy'),'thin')+'</div>'+
-    '<div class="sky">'+chart()+'</div><div class="chart-foot"><span>'+icon('layers')+children(items,topic).length+' '+t('נושאים','topics')+'</span>'+
+    '<div class="sky">'+chart()+'</div><div class="chart-foot"><span>'+icon('layers')+topicTotal()+' '+t('נושאים','topics')+'</span>'+
     (!replay&&!returnPoint&&items.length?button('replay',icon('play')+t('שחזור','Replay'),'link start-replay'):'')+
-    button('cumulative',t('מצטבר','Cumulative')+'<i class="switch"></i>','toggle'+active(cumulative),flag(cumulative))+'</div>'+
+    button('cumulative',(replay?t('כולל תקופות קודמות','Include earlier periods'):t('מצטבר','Cumulative'))+'<i class="switch"></i>','toggle'+active(cumulative),flag(cumulative)+(whole?' disabled':''))+'</div>'+
     (paths?'<div class="paging path-pages">'+button('pathsPrev',t('הקודם','Previous'),'soft',assignmentOffset?'':'disabled')+
       '<span>'+t('עמוד שיוכים','Path page')+' '+(assignmentOffset/100+1)+'</span>'+
       button('pathsNext',t('הבא','Next'),'soft',assignmentMore?'':'disabled')+'</div>':'')+'</section>';
@@ -638,10 +683,20 @@ function graphPanel(){
 function dialInfo(){
   const d=new Date(focus);
   const month=displayDate(focus,{month:'long'}),year=String(d.getFullYear());
+  if(scale===3){
+    const monday=frame()[0],thursday=new Date(monday);
+    thursday.setDate(thursday.getDate()+3);
+    const isoYear=thursday.getFullYear();
+    const first=y=>frame(+new Date(y,0,4,12),3)[0];
+    const weeks=Math.round((first(isoYear+1)-first(isoYear))/604800000);
+    const index=Math.round((monday-first(isoYear))/604800000);
+    return [two(index+1),t('שבוע','Week')+' · '+isoYear,weeks,index];
+  }
   return [
     [clock(focus),displayDate(focus,{day:'numeric',month:'short'}),60,d.getMinutes()],
     [two(d.getHours())+':00',displayDate(focus,{day:'numeric',month:'short'}),24,d.getHours()],
     [two(d.getDate()),month+' · '+year,new Date(d.getFullYear(),d.getMonth()+1,0).getDate(),d.getDate()-1],
+    null,
     [month,year,12,d.getMonth()],
     [year,t('שנה','YEAR'),10,d.getFullYear()%10]
   ][scale];
@@ -658,7 +713,7 @@ function dial(){
   }
   for(let i=0;i<divisions;i+=gap){
     const [x,y]=radial(150,150,81,(i-index)/divisions*Math.PI*2);
-    nums+='<text x="'+x+'" y="'+(y+3.2)+'">'+two(i+([2,3].includes(scale)?1:0))+'</text>';
+    nums+='<text x="'+x+'" y="'+(y+3.2)+'">'+two(i+([2,3,4].includes(scale)?1:0))+'</text>';
   }
   return '<div id="dial" role="slider" aria-valuetext="'+esc(frameName())+'" aria-label="'+t('מחוג הזמן','Time dial')+'" aria-valuemin="0" aria-valuemax="'+(divisions-1)+'" aria-valuenow="'+index+'" tabindex="0">'+
     '<svg viewBox="0 0 300 300" aria-hidden="true"><defs>'+
@@ -680,8 +735,62 @@ function scaleControls(){
   return '<div class="scales">'+scaleNames().map((name,i)=>button('scale',name,'scale'+active(i===scale),'data-value="'+i+'" '+flag(i===scale))).join('')+'</div>';
 }
 function dialPanel(){
+  if(replay?.history)return topicHistory();
   return '<section class="time-machine">'+(page==='map'?'<div class="dial-box">'+dial()+
     '<div class="rotor-hint">'+icon('reset')+t('סיבוב בזמן','Turn to travel')+'</div></div>':'')+scaleControls()+'</section>';
+}
+function topicHistory(){
+  const history=replay.history;
+  const scale=scaleControls();
+  const stop=items.length,before=Math.min(history.before,stop);
+  const ratio=(replay.at-replay.first)/Math.max(1,replay.last-replay.first);
+  const lanes=history.lanes.map(lane=>{
+    const count=AtlasTopicHistory.bound(lane.positions,stop),current=Math.max(0,count-lane.before);
+    const title=count?lane.name:t('טרם הופיע','Not yet seen');
+    let used=0,marks='';
+    for(let bin=0;bin<history.bins;bin++){
+      const n=lane.bins[bin],active=Math.max(0,Math.min(n,current-used));
+      const height=x=>x?4+Math.round(22*Math.sqrt(x/lane.peak)):0;
+      const rect=(h,opacity)=>'<rect x="'+(bin*10+1)+'" width="8" y="'+(28-h)+'" height="'+h+'" rx="1.5" opacity="'+opacity+'"/>';
+      if(n>active)marks+=rect(height(n),.22);
+      if(active)marks+=rect(height(active),1);
+      used+=n;
+    }
+    const pos=Math.max(1,Math.min(319,Math.round(320*ratio)));
+    const track='<svg viewBox="0 0 320 32" preserveAspectRatio="none" aria-hidden="true">'+
+      '<path d="M0 29H320" stroke="#395151"/>'+marks+'<path d="M'+pos+' 1v30" stroke="#f7edc7" stroke-width="1.5"/></svg>';
+    const guidance=t('מעבר בין אזכורים','Jump between mentions')+' · '+title;
+    return '<div class="history-row" style="--ink:'+palette[lane.id]+'" data-earlier="'+lane.before+'" data-current="'+current+'">'+
+      button('branch','<i></i><span>'+esc(title)+'</span>','history-name',
+        count?attrPath([...topic,lane.name])+' title="'+esc(lane.name)+'"':'disabled')+
+      button('historyTrack',track,'history-track','dir="ltr" data-value="'+lane.id+'" aria-label="'+esc(guidance)+'" title="'+esc(guidance)+
+        '" aria-keyshortcuts="ArrowLeft ArrowRight Home End"'+(used?'':' disabled'))+
+      '<bdi>'+(lane.before?lane.before+' + ':'')+current+'</bdi></div>';
+  }).join('');
+  const stamp=ms=>replay.last-replay.first<3600000?clock(ms)+':'+two(new Date(ms).getSeconds()):
+    replay.last-replay.first<86400000?clock(ms):displayDate(ms,{day:'numeric',month:'short',year:'2-digit'});
+  return '<section id="topic-history"><div class="history-head"><h2>'+icon('layers')+t('נושאים לאורך הזמן','Topics over time')+'</h2>'+
+    '<small>'+tagHistoryCounts(before,stop-before)+'</small></div>'+
+    (lanes?'<div class="history-lanes">'+lanes+'</div><div class="history-axis" dir="ltr"><bdi>'+stamp(replay.first)+'</bdi><bdi>'+stamp(replay.last)+'</bdi></div>'+
+      '<p>'+t('בחירת שם פותחת תתי־נושאים. בחירת עמודה עוברת לאזכור הקרוב. עמודות חיוורות מסמנות אזכורים מאוחרים יותר.',
+        'Select a name for subtopics. Select a bar to seek the nearest mention. Faint bars show later mentions.')+'</p>':
+      '<p>'+t('הגעתם למקורות ברמה זו.','No deeper topics in this selection.')+'</p>')+scale+'</section>';
+}
+function tagHistoryCounts(before,current){
+  return (before?'<bdi>'+before+'</bdi> '+t('קודמים','earlier')+' + ':'')+
+    '<bdi>'+current+'</bdi> '+t('בטווח','in window');
+}
+function seekLane(button,key,x){
+  if(!replay?.history)return;
+  pauseReplay();
+  let at=replay.at;
+  if(key==='near'){
+    const rect=button.getBoundingClientRect();
+    at=replay.first+Math.max(0,Math.min(1,(x-rect.left)/rect.width))*(replay.last-replay.first);
+  }
+  const point=replay.history.time(Number(button.dataset.value),at,key);
+  if(point==null)return;
+  replay.seek(point);paintCursor();
 }
 function timeline(){
   const [from,to]=whole?[archive.rows[0].startedAt,archive.rows.at(-1).startedAt+1]:frame(),bars=Array(72).fill(0),points=[];
@@ -691,7 +800,8 @@ function timeline(){
   }
   const high=Math.max(1,...bars),first=items.find(i=>i.startedAt>=from),firstBar=bars.findIndex(n=>n);
   const labels=whole?[from,Math.floor((from+to)/2),to-1].map(d=>to-from<86400000?clock(d):displayDate(d,{day:'numeric',month:'short',year:'2-digit'})):
-    scale===4?[t('ינו׳','Jan'),t('יולי','Jul'),t('דצמ׳','Dec')]:scale===3?['01','15',String(new Date(to-1).getDate())]:
+    scale===5?[t('ינו׳','Jan'),t('יולי','Jul'),t('דצמ׳','Dec')]:scale===4?['01','15',String(new Date(to-1).getDate())]:
+    scale===3?[from,from+Math.floor((to-from)/2),to-1].map(ms=>displayDate(ms,{weekday:'short',day:'numeric'})):
     scale===2?['00:00','12:00','24:00']:scale===1?[clock(from),clock(from+1800000),clock(to)]:['00s','30s','60s'];
   return '<div class="timeline" dir="ltr"><div class="bars" id="bars" role="group" aria-label="'+t('צפיפות קטעים לאורך הזמן','Excerpt density over time')+'">'+
     bars.map((n,idx)=>{
@@ -787,7 +897,7 @@ function readings(){
   const count=Math.min(displayEnd-displayStart,showAll?Infinity:6);
   const visible=Array.from({length:count},(_,i)=>reverse?displayEnd-1-i:displayStart+i);
   const limited=source==='device'&&(offset||more);
-  return timeline()+'<div class="row reading-head"><h2>'+title+' <bdi>'+matchedCount+'</bdi></h2>'+
+  return (replay?.history?'':timeline())+'<div class="row reading-head"><h2>'+title+' <bdi>'+matchedCount+'</bdi></h2>'+
     '<div class="actions">'+(!liveFollow&&!replay?button('sort',(reverse?'↓ ':'↑ ')+(reverse?t('אחרונים','Newest'):t('ראשונים','Oldest')),'link',flag(reverse)):'')+
     tool('search','search',t('חיפוש','Search'))+'</div></div>'+filters()+
     (source==='file'?pagination():limited?'<p class="notice">'+(assignments||page!=='map'?
@@ -1036,7 +1146,7 @@ function reviewDialog(row){
   reviewRow=history.at(-1);
   const current=reviewRow;
   popup('review',t('בדיקת קטע','Review excerpt'),
-    '<small>'+t('שינויים נשמרים בגרסה חדשה.','Changes create a new revision.')+
+    summaryBlock(current)+'<small>'+t('שינויים נשמרים בגרסה חדשה.','Changes create a new revision.')+
     (source==='demo'?' '+t('בדוגמה זו השינויים זמניים.','Demo changes are temporary.'):'')+'</small>'+
     '<details class="raw"><summary>'+t('הצגת התמלול הראשוני','View original transcript')+'</summary>'+sourceLine(history[0])+'</details>'+
     '<form id="review"><label>'+t('תמליל מילולי, ללא סיכום','Verbatim transcript, without summary')+
@@ -1223,7 +1333,7 @@ function evidenceDialog(row){
   const idx=items.indexOf(row);
   const extra=archive?.media(row)&&Number.isFinite(row.partOffsetMs)?'localAudio':
     source==='device'&&!recording()&&sessions.some(s=>s.id===row.sessionId)?'clip':'';
-  popup('inspect',t('פרטי מקור','Source details'),sourceLine(row)+
+  popup('inspect',t('פרטי מקור','Source details'),sourceLine(row)+summaryBlock(row)+
     '<div class="actions source-actions">'+button('focusMinute',t('מעבר לדקה הזאת','Go to minute'),'soft','data-index="'+idx+'"')+
       (extra?button(extra,icon('play')+t('קטע שמע','Listen to clip'),'soft','data-index="'+idx+'" data-clip="true"'):'')+
       (archive?'<a href="#e-'+row.anchor+'" class="anchor" dir="ltr">#e-'+row.anchor+'</a>':'')+'</div>'+
@@ -1466,6 +1576,8 @@ function click(target){
     case 'pace':replay.overview=!replay.overview;render();return;
     case 'zoomOut':case 'zoomIn':zoomReplay(action==='zoomIn'?-1:1);return;
     case 'preview':evidenceDialog(items.at(-1));return;
+    case 'summaryInspect':if(source==='file')evidenceDialog(items.at(-1));else reviewDialog(items.at(-1));return;
+    case 'historyTrack':seekLane(target,'next');return;
     case 'returnReplay':restoreReplay();return;
     case 'home':go('map');return;
     case 'daily':{
@@ -1612,6 +1724,7 @@ function click(target){
 }
 document.addEventListener('click',e=>{
   const target=e.target.closest('[data-act]');
+  if(target?.dataset.act==='historyTrack'&&e.detail>0){e.preventDefault();seekLane(target,'near',e.clientX);return}
   if(target){e.preventDefault();click(target)}
   else if(e.target===modal){
     const r=modal.getBoundingClientRect();
@@ -1651,6 +1764,10 @@ document.addEventListener('input',e=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseReplay()});
 document.addEventListener('keydown',e=>{
   if(!modal.open&&e.key==='Escape'&&(returnPoint||replay)){e.preventDefault();window.atlasBack();return}
+  if(replay?.history&&e.target.matches('.history-track')){
+    const seek={ArrowLeft:'prev',ArrowRight:'next',Home:'first',End:'last'}[e.key];
+    if(seek){e.preventDefault();seekLane(e.target,seek);return}
+  }
   if(replay&&e.target.closest('#replay')){
     if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){
       e.preventDefault();stepReplay(e.key==='ArrowRight'||e.key==='ArrowUp');return;

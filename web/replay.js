@@ -41,3 +41,102 @@ class AtlasReplay {
     return this.at!==previous;
   }
 }
+
+/**
+ * Sparse postings for one map projection. At most six roots, thirty satellites and fifteen
+ * edges retain row positions. The complete tree is available through the separate list view.
+ * A position points at one source regardless of how many paths share the same prefix.
+ */
+class AtlasTopicHistory {
+  static bound(values,target){
+    let lo=0,hi=values.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(values[mid]<target)lo=mid+1;else hi=mid;
+    }
+    return lo;
+  }
+  constructor(rows,prefix,ranked,leaves,from,first,last){
+    this.rows=rows;this.first=first;this.last=last;this.bins=32;
+    this.before=0;
+    while(this.before<rows.length&&rows[this.before].startedAt<from)this.before++;
+    const level=prefix.length;
+    const matching=path=>path.length>level&&prefix.every((part,i)=>path[i]===part);
+    const slots=ranked.slice(0,6).map(([name])=>name);
+    // Include the opening topic even when it is rare. Colors and locations stay fixed when
+    // scrubbing in either direction, independently of changing topic frequencies.
+    if(ranked.length>6){
+      for(let i=this.before;i<rows.length;i++){
+        const initial=rows[i].topics.find(matching);
+        if(initial){
+          if(!slots.includes(initial[level]))slots[5]=initial[level];
+          break;
+        }
+      }
+    }
+    this.lanes=slots.map((name,id)=>({
+      id,name,positions:[],bins:new Uint32Array(this.bins),
+      children:new Map(leaves(name).slice(0,5).map(([child])=>[child,[]]))
+    }));
+    const chosen=new Map(this.lanes.map(lane=>[lane.name,lane]));
+    this.pairs=Array.from({length:36},()=>[]);
+    const firstSeen=new Set(),openings=[];
+    for(let i=0;i<rows.length;i++){
+      const row=rows[i];
+      let mask=0;
+      for(const path of row.topics){
+        if(!matching(path))continue;
+        const name=path[level],lane=chosen.get(name);
+        if(!firstSeen.has(name)){firstSeen.add(name);openings.push(i)}
+        if(!lane)continue;
+        const bit=1<<lane.id;
+        if(!(mask&bit)){
+          lane.positions.push(i);mask|=bit;
+          if(i>=this.before){
+            const x=(row.startedAt-first)/Math.max(1,last-first);
+            lane.bins[Math.min(this.bins-1,Math.floor(this.bins*x))]++;
+          }
+        }
+        const child=lane.children.get(path[level+1]);
+        if(child&&child.at(-1)!==i)child.push(i);
+      }
+      if(mask&(mask-1)){
+        for(let a=0;a<slots.length;a++)if(mask&(1<<a))
+          for(let b=a+1;b<slots.length;b++)if(mask&(1<<b))this.pairs[6*a+b].push(i);
+      }
+    }
+    this.openings=Uint32Array.from(openings);
+    this.pairs=this.pairs.map(list=>Uint32Array.from(list));
+    for(const lane of this.lanes){
+      lane.positions=Uint32Array.from(lane.positions);
+      lane.before=AtlasTopicHistory.bound(lane.positions,this.before);
+      lane.peak=Math.max(1,...lane.bins);
+      for(const [key,values] of lane.children)lane.children.set(key,Uint32Array.from(values));
+    }
+  }
+  total(stop){return AtlasTopicHistory.bound(this.openings,stop)}
+  edge(a,b,stop){return AtlasTopicHistory.bound(this.pairs[6*Math.min(a,b)+Math.max(a,b)],stop)}
+  active(stop){
+    return this.lanes.map(lane=>[lane.name,AtlasTopicHistory.bound(lane.positions,stop),lane.id]).filter(row=>row[1]);
+  }
+  children(slot,stop){
+    return Array.from(this.lanes[slot].children,([key,list])=>[key,AtlasTopicHistory.bound(list,stop)]).filter(row=>row[1]);
+  }
+  time(slot,at,direction){
+    const lane=this.lanes[slot],positions=lane.positions;
+    if(lane.before===positions.length)return null;
+    const value=i=>this.rows[positions[i]].startedAt;
+    if(direction==='first')return value(lane.before);
+    if(direction==='last')return value(positions.length-1);
+    let lo=lane.before,hi=positions.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(value(mid)<at||direction==='next'&&value(mid)===at)lo=mid+1;else hi=mid;
+    }
+    if(direction==='next')return value(lo===positions.length?lane.before:lo);
+    if(direction==='prev')return value(lo===lane.before?positions.length-1:lo-1);
+    if(lo===positions.length)return value(lo-1);
+    if(lo===lane.before)return value(lo);
+    return at-value(lo-1)<=value(lo)-at?value(lo-1):value(lo);
+  }
+}
