@@ -824,3 +824,33 @@ The [reviewer](slot_disagreement.py) examined 10 ms ticks with a solo posterior 
 At 234 frames neither method masked any time in any set. The measured incremental Linux RTF of the display rule was 0.0026–0.0035. At 352 frames both rules left the brief guest's foreign attribution unchanged at 2,060 / 4,260 ms on the original visitors and 1,420 / 4,260 ms on the held visitors. The profile gain on the original AMI set also increased overlap exposure and did not replicate. Keep both methods experimental.
 
 The 234-frame result has an architectural explanation. In sherpa-onnx v2.0.4 the [segmentation path](https://github.com/k2-fsa/sherpa-onnx/blob/4d40f91e0ddedf4bc7937aee5a2ca5862785a745/sherpa-onnx/csrc/offline-speaker-diarization-pyannote-impl.h#L392-L404) pads inputs of at most one model window and [returns immediately](https://github.com/k2-fsa/sherpa-onnx/blob/4d40f91e0ddedf4bc7937aee5a2ca5862785a745/sherpa-onnx/csrc/offline-speaker-diarization-pyannote-impl.h#L142-L160) without the embedding clustering stage or its silhouette confidence. The app still computes separate embeddings for its session index. Rechecking the same view provides very little independent information.
+
+### 55 · Can the existing mobile segmenter challenge its own decisions?
+
+[Six-second views](https://github.com/fire17/ChronicleAtlas/actions/runs/50755359695) reproduced the eight trial 54 baselines and verified the model metadata at 160,000 samples and 16 kHz. Each file with an assigned solo claim received six-second views spaced by at most 3.1 seconds. Each view used the same sherpa processor. Separate slot numbers never needed to match. A supported, dominant slot that switched locally could challenge the original solo attribution, unless any other view agreed with it. The veto hid claims after indexing and left all registration state unchanged.
+
+| AAC frames | Group | Correct solo, before → after | Wrong of assigned | Overlap exposed | DER |
+|---:|---|---:|---:|---:|---:|
+| 234 | AMI | 71.73 → 71.38% | 2.16 → 2.17% | 36.32 → 36.05% | 41.04 → 41.33% |
+| 234 | Held AMI | 82.34 → 82.33% | 2.13 → 2.00% | 29.36 → 29.29% | 32.23 → 32.24% |
+| 234 | Visitor | 51.48 → 51.29% | 11.40 → 11.44% | 36.20 → 36.20% | 52.67 → 52.85% |
+| 234 | Held visitor | 57.27 → 56.85% | 27.88 → 27.30% | 26.64 → 26.64% | 48.30 → 48.71% |
+| 352 | AMI | 64.36 → 64.17% | 4.28 → 4.08% | 59.78 → 54.44% | 46.45 → 47.27% |
+| 352 | Held AMI | 89.06 → 88.91% | 4.51 → 3.46% | 57.21 → 55.71% | 24.19 → 24.41% |
+| 352 | Visitor | 63.92 → 63.92% | 12.05 → 10.08% | 43.19 → 35.40% | 41.15 → 41.31% |
+| 352 | Held visitor | 51.20 → 50.92% | 22.88 → 22.03% | 20.44 → 20.44% | 55.11 → 55.38% |
+
+A separate audit groups by actual input length. This puts short tails from the 352-frame job with other short inputs. CPU RTF uses process CPU seconds divided by total media seconds. It isolates the base segmentation/diarization call and the added view pass, excluding the session index. The last column lists lost correct claims and removed foreign claims in ms using original enrollment owners. Claims on ambiguous enrollments are tracked separately in the run. The overlap figures above use the original, session-wide scoring definition.
+
+| Actual input | Group | Probed / total | Base CPU RTF | Added CPU RTF | Added wall p95 | Correct / foreign hidden |
+|---|---|---:|---:|---:|---:|---:|
+| ≤10 s | AMI | 43 / 57 | 0.0034 | 0.0070 | 91 ms | 1270 / 0 |
+| ≤10 s | Held AMI | 50 / 57 | 0.0058 | 0.0147 | 161 ms | 23 / 477 |
+| ≤10 s | Visitor | 29 / 39 | 0.0046 | 0.0098 | 117 ms | 557 / 0 |
+| ≤10 s | Held visitor | 33 / 39 | 0.0042 | 0.0100 | 106 ms | 519 / 247 |
+| >10 s | AMI | 29 / 36 | 0.0786 | 0.0062 | 119 ms | 688 / 0 |
+| >10 s | Held AMI | 34 / 36 | 0.1903 | 0.0133 | 213 ms | 659 / 4202 |
+| >10 s | Visitor | 21 / 21 | 0.1641 | 0.0104 | 156 ms | 0 / 3410 |
+| >10 s | Held visitor | 20 / 21 | 0.1161 | 0.0089 | 142 ms | 629 / 221 |
+
+Under the short-input branch, 2,369 ms of correctly anchored speech were lost for 724 ms of foreign claims hidden. The additional cost exceeded twice the base diarization CPU work. Under the longer branch 1,976 ms correct and 7,833 ms foreign were hidden. At 352 frames, wrong guest assignments on brief speech fell from 2,060 to 960 ms on original visitors but stayed at 1,420 ms on the held group. All eight DER rates increased. The experiment rules out an unconditional pass for short files and leaves the long-file version unshipped. The CPU timings are Linux runner observations, with variation between jobs. No device power claim follows from them.
