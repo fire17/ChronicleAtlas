@@ -63,6 +63,7 @@ let liveFollow=false,seenFrame=0;
 let newestFirst=false,scrub=null;
 let decision='',tally=null,matchedCount=0,assignments=null,assignmentOffset=0,assignmentMore=false;
 let replay=null,replayTimer=null,returnPoint=null,previewEnd=null,pinnedExcerpt=null;
+const activePageSize=()=>replay&&source==='device'?12:pageSize;
 const demoChanges=new Map();
 const audits=new Map();
 let reviewRow=null;
@@ -193,7 +194,7 @@ function queryParams(from,to){
 function nativeWindow(from,to){
   const params=queryParams(cumulative?0:from,to);
   const indexed=replay?.history&&replay.key===contextKey();
-  const r=call('query',{...params,tally:!indexed,limit:pageSize,offset},true);
+  const r=call('query',{...params,tally:!indexed,limit:activePageSize(),offset},true);
   if(!r.ok){bridgeError=r.error||t('תמלול לא זמין','Transcript unavailable');return []}
   const found=Array.isArray(r.items)?r.items.filter(validItem):[];
   tally=r.tally||null;more=!!r.more;
@@ -310,6 +311,7 @@ function pauseReplay(){
   if(replay&&$('#replay'))syncReplay();
 }
 function discardReplay(){
+  if(replay&&source==='device')offset=0;
   pauseReplay();replay=null;cancelAnimationFrame(cursorFrame);
 }
 function startReplay(){
@@ -320,7 +322,8 @@ function startReplay(){
   render();window.scrollTo(0,0);$('#replay-range').focus({preventScroll:true});
 }
 function replayClock(ms){
-  return displayDate(ms,{day:'numeric',month:'short',year:'numeric'})+' · '+clock(ms)+':'+two(new Date(ms).getSeconds());
+  return displayDate(ms,{day:'numeric',month:'short',year:'numeric'})+' · '+clock(ms)+':'+two(new Date(ms).getSeconds())+
+    (ms%1000?'.'+String(ms%1000).padStart(3,'0'):'');
 }
 function replayPanel(){
   if(returnPoint)return '<div class="return-point">'+button('returnReplay',icon('back')+t('חזרה לשחזור','Back to replay'),'link')+
@@ -378,7 +381,9 @@ function syncReplay(){
     }
   }
   const row=source==='device'?r.preview:items.at(-1);
-  $('#preview-origin').textContent=row?.verified?t('תמליל','Transcript'):t('תמליל משוער','ASR draft');
+  $('#preview-origin').textContent=source==='demo'?t('דוגמה בדיונית','Fictional source'):
+    row?.verified?(source==='file'?t('סומן כמאומת בקובץ','Marked verified in file'):t('תמליל מאומת','Verified transcript')):
+    row?.revision?t('ערוך · לא מאומת','Edited · unverified'):t('תמליל משוער','ASR draft');
   $('#replay [data-act="preview"]').disabled=!row;
   $('#preview-voice').textContent=row?voiceName(row):'';
   $('#preview-text').textContent=row?.text||t('ללא תמלול','No transcript');
@@ -436,14 +441,38 @@ function runReplay(){
 function rememberReplay(){
   if(!replay)return;
   returnPoint={at:replay.at,pace:replay.overview,focus,scale,whole,cumulative,topic,related,pickedKind,project,query,
-    speaker,relevance,onlySession,decision,treeView,scroll:window.scrollY};
+    speaker,relevance,onlySession,decision,treeView,showAll,scroll:window.scrollY};
   discardReplay();
 }
 function restoreReplay(){
   if(!returnPoint)return;
   const saved=returnPoint;returnPoint=null;pinnedExcerpt=null;page='map';
-  ({focus,scale,whole,cumulative,topic,related,pickedKind,project,query,speaker,relevance,onlySession,decision,treeView}=saved);
+  ({focus,scale,whole,cumulative,topic,related,pickedKind,project,query,speaker,relevance,onlySession,decision,treeView,showAll}=saved);
+  offset=0;assignmentOffset=0;
   loadItems();replay=makeReplay(saved.at,saved.pace);render();window.scrollTo(0,saved.scroll);
+}
+// The transcript is paged in descending native order. A count of strictly
+// later timestamps alone is ambiguous when a page cuts through a tie.
+function nativeSourceOffset(row){
+  const ms=row.startedAt;
+  const later=call('query',{...queryParams(ms+1,frame()[1]),tally:true,limit:1,offset:0},true);
+  if(!Number.isSafeInteger(later.matchedCount))return 0;
+  const position=rank=>Math.floor((later.matchedCount+rank)/pageSize)*pageSize;
+  // A single recording has a unique media offset for each excerpt. Search
+  // just the tied rows, ignoring unrelated items outside the selected minute.
+  let lo=0,hi=matchedCount;
+  for(let attempt=0;lo<hi&&attempt<24;attempt++){
+    const start=attempt===0?0:Math.floor((lo+hi)/2);
+    const tied=call('query',{...queryParams(ms,ms+1),tally:attempt===0,limit:12,offset:start},true);
+    const rows=tied.items;
+    if(!tied.ok||!Array.isArray(rows)||!rows.length)break;
+    const hit=rows.findIndex(i=>i.id===row.id);
+    if(hit>=0)return position(start+hit);
+    if(attempt===0&&Number.isSafeInteger(tied.matchedCount))hi=tied.matchedCount;
+    if(!Number.isFinite(row.offsetMs))break;
+    if(rows.at(-1).offsetMs>row.offsetMs)lo=start+rows.length;else hi=start;
+  }
+  return position(0);
 }
 function jumpToSource(row){
   if(!row)return;
@@ -456,12 +485,10 @@ function jumpToSource(row){
     const at=items.indexOf(row);
     if(at>=0)offset=Math.floor((items.length-1-at)/pageSize)*pageSize;
   }
-  if(source==='device'&&more&&!items.some(i=>i.id===row.id)){
-    const later=call('query',{...queryParams(row.startedAt+1,frame()[1]),tally:true,limit:1,offset:0},true);
-    if(Number.isSafeInteger(later.matchedCount))offset=Math.floor(later.matchedCount/pageSize)*pageSize;
-  }
+  if(source==='device'&&more&&!items.some(i=>i.id===row.id))offset=nativeSourceOffset(row);
   render();window.scrollTo(0,0);
   const el=$('.source-target');
+  if(!el)toast(t('הקטע הנבחר לא נמצא בדקה זו.','The selected excerpt could not be located in this minute.'));
   if(el&&el.getBoundingClientRect().top>window.innerHeight*.8)el.scrollIntoView({block:'center'});
 }
 function changeSource(next){
@@ -1691,7 +1718,7 @@ function click(target){
     case 'prev':move(-1);return;
     case 'next':move(1);return;
     case 'older':case 'newer':
-      offset=Math.max(0,offset+(action==='older'?pageSize:-pageSize));
+      offset=Math.max(0,offset+(action==='older'?activePageSize():-activePageSize()));
       showAll=false;render();if(archive)$('#readings').scrollIntoView();else window.scrollTo(0,0);return;
     case 'today':discardReplay();focus=archive||source==='demo'?sample.pivot:source==='file'?imported.at(-1).startedAt:Date.now();scale=2;whole=false;cumulative=false;clearFilters();break;
     case 'allTime':case 'actions':case 'projectView':case 'dayView':

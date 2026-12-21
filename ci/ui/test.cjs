@@ -322,6 +322,17 @@ function fakeNative(){
     rows.splice(0,rows.length,...synthetic.reverse());
     window.atlasEvent({type:'evidence',sessionId:id});
   };
+  window.denseMinuteFixture=()=>{
+    for(const row of rows){
+      const i=Number(row.text.split(' ')[1]);
+      if(i<1040)continue;
+      // At the second-to-last transcript page boundary, two rows share
+      // one wall timestamp. Only their media positions distinguish them.
+      row.startedAt=start+21*60000+((i===1200?1199:i)-1040)*180;
+      row.endAt=row.startedAt+160;
+    }
+    window.atlasEvent({type:'evidence',sessionId:id});
+  };
   window.AtlasNative={call(raw){
     const r=JSON.parse(raw),res={ok:true};
     if(r.action!=='state')window.calls.push(r);
@@ -591,9 +602,13 @@ async function replayBridge(browser){
   await assertText(page,'.relation .count',/^180$/);
   await assertText(page,'#preview-text',/^Synthetic 1299$/);
   await assertText(page,'#summary-text',/^Derived 1299$/);
+  assert.ok(await page.locator('#summary-state').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  await assertText(page,'.paging',/1–12/);
   await assertText(page,'#readings .notice',/transcript is paged/);
   await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:dir+'/android-replay.png'});
   await click(page,'older');await total(1300);
+  await assertText(page,'.paging',/13–24/);
+  await assertText(page,'.excerpt:first-child blockquote',/^Synthetic 1287$/);
   await assertText(page,'#preview-text',/^Synthetic 1299$/);
   await click(page,'preview');
   await assertText(page,'dialog blockquote',/^Synthetic 1299$/);
@@ -614,6 +629,7 @@ async function replayBridge(browser){
   await range.press('End');await total(1300);
   const seeks=await page.evaluate(n=>window.calls.slice(n),before);
   assert.equal(seeks.filter(c=>c.action==='query').length,2);
+  assert.ok(seeks.filter(c=>c.action==='query').every(c=>c.limit===12),'seeking requests at most twelve full excerpts');
   assert.ok(seeks.every(c=>c.action!=='replayIndex'&&c.action!=='rollup'&&!c.tally),'seek does not rebuild native tallies');
   await click(page,'relation');await ready();await total(180);
   assert.deepEqual((await metadata()).at(-1).related,['Garden']);
@@ -638,6 +654,31 @@ async function replayBridge(browser){
   await range.press('End');await total(650);
   await click(page,'endReplay');
   await click(page,'clearSpeaker');
+  await page.evaluate(()=>{window.malformedPage=false;window.denseMinuteFixture()});
+  await nav(page,'library');await click(page,'sessionTranscript');await nav(page,'map');
+  await click(page,'cumulative');await total(1300);
+  await assertText(page,'.filters',/One recording/);
+  await click(page,'replay');await ready();
+  await page.evaluate(()=>{
+    const r=document.querySelector('#replay-range');
+    r.value=String(Number(r.min)+21*60000+28620);
+    r.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await page.waitForFunction(()=>document.querySelector('.total')?.textContent==='1201');
+  await assertText(page,'#replay-at',/09:21:28\.620/);
+  await assertText(page,'#preview-text',/^Synthetic 1199$/);
+  await range.press('=');await ready();
+  await range.press('=');await ready();
+  await assertText(page,'.date',/09:21/);
+  await assertText(page,'#preview-text',/^Synthetic 1199$/);
+  await total(161);
+  await click(page,'preview');await dialogClick(page,'focusMinute');
+  await assertText(page,'.paging',/101–200/);
+  await assertText(page,'.source-target blockquote',/^Synthetic 1199$/);
+  await click(page,'returnReplay');await ready();
+  await assertText(page,'#replay-at',/09:21:28\.620/);
+  await assertText(page,'#preview-text',/^Synthetic 1199$/);
+  await click(page,'endReplay');await click(page,'today');
   await page.evaluate(()=>{window.malformedPage=false;window.cancelIndex=true});
   const n=(await metadata()).length;
   await click(page,'replay');

@@ -499,6 +499,7 @@ audio{max-width:100%}
 .replay-pair .preview[hidden]{display:none}
 .preview-summary{background:#222e29;border:1px solid #475348}
 .preview-summary small{color:var(--gold)}
+#preview-origin,#summary-state{flex:none;max-width:48%;white-space:normal;line-height:1.35;overflow-wrap:anywhere}
 #summary-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .inspect-summary{margin:14px 0}
 .inspect-summary p{margin:4px 0}
@@ -542,7 +543,6 @@ audio{max-width:100%}
   .history-name{gap:5px}
   #topic-history{padding-inline:11px}
   #topic-history .scale{font-size:11.5px}
-  .preview-summary small{max-width:50%;overflow:hidden;text-overflow:ellipsis}
 }
 
 /* Android archive restore */
