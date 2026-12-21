@@ -44,7 +44,8 @@ async function checkGeometry(page,name){
       width:innerWidth,content:document.documentElement.scrollWidth,colliding,
       timeTargets:[...document.querySelectorAll('.steps button,.scales .scale')].filter(el=>{
         const b=el.getBoundingClientRect();
-        return b.width<44||b.height<44||el.scrollWidth>el.clientWidth+1;
+        return b.width<44||b.height<44||el.scrollWidth>el.clientWidth+1||
+          (innerWidth<=420&&innerHeight>=672&&overlap(nav,b)>1);
       }).map(el=>el.getAttribute('aria-label')||el.textContent),
       onScreen,headerHeight,dialWidth:box('#dial').width,
       activeNav:document.querySelector('nav .active')?.textContent,

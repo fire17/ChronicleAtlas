@@ -271,7 +271,12 @@ label{display:block;color:var(--muted);font-size:14px}
   .source i{display:none}
   .toprecord.active{padding-inline:4px}
   .toprecord.active .recLamp{display:none}
-  .date{font-size:18px}
+  /* Give the context line its own row. At 320px, wrapping both it and
+     the current date placed the last zoom controls under the bottom bar. */
+  .period{display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:0;padding-block:10px 9px}
+  .period>div:first-child{display:contents}
+  .period .eyebrow{grid-column:1/-1}
+  .period .date{font-size:17px;gap:5px;min-height:44px;margin-top:0}
   .time-machine{padding:9px;gap:6px;grid-template-columns:minmax(0,1fr) 110px}
   .mobile-mic{width:43px;height:43px;margin-inline:3px}
   .navlink{font-size:10.5px}
