@@ -42,7 +42,7 @@ def cases(voices):
             start=(n-width)//2
             end=start+width
             if case in ("short","phone","replacement"):
-                sample=excerpt(y,width)
+                sample=excerpt(y,width//16)
                 if case=="phone":
                     sample=np.convolve(sample,np.ones(5)/5,mode="same").astype("float32")*.45
                 right.fill(0)
@@ -57,7 +57,7 @@ def cases(voices):
                 left[n//2:]=0
             if case=="replacement":
                 # The voice in the context is absent from the center.
-                extra=excerpt(voices[ids[2]][1][0],width)
+                extra=excerpt(voices[ids[2]][1][0],width//16)
                 left[start:end]=extra
             left,right=room(left,2*i),room(right,2*i+1)
             noise=rng.standard_normal(n).astype("float32")*rms(x)*.042
