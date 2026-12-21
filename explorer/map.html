@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="@@POLICY@@">
+<meta name="referrer" content="no-referrer">
+<title>Atlas · Conversation map</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<header>
+ <button class="brand" data-act="home" aria-label="Atlas">
+ <svg viewBox="0 0 44 44" fill="none" width="38" height="38" aria-hidden="true">
+ <g stroke="currentColor" stroke-width="1.45"><circle cx="22" cy="22" r="17.4"/><ellipse cx="22" cy="22" rx="9.2" ry="19" transform="rotate(38 22 22)"/><ellipse cx="22" cy="22" rx="19.4" ry="8.2" transform="rotate(28 22 22)"/></g>
+ <g fill="currentColor"><circle cx="22" cy="22" r="3"/><circle cx="32" cy="8" r="2.8"/><circle cx="7" cy="30.5" r="2.2"/></g></svg>
+ <span>Atlas</span></button>
+ <button id="status" data-act="status"></button>
+ <button id="find" data-act="find"></button>
+ <nav id="modes"></nav>
+ <div class="utilities"><button data-act="language" id="lang"></button><button data-act="help" id="help"></button></div>
+</header>
+<main>
+ <section id="stage">
+ <canvas id="sky" aria-label="Interactive view of topics and evidence"></canvas>
+ <div id="crumbs"></div><div id="tools" class="cluster"></div>
+ <div id="guide"></div>
+ <div id="legend"></div><div id="zoom" class="cluster"></div>
+ <div id="tip" hidden></div>
+ </section>
+ <aside id="panel">
+ <button id="peek" data-act="sheet"></button>
+ <div id="paneltop"></div><div id="content"></div>
+ </aside>
+</main>
+<footer>
+ <div id="transport">
+ <button id="play" data-act="play"></button>
+ <div class="readout">
+ <button data-act="date" id="wall" dir="ltr"></button>
+ <span id="stamp"></span>
+ </div>
+ </div>
+ <div id="strip">
+ <div id="striphead"><div id="density"></div><div id="scaleMenu"></div></div>
+ <canvas id="chart"></canvas>
+ <input id="scrub" type="range" min="0" max="1000" dir="ltr" aria-label="Recording time">
+ </div>
+ <div id="dialbox"><div id="dial"><div class="bezel"><div class="knob"><div id="needle"></div></div></div></div></div>
+</footer>
+<dialog id="modal"></dialog>
+<div id="toast" role="status" hidden></div>
+<div id="player" hidden></div>
+<noscript>Enable JavaScript to explore the graph locally.</noscript>
+<script id="data" type="application/json">@@GRAPH@@</script>
+<script>@@JS@@</script>
+</body></html>
