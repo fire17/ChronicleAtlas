@@ -25,9 +25,10 @@ In **Library → Search recordings** (ארכיון ← חיפוש בהקלטות
 
 Open **Review → Split speakers** (בדיקה ועריכה ← חלוקה בין דוברים). Choose the first word of each new turn, then enter an alias beside each exact text preview. Tap a boundary again to merge. **Save revision** records the split and **History** preserves previous wording and labels.
 
+- With capture idle, use **Listen to clip** to replay the original audio while editing. Longer excerpts have adjacent clips of up to 22 seconds. Switching clips, leaving the dialog or hiding the app stops playback. Playback starts only on a tap and checks the saved revision first.
 - Both timed and untimed speech can be split at a space between words. Attached opening quotes move with their word. A split never adds times, realigns speech, enrolls voices or changes transcript verification. Inspect the source audio before judging a speaker. Machine word assignments and overlap flags remain available separately.
 - Mixed excerpts remain one citation with the same ID, recording offset, audio and text. Find them under **Unknown or mixed voices**. A turn alias does not index the entire excerpt under that person's name. Batch speaker naming skips these rows.
-- To change the wording or return to one speaker, choose **Remove split** and save. This marks the voice unknown. Reopen Review to assign a single alias or change the text. Save any text edits first before splitting again.
+- To change the wording or return to one speaker, choose **Remove split** and save. This marks the voice unknown. Reopen Review to assign a single alias or change the text. Save text edits before splitting again.
 - JSONL export includes aliases in plaintext. Android import checks the partition and marks the labels as imported. It creates a new local evidence row on a free offset. Existing evidence at that offset stays untouched. An import carries no verified status or revision history from the source.
 
 The bridge accepts `review` with `sessionId`, `id`, `baseRevision` and `changes.speakerTurns`. For `Moon Mars`, use `[{"start":0,"speaker":"A"},{"start":5,"speaker":"B"}]`. These are UTF-16 start offsets in the current text. Each slice ends just before the next start, or at the end of the text. A partition has 2–16 turns and adjacent aliases must differ. Aliases use 1–80 UTF-16 units. Reserved anonymous IDs, `unknown`, hidden directional controls and outer spaces are rejected. The empty list clears a saved partition. See [SpeakerTurns.kt](app/src/main/java/org/chronicleatlas/app/SpeakerTurns.kt) for the boundary checks.
@@ -131,7 +132,7 @@ The bundled page calls `JSON.parse(window.AtlasNative.call(JSON.stringify({actio
 | `archiveSearch` | Mode `hits` accepts `from` inclusive and `to` exclusive in epoch ms, `q`, `topic` path, `limit` up to 20 and an exclusive descending `after` tuple of [wallMs, sessionId, offsetMs]. Returns items, scanned (up to 256), more and optional next. Mode `topics` returns up to 12 paths and accepts the returned {path, sessionId} cursor as `after`. Mode `resolve` checks id, sessionId, startedAt, offsetMs and revision, returning `valid` without text. |
 | `start` | Requires `consent: true` and a visible activity |
 | `pause`, `resume`, `stop` | Control the live foreground service |
-| `play` | Session id and offsetMs. Playback runs while the app is visible and capture is idle |
+| `play` | Session id and offsetMs. Playback runs while the app is visible and capture is idle. If state.clipPlayback is true, an optional endMs limits output to a half-open interval up to 22 seconds. The Android decoder caps PCM writes at this end time. |
 | `auditRecording` | Session id. Returns checking, followed by an integrity event with id and report |
 | `pausePlayback` | Keep playback position, release audio resources |
 | `settings` | One or more of retentionDays (0, 1, 7, 30, 90), segmentSeconds (10, 15, 30), bitrateKbps (32, 48, 64), quietCuts (boolean). Zero days keeps recordings until deletion. Settings affect new sessions only |

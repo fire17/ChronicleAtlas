@@ -749,3 +749,13 @@ dialog.archive-finder{width:min(95vw,630px);max-height:92vh;overscroll-behavior:
 #turn-editor .turn-slice input{margin:5px 0;padding:9px;background:#142c2e}
 #review-text:read-only{color:#adc2bf}
 @media(max-width:360px){#turn-editor:has(#turn-words){padding-inline:8px}#turn-editor>.row{flex-wrap:wrap}}
+#review-audio{padding:6px 0;background:#122326;border-bottom:1px solid var(--line);margin-bottom:12px}
+#review-audio .soft{width:100%;min-height:44px;color:var(--mint)}
+#review-audio [aria-pressed=true]{color:var(--coral)}
+#review-audio .row{justify-content:center;gap:4px;margin-top:3px}
+#review-audio .icon{min-width:44px;min-height:44px}
+#review-audio bdi{font:12px var(--mono);color:#bed0cc;text-align:center;white-space:normal}
+@media(min-height:520px){
+  #review-audio{position:sticky;top:0;z-index:1}
+  #review:has(#review-audio) :is(button,input,textarea,select){scroll-margin-block-start:120px}
+}

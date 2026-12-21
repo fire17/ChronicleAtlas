@@ -4,14 +4,17 @@ const phrase='  שָׁלוֹם، \u00a0🪐   “טוֹב?”\r\nتمام  ،ע�
 function setup(text){
   const original=window.AtlasNative.call;
   const startedAt=+new Date().setHours(9,0,0,0);
-  const first={id:'native-test@0-3400',sessionId:'native-test',text,speaker:'S001',verified:false,
-    attribution:'hypothesis',startedAt,endAt:startedAt+3400,offsetMs:0,timing:'window',overlap:true,
+  const first={id:'native-test@1007-26010',sessionId:'native-test',text,speaker:'S001',verified:false,
+    attribution:'hypothesis',startedAt,endAt:startedAt+25003,offsetMs:1007,timing:'window',overlap:true,
     revision:0,kind:'note',topics:[['Test','Review']]};
   const rows=[first];
   window.edits=[];
   window.AtlasNative.call=raw=>{
     const request=JSON.parse(raw),current=rows.at(-1);
     function result(fields){return JSON.stringify({ok:true,...fields})}
+    if(request.action==='state')return result({...JSON.parse(original(raw)),clipPlayback:!window.legacy});
+    if(request.action==='archiveSearch'&&request.mode==='resolve')return result({valid:!window.stale&&
+      ['sessionId','id','startedAt','offsetMs','revision'].every(key=>request[key]===current[key])});
     if(request.action==='history')return result({items:rows});
     if(request.action==='review'){
       window.edits.push(request);
@@ -39,6 +42,7 @@ module.exports=async(browser,pageFor,dir)=>{
   const split=phrase.indexOf('“'),cut=el('[data-turn=cut][data-pos="'+split+'"]');
   const edits=()=>page.evaluate(()=>window.edits);
   const mixed=()=>el('.excerpt .spoken-turn blockquote').allTextContents();
+  const media=()=>page.evaluate(()=>window.calls.filter(c=>c.action==='play'||c.action==='pausePlayback'));
   const fitting=async()=>assert.ok(await el('dialog').evaluate(d=>d.clientWidth+1>=d.scrollWidth));
   await page.evaluate(setup,phrase);
   await el('nav [data-act=transcript]').click();
@@ -57,13 +61,31 @@ module.exports=async(browser,pageFor,dir)=>{
   }
   assert.deepEqual(await edits(),[]);
   await b.fill('B <img src=x>');
+  await act('reviewPlay');
+  assert.deepEqual((await media()).at(-1),{action:'play',id:'native-test',offsetMs:1007,endMs:23007});
+  await act('reviewNext');
+  assert.equal((await media()).at(-1).action,'pausePlayback');
+  await act('reviewPlay');
+  assert.deepEqual((await media()).at(-1),{action:'play',id:'native-test',offsetMs:23007,endMs:26010});
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal((await media()).at(-1).action,'pausePlayback');
+  assert.equal(await b.inputValue(),'B <img src=x>');
+  await act('reviewPrev');
   await el('#turn-words').evaluate(e=>e.scrollIntoView({block:'start'}));
   await fitting();await page.screenshot({path:dir+'/turns-he.png'});
   await page.evaluate(()=>window.stale=true);
+  const count=(await media()).length;
+  await act('reviewPlay');
+  assert.equal((await media()).length,count,'stale review never starts playback');
   await save();assert.match(await el('dialog .modal-status').textContent(),/Revision changed/);
   assert.equal(await b.inputValue(),'B <img src=x>');
   await page.evaluate(()=>window.stale=false);
-  await save();
+  await act('reviewPlay');await save();
+  assert.equal((await media()).at(-1).action,'pausePlayback');
   const edit=(await edits()).at(-1);
   assert.deepEqual(edit.changes,{speakerTurns:[{speaker:'א',start:0},{speaker:'B <img src=x>',start:split}]});
   assert.equal(edit.baseRevision,0);
@@ -89,7 +111,9 @@ module.exports=async(browser,pageFor,dir)=>{
   assert.deepEqual((await edits()).at(-1).changes,{speakerTurns:[]});
   assert.equal(await el('.excerpt .spoken-turn').count(),0);
   assert.equal(await el('.excerpt blockquote').textContent(),phrase);
+  await page.evaluate(()=>{window.legacy=true;window.atlasEvent({type:'changed'})});
   await act('review');
+  assert.equal(await el('#review-audio').count(),0,'legacy host cannot fall back to unbounded audio');
   await el('#review-text').fill('Other wording');
   assert.ok(await turn('begin').isDisabled());
   await act('close');

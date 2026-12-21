@@ -70,7 +70,7 @@ let replay=null,replayTimer=null,returnPoint=null,previewEnd=null,pinnedExcerpt=
 const activePageSize=()=>replay&&source==='device'?12:pageSize;
 const demoChanges=new Map();
 const audits=new Map();
-let reviewRow=null,collectTurns=null;
+let reviewRow=null,collectTurns=null,reviewMedia=null;
 const modal=$('#modal');
 const finder=native&&window.createArchiveSearch?window.createArchiveSearch({
   modal,call,t,esc,icon,popup,displayDate,clock,withMs:value=>withMs(value),
@@ -1449,6 +1449,7 @@ function stopLocalAudio(){
   }
 }
 function close(){
+  stopReviewAudio(true);
   clearRecap();
   finder?.dismiss();
   names?.dismiss();
@@ -1459,6 +1460,7 @@ function close(){
   if(deferredData&&!drag)render();
 }
 function popup(mode,title,html){
+  stopReviewAudio(true);
   clearRecap();
   if(mode!=='archive-search')finder?.dismiss();
   if(!mode.startsWith('name-'))names?.dismiss();
@@ -1536,6 +1538,59 @@ function topicEditor(row){
     '<label class="check" id="recheck" '+(staleRow(row)?'':'hidden')+'><input type="checkbox" id="classified">'+
     t('בדקתי מחדש את הסיווג מול התמליל','I rechecked the category against the transcript')+'</label></div>';
 }
+// A review clip is an excerpt interval, never a word or alias estimate.
+// The decoder enforces the limit even when the WebView is busy or suspended.
+function attachReviewAudio(row){
+  if(source!=='device'||state.clipPlayback!==true||recording()||!Number.isSafeInteger(row.offsetMs)||
+     row.offsetMs<0||!Number.isSafeInteger(row.endAt)||!Number.isSafeInteger(row.startedAt))return;
+  const session=sessions.find(s=>s.id===row.sessionId);
+  const end=Math.min(session?.durationMs,row.offsetMs+row.endAt-row.startedAt);
+  if(!Number.isSafeInteger(end)||end<=row.offsetMs)return;
+  reviewMedia={id:row.sessionId,start:row.offsetMs,at:row.offsetMs,end,playing:false};
+  $('#review').insertAdjacentHTML('afterbegin','<div id="review-audio" role="group" aria-label="'+t('האזנה לקטע','Excerpt playback')+'">'+
+    button('reviewPlay','','soft','aria-pressed="false"')+
+    '<div class="row" dir="ltr">'+(end-row.offsetMs>22000?tool('reviewPrev','back',t('הקטע הקודם','Previous clip')):'')+
+    '<bdi></bdi>'+(end-row.offsetMs>22000?tool('reviewNext','next',t('הקטע הבא','Next clip')):'')+'</div></div>');
+  paintReviewAudio();
+}
+function paintReviewAudio(){
+  if(!reviewMedia||!$('#review-audio'))return;
+  const {playing,at,start,end}=reviewMedia;
+  const play=$('#review-audio [data-act=reviewPlay]');
+  play.innerHTML=playing?icon('stop')+t('עצירת השמע','Stop audio'):icon('play')+t('האזנה לקטע','Listen to clip');
+  play.setAttribute('aria-pressed',String(playing));
+  $('#review-audio bdi').textContent=withMs(at)+' – '+withMs(Math.min(at+22000,end));
+  if(end-start>22000){
+    $('#review-audio [data-act=reviewPrev]').disabled=at<=start;
+    $('#review-audio [data-act=reviewNext]').disabled=at+22000>=end;
+  }
+}
+function stopReviewAudio(detach=false){
+  if(!reviewMedia)return;
+  const wasPlaying=reviewMedia.playing;
+  reviewMedia.playing=false;
+  if(detach){reviewMedia=null;$('#review-audio')?.remove()}
+  else paintReviewAudio();
+  if(wasPlaying)call('pausePlayback',{},true);
+}
+function reviewAudio(action){
+  if(!reviewMedia||dialogMode!=='review'||!reviewRow||document.hidden||recording())return;
+  const c=reviewMedia;
+  if(action!=='reviewPlay'){
+    if(c.playing)stopReviewAudio();
+    const next=c.at+(action==='reviewPrev'?-22000:22000);
+    if(next>=c.start&&next<c.end)c.at=next;
+    paintReviewAudio();return;
+  }
+  if(c.playing){stopReviewAudio();return}
+  const {sessionId,id,startedAt,offsetMs,revision=0}=reviewRow;
+  const check=call('archiveSearch',{mode:'resolve',sessionId,id,startedAt,offsetMs,revision},true);
+  if(!check.ok||check.valid!==true){
+    toast(t('הקטע השתנה או הוסר. פתחו אותו שוב.','Excerpt changed or unavailable. Reopen it to listen.'));return;
+  }
+  c.playing=call('play',{id:c.id,offsetMs:c.at,endMs:Math.min(c.at+22000,c.end)}).ok===true;
+  paintReviewAudio();
+}
 function reviewDialog(row){
   if(!row||source==='file')return;
   const history=historyFor(row);
@@ -1574,6 +1629,7 @@ function reviewDialog(row){
     e.target.dataset.dirty='true';$('#relevance-label').textContent=e.target.value+'%';markPending();
   });
   collectTurns=turns.editor($('#turn-editor'),current);
+  attachReviewAudio(current);
 }
 function saveReview(){
   const row=reviewRow;
@@ -2025,6 +2081,12 @@ function player(id,offset=0,end=null){
 }
 function refreshRealtime(){
   if(!native)return;
+  if(reviewMedia){
+    if(recording()||state.clipPlayback!==true||!sessions.some(s=>s.id===reviewMedia.id))stopReviewAudio(true);
+    else if(reviewMedia.playing&&(!state.playback?.playing||state.playback.id!==reviewMedia.id)){
+      reviewMedia.playing=false;paintReviewAudio();
+    }
+  }
   if($('#elapsed'))$('#elapsed').textContent=duration(state.elapsedMs);
   if($('#live-saved'))$('#live-saved').textContent=duration(state.savedMs);
   if($('#processing'))$('#processing').textContent=state.muted?t('אין אות מהמיקרופון','No microphone signal'):processing();
@@ -2371,6 +2433,7 @@ function click(target){
     case 'wordClip':playWord(sourceAt(index),Number(value));return;
     case 'backToWord':if(returnWord)resumeWord();return;
     case 'review':reviewDialog(items[index]);return;
+    case 'reviewPlay':case 'reviewPrev':case 'reviewNext':reviewAudio(action);return;
     case 'history':historyDialog(items[index]);return;
     case 'source':sourcePicker();return;
     case 'device':case 'demo':case 'file':close();changeSource(action);return;
@@ -2720,7 +2783,7 @@ if(native){
   refresh(true);
   // Native change events wake the UI. Continuous polling is only needed for meters and playback.
   setInterval(()=>{
-    if(document.hidden||(!recording()&&!awaitingStart&&dialogMode!=='player'))return;
+    if(document.hidden||(!recording()&&!awaitingStart&&dialogMode!=='player'&&!reviewMedia?.playing))return;
     refresh();
     if(liveFollow&&recording()&&!drag){
       focus=Date.now();
@@ -2745,13 +2808,14 @@ if(native){
   },5000);
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){
+      stopReviewAudio();
       finder?.forget();
       if(finder?.active())close();
       if(recap?.live)clearRecap();
       else if(recap)close();
     }else{refresh(true);render();restore?.update()}
   });
-  window.addEventListener('pagehide',()=>{finder?.forget();if(finder?.active())close();if(recap?.live)clearRecap()});
+  window.addEventListener('pagehide',()=>{stopReviewAudio();finder?.forget();if(finder?.active())close();if(recap?.live)clearRecap()});
 }
 if(archive)window.addEventListener('hashchange',openAnchor);
 if(!archive||!openAnchor())render();
