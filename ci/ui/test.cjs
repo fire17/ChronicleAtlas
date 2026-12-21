@@ -288,6 +288,12 @@ function fakeNative(){
   let state={status:'idle',retentionDays:0,segmentSeconds:30,bitrateKbps:48,savedMs:0,freeBytes:1e9,level:.4};
   let engine={state:'absent',pending:0};
   let backup={state:'off'};
+  const namedRows=Array.from({length:57},(_,i)=>({
+    id:id+'@'+i*1000,sessionId:id,speaker:i===4?'custom label':'S001',revision:i===4?1:0,
+    startedAt:start+i*1000,endAt:start+i*1000+800,offsetMs:i*1000,
+    text:i===5?'First 800 characters…':'Synthetic '+i,truncated:i===5,
+    eligible:i===0||i>4,reason:[undefined,'overlap','uncertain','conflict','reviewed'][i]
+  }));
   const versions=new Map();
   const notify=()=>setTimeout(()=>window.atlasEvent({type:'changed'}),25);
   window.calls=[];
@@ -319,6 +325,25 @@ function fakeNative(){
         res.items=subset.slice(r.offset,r.offset+r.limit);res.more=r.offset+r.limit<subset.length;break;
       }
       case 'engine':Object.assign(res,engine);break;
+      case 'sessionSpeakers':
+        res.items=[{speaker:'S001',total:57,eligible:53},{speaker:'unknown',total:2,eligible:0}];break;
+      case 'speakerRows':
+        if(r.sessionId!==id||r.speaker!=='S001'||r.limit!==25)throw Error('wrong speaker selection');
+        res.items=namedRows.slice(r.offset,r.offset+r.limit);res.more=r.offset+r.limit<namedRows.length;
+        res.total=namedRows.length;break;
+      case 'labelSpeaker':{
+        const matches=r.rows.map(v=>namedRows.find(a=>a.id===v.id&&a.startedAt===v.startedAt&&v.baseRevision===a.revision));
+        if(!r.rows.length||r.rows.length>50||r.sessionId!==id||r.speaker!=='S001'||matches.some(row=>!row?.eligible))
+          throw Error('ineligible selection');
+        if(r.apply){
+          if(window.rejectApply)res.ok=false;
+          else res.count=r.rows.length;
+        }else{
+          res.label=r.label;res.items=matches;
+          if(window.staleRows)res.items=[{...matches[0],revision:1}];
+        }
+        break;
+      }
       case 'backupStatus':Object.assign(res,backup);break;
       case 'chooseBackup':
         if(r.consent!==true||typeof r.includeExisting!=='boolean')throw Error('Expected backup consent');
@@ -499,6 +524,7 @@ async function nativeBridge(browser){
   await page.waitForFunction(()=>document.querySelector('dialog .audit')?.textContent.includes('structure checked only'));
   assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.action==='auditRecording').length),2);
   await dialogClick(page,'close');
+  await require('./names.cjs')(page,dir);
   for(const key of ['process','export','exportTimeline','exportEvidence','importEvidence']){
     await click(page,'sessionTools');await dialogClick(page,key);
   }

@@ -67,6 +67,9 @@ const demoChanges=new Map();
 const audits=new Map();
 let reviewRow=null;
 const modal=$('#modal');
+const names=native&&window.createSessionNames?window.createSessionNames({
+  call,modal,t,esc,icon,displayDate,clock,popup,close,toast,refresh
+}):null;
 function toast(message){
   if(modal.open){
     let banner=modal.querySelector('.modal-status');
@@ -942,6 +945,7 @@ function stopLocalAudio(){
   }
 }
 function close(){
+  names?.dismiss();
   if(dialogMode==='player'&&native)call('pausePlayback',{},true);
   stopLocalAudio();
   dialogMode='';if(modal.open)modal.close();else modal.removeAttribute('open');
@@ -949,6 +953,7 @@ function close(){
   if(deferredData&&!drag)render();
 }
 function popup(mode,title,html){
+  if(!mode.startsWith('name-'))names?.dismiss();
   stopLocalAudio();
   if(dialogMode==='player'&&mode!=='player')call('pausePlayback',{},true);
   dialogMode=mode;
@@ -1255,6 +1260,7 @@ function manage(){
   const opts=[['audit','shield',t('בדיקת שלמות השמע','Check audio integrity')],['export','share',t('ייצוא שמע (AAC)','Export audio (AAC)')],['exportTimeline','share',t('ייצוא שמע וציר זמן (ZIP)','Audio + timeline (ZIP)')],['exportEvidence','share',t('ייצוא תמליל','Export transcript')],
     ['importEvidence','download',t('צירוף תמליל JSONL','Attach JSONL transcript')],
     ['process','waveform',t('תמלול במכשיר','Process on phone')],['removeSession','trash',t('מחיקה','Delete')]];
+  if(names&&!recording())opts.unshift(['nameVoice','voices',t('מתן שם לקול','Name a voice')]);
   popup('tools',t('ניהול הקלטה','Manage recording'),auditPanel(selectedSession)+'<div class="actions">'+opts.map(([key,glyph,name])=>button(key,icon(glyph)+name,'soft'+(key==='removeSession'?' danger':''))).join('')+'</div>');
 }
 function player(id,offset=0,end=null){
@@ -1300,6 +1306,7 @@ function refresh(list=false){
     const r=call('engine',{},true);if(r.ok)engine=r;
   }
   if(changed){
+    if(recording())names?.changed();
     if(!recording())liveFollow=false;
     if(dialogMode==='recorder'||dialogMode==='consent'||awaitingStart){
       awaitingStart=false;
@@ -1315,6 +1322,7 @@ function refresh(list=false){
 window.atlasEvent=(event)=>{
   if(typeof event==='string')try{event=JSON.parse(event)}catch{return}
   if(!event)return;
+  if(event.type==='evidence')names?.changed(event.sessionId);
   if(event.type==='backup'){refreshBackup();return}
   if(event.type==='integrity'&&event.report&&audits.has(event.id)){
     audits.set(event.id,event.report);
@@ -1544,6 +1552,7 @@ function click(target){
     case 'pause':case 'resume':case 'stop':
       if(call(action).ok){refresh();if(action==='stop')go('library')}return;
     case 'sessionTools':selectedSession=id;manage();return;
+    case 'nameVoice':names?.open(sessions.find(s=>s.id===selectedSession));return;
     case 'audit':startAudit(selectedSession,true);manage();return;
     case 'sessionTranscript':{
       const s=sessions.find(v=>v.id===id);
