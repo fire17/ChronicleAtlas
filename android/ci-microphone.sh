@@ -7,7 +7,7 @@ test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 test "$PULSE_SERVER" = "unix:$RUNNER_TEMP/atlas-audio/native"
 test "$(pactl get-default-source)" = atlas_tone.monitor
 pactl list short sources | awk '$2 != "atlas_silent.monitor" && $2 != "atlas_tone.monitor" {exit 1}'
-case "$DURATION" in 120|3600) ;; *) exit 1 ;; esac
+case "$DURATION" in 120|3600|14400) ;; *) exit 1 ;; esac
 xdpyinfo >/dev/null
 echo "Isolated sound server clients at boot"
 pactl list short clients | awk '{print $2,$3}'
@@ -16,6 +16,7 @@ timeout -k 3 60 adb install -t android/app/build/outputs/apk/androidTest/debug/a
 adb shell locksettings set-disabled false
 adb shell settings put secure lock_screen_lock_after_timeout 0
 adb shell settings put global stay_on_while_plugged_in 0
+adb shell settings put system screen_off_timeout 60000
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 bash android/device-metrics.sh > device-metrics.jsonl &

@@ -57,11 +57,14 @@ def collect(stage):
         "cgroupOomKills": number(events, "oom_kill"),
         "qemuRssKiB": sum(qemu), "qemuCount": len(qemu), "javaRssKiB": sum(java),
     }
-    data = shell("cat /proc/meminfo; df -k /data; pidof org.chronicleatlas.app || true")
+    data = shell("cat /proc/meminfo; stat -f -c 'atlas-free %a %S' /data 2>/dev/null; "
+                 "df -k /data; pidof org.chronicleatlas.app || true")
+    blocks = re.search(r"^atlas-free\s+(\d+)\s+(\d+)\s*$", data, re.M)
     disk = re.search(r"^\S+\s+\d+\s+\d+\s+(\d+)\s+\d+%\s+/data(?:/[^\s]+)?\s*$", data, re.M)
     row.update(adbOnline=bool(data), guestTotalKiB=number(data, "MemTotal"),
                guestAvailableKiB=number(data, "MemAvailable"),
-               guestDataFreeKiB=int(disk[1]) if disk else None)
+               guestDataFreeKiB=int(blocks[1]) * int(blocks[2]) // 1024 if blocks else
+               int(disk[1]) if disk else None)
     if data and re.fullmatch(r"[\d ]+", data.strip().splitlines()[-1]):
         proc = shell("dumpsys meminfo org.chronicleatlas.app")
         pss = re.search(r"TOTAL PSS:\s*(\d+)", proc)

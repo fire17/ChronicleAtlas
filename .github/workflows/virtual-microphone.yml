@@ -5,7 +5,7 @@ on:
       seconds:
         description: Real time seconds of isolated synthetic tone capture
         type: choice
-        options: ['120','3600']
+        options: ['120','3600','14400']
         required: true
         default: '120'
 permissions: {contents: read}
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   device:
     runs-on: ubuntu-24.04
-    timeout-minutes: 85
+    timeout-minutes: 280
     env:
       DURATION: ${{ inputs.seconds }}
     steps:
@@ -57,6 +57,10 @@ jobs:
           disable-animations: true
           emulator-options: -gpu software -feature -Vulkan -no-boot-anim -no-snapshot
           script: bash android/ci-microphone.sh
+      - name: Summarize sampled signal, timing, CPU and memory
+        if: always()
+        run: python3 android/microphone_report.py | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

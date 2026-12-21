@@ -50,6 +50,8 @@ class MicrophoneTest {
     private var began = 0L
     private var lockedMs = 0L
     private var mediaWhileLocked = 0L
+    private var sleepStart = -1L
+    private var sleepCursor = 0L
     private var recreated = 0
     private var previews = 0
     private var nonzero = 0
@@ -62,8 +64,11 @@ class MicrophoneTest {
 
     private fun report(stage: String, extra: JSONObject = JSONObject()) {
         val runtime = Runtime.getRuntime()
-        val values = extra.put("stage",stage).put("wallMs",elapsed()).put("lockedMs",lockedMs)
-            .put("lockedMediaMs",mediaWhileLocked).put("recreated",recreated)
+        val wall = elapsed()
+        val sleeping = if (sleepStart >= 0L) wall-sleepStart else 0L
+        val sleepingAudio = if (sleepStart >= 0L) Capture.elapsedMs-sleepCursor else 0L
+        val values = extra.put("stage",stage).put("wallMs",wall).put("lockedMs",lockedMs+sleeping)
+            .put("lockedMediaMs",mediaWhileLocked+sleepingAudio).put("recreated",recreated)
             .put("elapsedMs",Capture.elapsedMs).put("savedMs",Capture.savedMs)
             .put("signalChecks",previews).put("signalDetected",nonzero)
             .put("maxSyncLagMs",largestSyncLag).put("cpuMs",Process.getElapsedCpuTime()-cpu)
@@ -188,12 +193,13 @@ class MicrophoneTest {
     private fun lockUntil(id: String, deadline: Long) {
         device("input keyevent KEYCODE_SLEEP")
         until("screen off and keyguard") { !power.isInteractive && guard.isKeyguardLocked }
-        val start = elapsed()
-        val media = Capture.elapsedMs
+        sleepStart = elapsed()
+        sleepCursor = Capture.elapsedMs
         report("sleep")
         observe(id,true,deadline)
-        lockedMs += elapsed()-start
-        mediaWhileLocked += Capture.elapsedMs-media
+        lockedMs += elapsed()-sleepStart
+        mediaWhileLocked += Capture.elapsedMs-sleepCursor
+        sleepStart = -1L
         wake()
         report("awake")
         recreate(id)
@@ -264,7 +270,7 @@ class MicrophoneTest {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("isolatedMic") == "synthetic-997")
         val seconds = args.getString("micSeconds")?.toLong() ?: error("Missing duration")
-        check(seconds in setOf(120L,3600L))
+        check(seconds in setOf(120L,3600L,14_400L))
         check(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
         check(!guard.isDeviceSecure && InputFactory.synthetic == null && Archive.list(ctx).length() == 0)
         check(!Integration.enabled(ctx) && AudioBackup.scope(ctx) == null)
@@ -289,10 +295,13 @@ class MicrophoneTest {
             observe(id,false,8_000)
             check(nonzero > 0) { "No synthetic source reached AudioRecord" }
             recreate(id)
-            lockUntil(id,target*35/100)
-            lockUntil(id,target*67/100)
-            lockUntil(id,target*94/100)
+            // Finish the last lock just before stopping. Otherwise an automatic display timeout
+            // can hide the visible stop control during an hour-scale final unlocked interval.
+            val locks = if (seconds == 14_400L) listOf(target/20,target*15/100,target/4,target/2,
+                target*9/10,target-8_000L) else listOf(target*35/100,target*67/100,target-8_000L)
+            locks.forEach { deadline -> lockUntil(id,deadline) }
             observe(id,false,target)
+            if (!power.isInteractive || guard.isKeyguardLocked) wake()
             click("record")
             click("stop")
             val wall = elapsed()
@@ -303,14 +312,20 @@ class MicrophoneTest {
             val segments = Archive.segments(ctx,id)
             val full = segments.filter { it.durationMs >= 6_000 }
             check(full.size >= 3)
-            listOf(full.first(),full[full.size/2],full.last()).forEach { tone(it) }
+            val probes = when (seconds) {
+                14_400L -> 25
+                3600L -> 13
+                else -> 3
+            }
+            check(full.size >= probes)
+            repeat(probes) { i -> tone(full[i*(full.size-1)/(probes-1)]) }
             val duration = audit.getLong("durationMs")
             val values = JSONObject().put("recordingWallMs",wall).put("durationMs",duration)
                 .put("driftMs",duration-wall).put("segments",segments.size)
                 .put("frameGaps",audit.getInt("gaps")).put("bytes",segments.sumOf { it.file.length() })
                 .put("signalWarnings",audit.optInt("signalWarnings"))
             report("verified",values)
-            check(recreated == 4 && lockedMs >= target*6/10 && mediaWhileLocked >= lockedMs*9/10)
+            check(recreated == locks.size+1 && lockedMs >= target*6/10 && mediaWhileLocked >= lockedMs*9/10)
             check(abs(duration-wall) <= 1000 + wall/40) { "Excessive media clock drift" }
             check(nonzero >= previews*9/10) { "Insufficient signal continuity" }
             report("passed",values)
