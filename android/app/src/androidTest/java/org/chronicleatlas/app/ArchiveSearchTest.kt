@@ -13,6 +13,38 @@ import java.util.UUID
 /** Synthetic rows on a disposable runner. No recordings, model download or network. */
 @RunWith(AndroidJUnit4::class)
 class ArchiveSearchTest {
+    @Test fun topicResumesAfterAnExpiredOwnerWithoutDroppingLiveSibling() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = Integration.db(ctx)
+        val sessions = List(14){UUID.randomUUID().toString()}.sorted()
+        val request=JSONObject().put("mode","topics")
+        val expected=JSONArray("""[["Branch","Visible"]]""")
+        fun page()=ArchiveSearch(ctx,store.readableDatabase).run(request)
+        try {
+            for (id in sessions) {
+                val dir=Archive.dir(ctx,id)
+                check(dir.mkdirs())
+                Archive.write(dir,JSONObject().put("id",id).put("startedAt",1L)
+                    .put("retentionDays",if (id==sessions.last()) 0 else 1))
+            }
+            store.transaction { sql ->
+                for (id in sessions) for (pos in 0L..2L)
+                    store.put(sql,evidence(id,pos,pos+1,1L,"S001","sample","fixture").put("topics",expected))
+            }
+            val first=page()
+            assertTrue(first.getBoolean("more"))
+            assertEquals(0,first.getJSONArray("paths").length())
+            request.put("after",first.getJSONObject("next"))
+            val last=page()
+            assertEquals(expected.toString(),last.getJSONArray("paths").toString())
+            assertFalse(last.getBoolean("more"))
+            request.getJSONObject("after").put("sessionId","../")
+            assertTrue(runCatching { page() }.isFailure)
+        } finally {
+            sessions.forEach { if (Archive.dir(ctx,it).isDirectory) Archive.delete(ctx,it) }
+        }
+    }
+
     @Test fun cursorBoundedAcrossTiedTimesTopicsEditsAndDeletion() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val store = Integration.db(ctx)
@@ -84,6 +116,7 @@ class ArchiveSearchTest {
             assertEquals(20,run(branch).getJSONArray("items").length())
             assertTrue(run(base().put("q","absent")).getBoolean("more"))
             assertTrue(runCatching { run(base().put("after",JSONArray("[1]"))) }.isFailure)
+            assertTrue(runCatching { run(base().put("after",JSONArray("""[5,"../",1]"""))) }.isFailure)
             assertTrue(runCatching { run(base().put("topic",JSONArray("[1]"))) }.isFailure)
             assertTrue(runCatching { run(base().put("q","a".repeat(121))) }.isFailure)
 

@@ -30,22 +30,32 @@ internal class ArchiveSearch(private val ctx: Context, private val db: SQLiteDat
         }
     }
 
-    /** One indexed seek per distinct topic path, even for a very popular topic. */
+    /** Seek past a whole path once live. On a missing or expired session,
+     * skip only that session's occurrences, preserving a later live owner. */
     private fun branches(r: JSONObject): JSONObject {
         val items = JSONArray()
-        var key = if (r.has("after")) JSONArray(path(r.getJSONArray("after"))).toString() else ""
-        val sql = "SELECT path,s FROM paths INDEXED BY topic_index WHERE path>? ORDER BY path LIMIT 1"
+        val after = if (r.has("after")) r.getJSONObject("after") else null
+        var key = if (after!=null) JSONArray(path(after.getJSONArray("path"))).toString() else ""
+        var session = after?.optString("sessionId").orEmpty()
+        if (session.isNotEmpty()) Archive.dir(ctx,session) // validate the cursor UUID
         var more = false
         for (i in 0..12) {
-            val pair = db.rawQuery(sql,arrayOf(key)).use {
+            val predicate = if (session.isEmpty()) "path>?" else "(path,s)>(?,?)"
+            val args = if (session.isEmpty()) arrayOf(key) else arrayOf(key,session)
+            val sql = "SELECT path,s FROM paths INDEXED BY topic_index WHERE $predicate ORDER BY path,s LIMIT 1"
+            val pair = db.rawQuery(sql,args).use {
                 if (it.moveToFirst()) it.getString(0) to it.getString(1) else null
             } ?: break
             if (i==12) { more=true; break }
             key=pair.first
-            if (present(pair.second)) items.put(JSONArray(key))
+            session=pair.second
+            if (present(session)) {
+                items.put(JSONArray(key))
+                session=""
+            }
         }
         val result = JSONObject().put("ok",true).put("paths",items).put("more",more)
-        if (more) result.put("next",JSONArray(key))
+        if (more) result.put("next",JSONObject().put("path",JSONArray(key)).put("sessionId",session))
         return result
     }
 
@@ -122,6 +132,7 @@ internal class ArchiveSearch(private val ctx: Context, private val db: SQLiteDat
         if (r.has("after")) {
             val after = r.getJSONArray("after")
             require(after.length()==3 && after.get(1) is String && after.getString(1).length<=128)
+            Archive.dir(ctx,after.getString(1)) // validate the cursor UUID
             where += " AND (wall,s,pos)<(CAST(? AS INTEGER),?,CAST(? AS INTEGER))"
             params.addAll(listOf(after.getLong(0).toString(),after.getString(1),after.getLong(2).toString()))
         }
