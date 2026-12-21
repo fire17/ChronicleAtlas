@@ -256,6 +256,9 @@ class PackWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,parameters
 }
 
 class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,parameters) {
+    // A pack initialization failure leaves the segment pending for a retry.
+    private class ModelStartup(cause:Exception):Exception(cause)
+
     override fun doWork():Result = InferenceSchedule.work(applicationContext) { drain() }
 
     private fun drain():Result {
@@ -270,9 +273,16 @@ class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,paramet
                 if (isStopped || grant!=AnalysisGrant.active(ctx)) return Result.success()
                 val review=if (ReviewPack.available(ctx)) AcousticClient(ctx) else null
                 review.use { client ->
-                  Inference(pack.dir,HebrewPack.activeDir(ctx)).use { engine ->
+                  val language=HebrewPack.activeDir(ctx)
+                  // A drain containing only excluded windows needs the AAC decoder alone.
+                  // Keep one model for later eligible windows in the same worker.
+                  val model=lazy(LazyThreadSafetyMode.NONE) {
+                      try { Inference(pack.dir,language) }
+                      catch (e:Exception) { throw ModelStartup(e) }
+                  }
+                  try {
                     while (!isStopped && grant==AnalysisGrant.active(ctx) && android.os.SystemClock.elapsedRealtime()<until) {
-                        if (!HebrewPack.sameSelection(ctx, engine.hebrewDir)) break
+                        if (!HebrewPack.sameSelection(ctx, language)) break
                         val c=store.next() ?: break
                         val index=store.load(c.session)
                         try {
@@ -282,14 +292,16 @@ class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,paramet
                                 val eligible=speechInputEligible(samples)
                                 val requested=eligible && client!=null && ReviewPack.available(ctx)
                                 fun allowed() = !isStopped && grant==AnalysisGrant.active(ctx) &&
-                                    HebrewPack.sameSelection(ctx,engine.hebrewDir) &&
+                                    HebrewPack.sameSelection(ctx,language) &&
                                     (!requested || ReviewPack.requested(ctx)) && c.file.isFile
+                                if (!allowed()) continue
+                                val engine=if (eligible) model.value else null
                                 if (!allowed()) continue
                                 val additional=if (requested) client?.check(c,::allowed) else null
                                 if (!allowed()) continue
                                 val decision=AcousticDecision(requested,additional)
                                 // Any neighboring context must share this segment's consent and clock interval.
-                                val rows=if (eligible) {
+                                val rows=if (engine!=null) {
                                     engine.infer(c,index,samples,decision.review,decision.fallback,::allowed)
                                         ?: continue
                                 } else emptyList()
@@ -301,15 +313,19 @@ class SegmentWorker(ctx:Context, parameters:WorkerParameters):Worker(ctx,paramet
                                         Integration.prefs(ctx).edit().putBoolean("reviewFallback",true).apply()
                                 }
                             } finally { samples.fill(0f) }
+                        } catch (startup:ModelStartup) {
+                            throw startup
                         } catch (_: Exception) {
                             if (!isStopped) AnalysisGrant.commit(ctx,grant) {
-                                if (!HebrewPack.sameSelection(ctx,engine.hebrewDir)) return@commit
+                                if (!HebrewPack.sameSelection(ctx,language)) return@commit
                                 store.complete(c,emptyList(),store.load(c.session),2)
                                 Capture.error("Audio saved. Retry the skipped segment in Library.")
                             }
                         }
                         Capture.changed()
                     }
+                  } finally {
+                      if (model.isInitialized()) model.value.close()
                   }
                 }
             }

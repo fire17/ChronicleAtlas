@@ -189,7 +189,9 @@ class SilentWorkerTest {
                 report("reference",JSONObject().put("case",case.name).put("exact",match)
                     .put("rows",actual.size).put("referenceRows",expected.size))
                 check(match) { "Worker evidence differs from reference in ${case.name}" }
-                if (case.name == "normal") check(actual.isNotEmpty())
+                // All three above-threshold cases produced evidence on the baseline runner,
+                // including the 213 ms and barely-above-level clips.
+                check(actual.isNotEmpty() == case.active)
                 if (actual.isNotEmpty()) nonempty++
                 total += actual.size
             }
