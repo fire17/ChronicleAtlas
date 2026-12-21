@@ -42,3 +42,18 @@ In the replacement condition an enrolled speaker talks before and after the targ
 | Replacement 1.1 s | 1 / 30 | 1 / 0 | 1 / 0 |
 
 This leaves only 15 or 47 assignments among 400 opportunities. The relaxed crop still gave a simultaneous pair to one of 40 alternating controls. Neither crop claimed the missing identity during the 40 gap controls, compared with 13 such errors before the local checks. Report misses together with false links. Keep experimental identities out of quotations.
+
+## A small harmonic detector
+
+A low-cost experiment looks for coexisting voiced sounds before spending CPU on separation. [Subharmonic summation](https://praat.org/manual/Sound__To_Pitch__shs____.html) and [Klapuri's multipitch work](https://www.ee.columbia.edu/~dpwe/papers/Klap06-multif0.pdf) are precedents. Our [implementation](harmonics.py) projects an equalized spectrum on 130 periodic functions, attenuates a first set of harmonic peaks and tests a second pitch. Each pattern must survive suppressing the other. A separate causal check requires three adjacent frames with similar estimates. Pitch is not a speaker identifier. Unvoiced speech, close pitches and simple frequency ratios can hide concurrency. Music can trigger it.
+
+In the [initial AMI trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50751646890), three single-microphone meeting excerpts at 60–240 seconds yielded 26,991 analysis frames. Only 1,939 contained overlapping reference speech. Latency is relative to each frame center. The 64 ms window needs 32 ms of later audio before a result is available. Batching can add more delay. The timer includes frame extraction and tracking. It excludes loading and decoding. Processing 540 s took 0.445 s on the hosted CPU with one BLAS thread. This is an offline vectorized measurement.
+
+| Decision | Overlap detections | Total flags | Recall | Fraction of solo frames flagged |
+| --- | ---: | ---: | ---: | ---: |
+| Single frame ≥ 0.04 | 841 | 6,283 | 43.37% | 29.79% |
+| Single frame ≥ 0.10 | 118 | 379 | 6.09% | 1.44% |
+| Three frames ≥ 0.10 | 7 | 12 | 0.36% | 0.03% |
+| Three frames ≥ 0.12 | 3 | 3 | 0.15% | 0% |
+
+Reject the standalone rule. Three positive frames at the strictest nonempty threshold cannot establish field precision. Simulated harmonic tones pass the stream-equivalence check, which tests chunking and consistency only. [Corpus attribution](../speech/NOTICES.md#public-room-recording-evaluation).
