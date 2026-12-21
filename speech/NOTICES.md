@@ -23,6 +23,10 @@ The [entry and departure challenge](room_entries.py) uses different readers from
 
 [NVIDIA's Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) model card lists [OpenMDW 1.1](https://openmdw.ai/license/1-1/). The optional comparison downloads its unmodified Q8 GGUF and uses the official [NeMo-Speech.cpp v0.3.1](https://github.com/NVIDIA/NeMo-Speech.cpp/releases/tag/v0.3.1) binary on a temporary GitHub runner. Neither file is distributed here.
 
+### Voice-support validation
+
+[Hey Lemon, streaming dictation ASR](https://huggingface.co/datasets/hey-lemon/streaming-dictation-asr/tree/1aa347ee84acd5f8c83e8d0e23532c2e170062b6), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The authors [document consent](https://github.com/heylemon-ai/streaming-dictation-asr/blob/main/docs/DATASET.md) for releasing the in-house readings. The runner splits selected quiet, fan-noise and whispered English recordings plus generated non-speech into fixed windows for a signal-quality test. No voice matching, identification or transcription is performed on this corpus. Its third-party recordings and outputs are excluded. The separate speaker comparison uses the public LibriSpeech material described above.
+
 ### Multilingual ASR validation
 
 [Google FLEURS](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd) by Alexis Conneau and colleagues, [FLEURS, 2022](https://arxiv.org/abs/2205.12446), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The benchmark uses recorded Hebrew, Arabic (ar_eg) and US English read speech. The authors describe purpose-collected, validated native-speaker readings for speech technology. Individual consent forms are not part of the public documentation reviewed. Our test uses the published ASR purpose only and performs no speaker recognition, profiling or enrollment. The mixed probes concatenate clips with pauses. All audio and references stay in temporary runner storage and the report contains aggregate errors only.

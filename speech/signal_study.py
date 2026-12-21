@@ -33,14 +33,17 @@ def conditions(readers):
     yield "independent_noise", [pcm*.01+noise.normal(0, .02, len(pcm)).astype("float32") for pcm in raw]
 
 
-def kotlin(jar, clips):
+def kotlin(jar, clips, *, variation=False):
     import numpy as np
     payload = bytearray()
     for pcm in clips:
         payload.extend(struct.pack(">I", len(pcm)))
         payload.extend(pcm.astype(">f4").tobytes())
     payload.extend(struct.pack(">I", 0))
-    completed = run(["java", "-jar", str(jar)], input=payload, check=True, stdout=-1, timeout=90)
+    command = ["java", "-jar", str(jar)]
+    if variation:
+        command.append("--variation")
+    completed = run(command, input=payload, check=True, stdout=-1, timeout=90)
     results = [tuple(map(int, line.split())) for line in completed.stdout.splitlines()]
     if len(results) != len(clips) or any(k not in (0, 1) or t < 0 for k, t in results):
         raise ValueError("Invalid Kotlin output")

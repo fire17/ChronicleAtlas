@@ -1,8 +1,13 @@
 name: Kotlin voice support veto
 on:
   push:
-    paths: ['speech/signal-guard/**', 'speech/signal_study.py', '.github/workflows/speech-signal.yml']
+    paths: ['speech/signal-guard/*.kt', 'speech/signal_study.py', 'speech/signal_validation.py', 'speech/dictation_manifest.py', '.github/workflows/speech-signal.yml']
   workflow_dispatch:
+    inputs:
+      initial:
+        description: Repeat the initial controlled study
+        type: boolean
+        default: false
 permissions: {contents: read}
 jobs:
   probe:
@@ -26,6 +31,9 @@ jobs:
           echo "a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a  compiler.zip" | sha256sum -c -
           unzip -q compiler.zip
           kotlinc/bin/kotlinc -jvm-target 1.8 "$GITHUB_WORKSPACE"/speech/signal-guard/*.kt -include-runtime -d guard.jar
-      - run: python -m speech.signal_study --allow-download --jar "$RUNNER_TEMP/guard.jar" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: |
+          module=speech.signal_validation
+          if [[ "$INITIAL" == true ]]; then module=speech.signal_study; fi
+          python -m "$module" --allow-download --jar "$RUNNER_TEMP/guard.jar" | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
-        env: {OPENBLAS_NUM_THREADS: '1'}
+        env: {OPENBLAS_NUM_THREADS: '1', INITIAL: "${{ inputs.initial }}"}

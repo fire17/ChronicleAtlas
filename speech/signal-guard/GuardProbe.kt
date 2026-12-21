@@ -3,7 +3,9 @@ package org.chronicleatlas.app
 import java.io.DataInputStream
 
 /** CI only. Length-prefixed public fixtures on stdin, boolean and elapsed time on stdout. */
-fun main() {
+fun main(args: Array<String>) {
+    require(args.isEmpty() || args.contentEquals(arrayOf("--variation")))
+    val variation = args.isNotEmpty()
     check(!sufficientVoice(FloatArray(15_999)))
     check(!sufficientVoice(FloatArray(128_001)))
     check(!sufficientVoice(FloatArray(16_000)))
@@ -17,7 +19,7 @@ fun main() {
         require(size in 1..128_000)
         val pcm = FloatArray(size) { data.readFloat() }
         val start = System.nanoTime()
-        val allowed = sufficientVoice(pcm)
+        val allowed = if (variation) sufficientVariation(pcm) else sufficientVoice(pcm)
         val elapsed = System.nanoTime()-start
         pcm.fill(0f)
         output.write("${if (allowed) 1 else 0} $elapsed\n")
