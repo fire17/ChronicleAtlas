@@ -571,3 +571,17 @@ The room check used 420–600 s from each of the first three AMI SDM test shard 
 | 3 s | 74 / 74 | 20 / 20 | 7 / 7 | 51 / 51 | 48 / 48 | 0.0494 | 0.516 ms | 0.0495 |
 
 Neither veto rejected any AMI window. Both preserve lower-volume speech here and neither can identify silence or overlap reliably. Within-session solo pairs above or equal to 0.55 comprised 399 of 13,163 same-speaker and 0 of 4,396 different-speaker pairs at one second. Three-second windows yielded 430 of 968 and 0 of 142 respectively. The window populations differ and pairs reuse the same observations. The counts measure the difficulty of linking short turns, without evaluating a complete index. RTF covers ResNet34 extraction on Linux CPU. Projected RTF adds measured JVM calls and excludes initialization, transfer, segmentation, phone decoding and ASR.
+
+### 43 · Natural background noise and phantom profiles
+
+[Public environmental trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50746531750) mixed two disjoint 3 s queries from each of twenty LibriSpeech readers with non-repeating [MUSAN background excerpts](NOTICES.md#environmental-background-trial). The two queries per reader used different sources. Different readers shared the same recording only via separate halves. The sequential index started each condition with one other clean clip per reader. It used the phone's 0.55 match threshold, 0.08 margin, novelty below 0.32 and 32-profile limit. The selected path used the largest eligible solo proposal returned by the pinned sherpa diarizer before the basic Kotlin veto. No clip produced multiple eligible slots.
+
+| Speech / noise RMS | Selected of 40 | Correct links | Wrong links | New profiles | Selected but unknown |
+|---|---:|---:|---:|---:|---:|
+| Clean | 40 | 39 | 0 | 0 | 1 |
+| +10 dB | 40 | 37 | 0 | 0 | 3 |
+| 0 dB | 40 | 19 | 0 | 2 | 19 |
+| −12 dB | 21 | 4 | 0 | 6 | 11 |
+| Background only | 2 | 0 | 1 | 1 | 0 |
+
+By design any link on background alone counted as wrong. The remaining two proposals came from the same recording. Its ambient label does not rule out incidental voices. The room-style index would have created an anonymous ID and linked another clip to it. Without selection or either veto, 29 of 40 background clips linked and two created new IDs. Basic alone reduced these links to 21. Relative alone reduced them to 20. Once the speech selector was applied, neither veto changed any result in this trial. Discriminating low-quality target speech from interfering sound remains unresolved. The test used Linux, fixed single-voice queries and uncompressed audio, without transcription.
