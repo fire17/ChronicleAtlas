@@ -14,7 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 MAX = (1 << 63) - 1
-KINDS = ("note", "idea", "action", "question", "decision", "belief", "observation")
+KINDS = ("note", "vision", "idea", "action", "question", "decision", "belief", "observation")
 LINKS = ("supports", "disputes", "related", "branch", "supersedes", "implements")
 
 
