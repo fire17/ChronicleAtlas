@@ -671,9 +671,11 @@ function sharedEdges(branches,positions){
     const bend=Math.hypot(mx-250,my-160)<65?181:45;
     const cx=mx+(v-y)/distance*bend*away,cy=my+(x-u)/distance*bend*away;
     const label=pair.join(' + ')+' · '+count;
-    return '<g class="node relation" role="button" tabindex="0" aria-label="'+esc(label)+'" data-act="relation" data-path="'+esc(JSON.stringify(pair))+'"><title>'+esc(label)+'</title>'+
-      '<path d="M'+x+' '+y+' Q'+cx+' '+cy+' '+u+' '+v+'" fill="none" stroke="#9bcfc3" stroke-dasharray="4 6" stroke-width="1.5" opacity=".7"/>'+
-      '<g transform="translate('+((mx+cx)/2)+' '+((my+cy)/2)+')"><circle r="19" fill="transparent"/><circle r="'+(count>99?15:11)+'" class="orb"/><text y="4" class="count" style="font-size:'+Math.min(12,43/String(count).length)+'px">'+count+'</text></g></g>';
+    // Keep the accessible hit target on the badge. The center of the curve's
+    // bounding box can fall on the unrelated source hub.
+    return '<path aria-hidden="true" pointer-events="none" d="M'+x+' '+y+' Q'+cx+' '+cy+' '+u+' '+v+'" fill="none" stroke="#9bcfc3" stroke-dasharray="4 6" stroke-width="1.5" opacity=".7"/>'+
+      '<g class="node relation" transform="translate('+((mx+cx)/2)+' '+((my+cy)/2)+')" role="button" tabindex="0" aria-label="'+esc(label)+'" data-act="relation" data-path="'+esc(JSON.stringify(pair))+'"><title>'+esc(label)+'</title>'+
+      '<circle r="23" fill="transparent"/><circle r="'+(count>99?15:11)+'" class="orb"/><text y="4" class="count" style="font-size:'+Math.min(12,43/String(count).length)+'px">'+count+'</text></g>';
   }).join('');
 }
 function topicTotal(){
