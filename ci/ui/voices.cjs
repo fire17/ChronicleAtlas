@@ -69,6 +69,24 @@ module.exports=async function voices(browser,dir){
     await page.keyboard.press('ArrowDown');assert.equal(await count(),'2 / 50000');
     await page.keyboard.press('ArrowUp');assert.equal(await count(),'1 / 50000');
     console.log(JSON.stringify({queueRows:rows,voiceOpenMs:opened-started,queueMovesMs:Date.now()-opened}));
+    const keyboard=async()=>{
+      const focused=async selector=>assert.ok(await page.evaluate(s=>document.activeElement.matches(s),selector),'focus on '+selector);
+      await el('.skip[data-value="v-current"]').press('Enter');
+      await focused('.v-queue');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('dialog .source-label');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('dialog',{state:'hidden'});
+      await focused('.v-queue');
+      assert.equal(await el('.v-bin[tabindex="0"]').count(),1);
+      await el('.v-bin[tabindex="0"]').press('End');
+      assert.ok(await el('.v-bin:enabled').last().evaluate(e=>e===document.activeElement));
+      await page.keyboard.press('Home');
+      assert.ok(await el('.v-bin:enabled').first().evaluate(e=>e===document.activeElement));
+      await page.keyboard.press('Enter');await focused('.v-bin[aria-pressed="true"]');
+      await page.keyboard.press('Enter');await focused('.v-bin[aria-pressed="false"]');
+    };
+    await keyboard();
     await select('first','S001');
     assert.equal(await count(),'1 / 5');
     await select('second','S002');
@@ -81,6 +99,8 @@ module.exports=async function voices(browser,dir){
     await safe(390,844);
     await shot('mobile-he');
     await el('[data-act="language"]').click();
+    await keyboard();
+    await page.evaluate(()=>scrollTo(0,0));
     assert.match(await el('.v-compare-wrap').textContent(),/Excerpts with both labels, including candidates · 1/);
     assert.match(await el('.v-totals').textContent(),/1 below 65%/);
     assert.match(await el('.v-who').textContent(),/Models disagree/);

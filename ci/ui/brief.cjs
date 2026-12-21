@@ -96,7 +96,29 @@ async function testPage(browser,url,width,height,runAll){
   const shot=name=>page.screenshot({path:path.join(out,'brief-'+name+'.png')});
   await page.goto(url);
   await page.waitForSelector('article');
+  const focused=async selector=>assert.ok(await page.evaluate(s=>document.activeElement.matches(s),selector),'focus on '+selector);
+  const keyboard=async()=>{
+    await get('.skip').press('Enter');await focused('#heading h2');
+    const enabled=get('.bar:enabled');
+    assert.equal(await get('.bar[tabindex="0"]').count(),1);
+    await get('.bar[tabindex="0"]').press('End');
+    assert.ok(await enabled.last().evaluate(e=>e===document.activeElement));
+    await page.keyboard.press('Home');
+    assert.ok(await enabled.first().evaluate(e=>e===document.activeElement));
+    await page.keyboard.press('Enter');
+    await focused('.bar[aria-pressed="true"]');
+    await page.keyboard.press('Enter');
+    await focused('.bar[aria-pressed="false"]');
+    await get('#b-1 .proof-toggle').press('Enter');
+    await focused('#b-1 [aria-expanded="true"]');
+    assert.equal(await get('#b-1').getAttribute('aria-describedby'),'origin-1');
+    assert.match(await get('#b-1 .cite').first().getAttribute('aria-label'),/#e-2.*(New tab|בלשונית חדשה)/);
+    await page.keyboard.press('Enter');
+    await focused('#b-1 [aria-expanded="false"]');
+    await page.evaluate(()=>scrollTo(0,0));
+  };
   assert.equal(await get('html').getAttribute('dir'),'rtl');
+  if(width===390)await keyboard();
   assert.equal(await get('#day').inputValue(),'2026-06-18');
   assert.equal(await get('.note').count(),16);
   assert.equal(await get('article h3').first().textContent(),title);
@@ -119,8 +141,10 @@ async function testPage(browser,url,width,height,runAll){
     await get('.reset').click();
     await page.evaluate(()=>scrollTo(0,0));
   }
-  await get('.lang').click();
+  await get('.lang').press('Enter');
+  await focused('.lang');
   assert.equal(await get('html').getAttribute('dir'),'ltr');
+  if(width===390)await keyboard();
   await geometry();
   if(width===1440||width===390)await shot(width+'-en');
   if(runAll){

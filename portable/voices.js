@@ -163,6 +163,7 @@ window.AtlasVoices=(()=>{
       if(e.overlap)bar[2]++;
     }
     const max=Math.max(1,...bars.flat());
+    const stop=bucket>=0?bucket:bars.findIndex(([a,b])=>a||b);
     const cells=bars.map(([a,b,o],i)=>{
       const left=stamp(tick(i)),right=stamp(tick(i+1));
       const title=left+' – '+right+' · '+(first?'A ':'')+a+(second?' · B '+b:'')+' · '+t('חפיפה','Overlap')+' '+o;
@@ -172,7 +173,8 @@ window.AtlasVoices=(()=>{
         '<rect class="v-mid" x="2" width="20" y="39" height="2"/>'+
         '<rect class="v-b" x="2" width="20" y="44" height="'+height(second?b:o)+'" rx="2"/>'+
         (o?'<rect class="v-o" x="7" width="10" y="38" height="4" rx="2"/>':'')+'</svg>';
-      return act('bin',i,graphic,'v-bin',label(title)+' title="'+esc(title)+'" aria-pressed="'+(bucket===i)+'"'+(!a&&!b?' disabled':''));
+      return act('bin',i,graphic,'v-bin',label(title)+' title="'+esc(title)+'" aria-pressed="'+(bucket===i)+'" tabindex="'+
+        (i===stop?0:-1)+'" aria-keyshortcuts="ArrowLeft ArrowRight Home End"'+(!a&&!b?' disabled':''));
     }).join('');
     return '<section class="v-timeline"><div class="row"><h2>'+icon('waveform')+t('תחילת קטעים','Excerpt starts')+'</h2>'+
       (bucket>=0?act('bin',-1,icon('close')+t('כל הזמן','Full range'),'link'):'')+'</div>'+
@@ -264,9 +266,10 @@ window.AtlasVoices=(()=>{
     queue=bucket<0?scope:scope.filter(e=>e.bin===bucket);
     cursor=Math.max(0,Math.min(cursor,queue.length-1));
     $('#main').innerHTML='<div id="voices">'+controls()+pair()+'<div class="v-grid"><div class="v-summary">'+chart(scope)+totals()+'</div>'+
-      '<section class="v-queue" tabindex="0" '+label(t('תור בדיקת קולות','Voice review queue'))+' aria-keyshortcuts="ArrowDown ArrowUp Home End">'+
+      '<section class="v-queue" tabindex="0" '+label(t('תור בדיקת קולות','Voice review queue'))+' aria-describedby="v-keys" aria-keyshortcuts="ArrowDown ArrowUp Home End Enter">'+
       '<div class="row">'+act('prev',0,t('הקודם','Previous'))+'<bdi id="v-count" aria-live="polite" dir="ltr"></bdi>'+act('next',0,t('הבא','Next'))+'</div>'+
-      '<small>'+t('כשהתור במיקוד, דפדפו עם ↑ ↓ או עברו לקצוות עם Home ו־End.','Focus the queue and use ↑ ↓, Home or End to move between excerpts.')+'</small>'+
+      '<small id="v-keys">'+t('כשהתור במיקוד, דפדפו עם ↑ ↓ או עם Home ו־End. לחצו Enter לפרטי המקור.',
+        'Focus the queue and use ↑ ↓, Home or End to move. Press Enter for source details.')+'</small>'+
       '<div id="v-current"></div></section></div></div>';
     showCurrent();
   }
@@ -315,21 +318,26 @@ window.AtlasVoices=(()=>{
     if(!button||button.disabled||!$('#voices'))return;
     const key=button.dataset.vact,n=Number(button.dataset.v);
     switch(key){
-      case 'bin':bucket=bucket===n?-1:n;cursor=0;paint();document.querySelector('.v-bin[aria-pressed=true]')?.focus({preventScroll:true});break;
+      case 'bin':{
+        bucket=bucket===n?-1:n;cursor=0;paint();
+        const target=$('.v-bin[data-v="'+n+'"]')||$('.v-bin[tabindex="0"]');
+        for(const cell of document.querySelectorAll('.v-bin'))cell.tabIndex=cell===target?0:-1;
+        target?.focus({preventScroll:true});break;
+      }
       case 'prev':case 'next':setCursor(cursor+(key==='prev'?-1:1),true);break;
       case 'run':{
         const run=queue[cursor].run,target=n?run.last:run.first;
         mode='all';bucket=-1;cursor=0;paint();setCursor(queue.indexOf(target),true);break;
       }
-      case 'clear':first='';second='';mode='all';bucket=-1;cursor=0;paint();break;
+      case 'clear':first='';second='';mode='all';bucket=-1;cursor=0;paint();$('#v-first').focus();break;
       case 'stage':stage();break;
-      case 'undo':drafts.delete(queue[cursor].row.anchor);paint();break;
+      case 'undo':drafts.delete(queue[cursor].row.anchor);paint();$('.v-queue').focus();break;
       case 'preview':preview(n);break;
       case 'save':download();break;
       case 'discard':popup('voice-discard',t('מחיקת הטיוטה','Discard draft'),
         '<p>'+t('למחוק את כל שינויי הקול שהוכנו בלשונית זו?','Remove every voice change prepared in this tab?')+'</p>'+
         '<div class="actions">'+act('discard-all',0,t('מחיקת הטיוטה','Discard draft'),'danger solid')+act('preview',0,t('ביטול','Cancel'))+'</div>');break;
-      case 'discard-all':drafts.clear();close();paint();break;
+      case 'discard-all':drafts.clear();close();paint();$('.v-queue').focus();break;
     }
   });
   document.addEventListener('change',event=>{
@@ -351,10 +359,17 @@ window.AtlasVoices=(()=>{
     if(event.target.matches('.v-bin')){
       const cells=[...document.querySelectorAll('.v-bin:enabled')],index=cells.indexOf(event.target);
       const move={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:cells.length-1}[event.key];
-      if(move!=null){event.preventDefault();cells[move]?.focus()}
+      if(move!=null){
+        event.preventDefault();
+        if(cells[move]){
+          for(const cell of cells)cell.tabIndex=cell===cells[move]?0:-1;
+          cells[move].focus();
+        }
+      }
       return;
     }
     if(!event.target.matches('.v-queue'))return;
+    if(event.key==='Enter'){event.preventDefault();$('#v-current [data-act="inspect"]')?.click();return}
     const index={ArrowDown:cursor+1,ArrowUp:cursor-1,Home:0,End:queue.length-1}[event.key];
     if(index!=null){event.preventDefault();setCursor(index)}
   });
