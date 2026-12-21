@@ -905,8 +905,11 @@ function backupPanel(){
     unavailable:t('לא ניתן להשלים את הגיבוי','Backup unavailable'),permission_lost:t('אין גישה לתיקייה','Folder permission lost')
   };
   const enabled=!['off','choosing'].includes(info.state);
+  const known=Number.isSafeInteger(info.pendingBytes)&&info.pendingBytes>=0&&info.pendingUnknown===0&&info.pending>0;
   const summary=enabled?'<p>'+t('מקטעים שאומתו','Verified segments')+' · <bdi>'+Number(info.verified||0)+' ('+size(info.verifiedBytes||0)+')</bdi><br>'+
     t('ממתינים','Pending')+' · '+Number(info.pending||0)+' · '+t('דולגו','Skipped')+' · '+Number(info.skipped||0)+'</p>'+
+    (known?'<small>'+t('שמע AAC בתור','Queued AAC audio')+' · <bdi>'+size(info.pendingBytes)+'</bdi> · '+
+      t('ייתכן שיידרש נפח נוסף אצל הספק.','Provider storage may require additional space.')+'</small>':'')+
     (info.lastVerifiedAt>0?'<small>'+t('אימות אחרון','Last verified')+' · '+displayDate(info.lastVerifiedAt)+' · <bdi>'+clock(info.lastVerifiedAt)+'</bdi></small>':'')+
     '<small>'+(info.includeExisting?t('כולל הקלטות קודמות','Includes earlier recordings'):t('הקלטה פעילה והקלטות עתידיות בלבד','Active and future recordings only'))+'</small>':'';
   return '<section class="panel" id="backup"><h2>'+icon('shield')+t('גיבוי שמע לתיקייה','Folder backup')+'</h2>'+

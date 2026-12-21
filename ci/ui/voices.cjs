@@ -84,6 +84,8 @@ module.exports=async function voices(browser,dir){
     assert.match(await el('.v-compare-wrap').textContent(),/Excerpts with both labels, including candidates · 1/);
     assert.match(await el('.v-totals').textContent(),/1 below 65%/);
     assert.match(await el('.v-who').textContent(),/Models disagree/);
+    assert.match(await el('.v-when').textContent(),/02\.000 – 09:00:02\.800/);
+    assert.equal(await el('#v-manual').isVisible(),false);
     assert.match(await el('.v-candidates').textContent(),/S001.*S002/);
     await mode('asr');assert.equal(await count(),'1 / 1');
     await mode('conflict');assert.equal(await count(),'1 / 1');
@@ -99,6 +101,7 @@ module.exports=async function voices(browser,dir){
     await mode('possible');
     await act('next');
     await el('#v-pick').selectOption('-');
+    assert.equal(await el('#v-manual').isVisible(),true);
     await el('#v-new').fill('\u202einvalid');
     assert.equal(await el('[data-vact="stage"]').isDisabled(),true);
     await el('#v-new').fill('B-2');

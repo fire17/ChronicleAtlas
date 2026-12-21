@@ -134,6 +134,12 @@ internal object Archive {
         check(trash.deleteRecursively())
     }
 
+    fun expired(record: JSONObject, now: Long = System.currentTimeMillis()): Boolean {
+        val retention = record.optInt("retentionDays")
+        val start = record.optLong("startedAt")
+        return retention in 1..90 && start > 0 && now >= start + retention * DAY
+    }
+
     /** Run before starting capture in a new process, then periodically to enforce audio expiry. */
     @Synchronized
     fun maintain(context: Context) {
@@ -148,9 +154,8 @@ internal object Archive {
                 }
                 if (!validId.matches(id) || !folder.isDirectory) return@runCatching
                 val record = read(folder) ?: JSONObject().put("id", id)
-                val days = record.optInt("retentionDays")
                 val started = record.optLong("startedAt")
-                if (days in 1..90 && started > 0 && System.currentTimeMillis() >= started + days * DAY) {
+                if (expired(record)) {
                     delete(context, id)
                     return@runCatching
                 }

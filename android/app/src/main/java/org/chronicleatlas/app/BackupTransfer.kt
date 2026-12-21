@@ -188,6 +188,13 @@ internal class BackupTransfer(
         val folder = Archive.dir(context, item.session)
         if (!active() || !folder.isDirectory) throw ObsoleteCopy()
         if (!destination.allowed()) throw SecurityException()
+        // A persisted worker may start before the first UI maintenance pass after a reboot.
+        val metadata = Archive.read(folder)
+        if (metadata == null || metadata.optInt("sealedDigests",0) <= item.ordinal ||
+            item.session != Capture.id && Archive.expired(metadata)) {
+            guarded(item) { queue.finish(item,null) }
+            return
+        }
         val source = File(folder, item.name)
         require(source.parentFile == folder && source.extension == "aac")
         val index = File(folder, "audio.sha256")

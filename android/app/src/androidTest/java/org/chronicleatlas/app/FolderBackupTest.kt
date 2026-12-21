@@ -123,7 +123,8 @@ class FolderBackupTest {
             val status = AudioBackup.status(context)
             status.getString("state") == "ready" && status.getInt("verified") == count &&
                 status.getLong("verifiedBytes") == count.toLong() * packet.size &&
-                status.getInt("pending") == 0 && status.getInt("skipped") == 0
+                status.getInt("pending") == 0 && status.getInt("skipped") == 0 &&
+                status.getLong("pendingBytes") == 0L && status.getInt("pendingUnknown") == 0
         }
     }
 

@@ -67,6 +67,7 @@
 .v-edit .actions{margin-top:13px}
 .v-edit .primary{font-size:14px;min-height:41px}
 .v-edit input{margin-bottom:10px}
+#v-manual[hidden]{display:none}
 .v-empty{margin-bottom:15px}
 .v-preview{margin:18px 0;max-height:43vh;overflow:auto}
 .v-preview>div{border-bottom:1px solid var(--line);padding-block:9px;overflow-wrap:anywhere}

@@ -14,6 +14,13 @@ window.AtlasVoices=(()=>{
   const pad=n=>String(n).padStart(2,'0');
   const stamp=at=>clock(at)+':'+pad(new Date(at).getSeconds());
   const full=at=>displayDate(at,{day:'numeric',month:'short',year:'numeric'})+' · '+tag(stamp(at));
+  function interval(start,end){
+    if(!(end>start))return full(start);
+    const line=at=>stamp(at)+(start%1000||end%1000?'.'+String(at%1000).padStart(3,'0'):'');
+    const startDay=displayDate(start),endDay=displayDate(end);
+    if(startDay!==endDay)return startDay+' '+tag(line(start))+' – '+endDay+' '+tag(line(end));
+    return startDay+' · <bdi dir="ltr">'+line(start)+' – '+line(end)+'</bdi>';
+  }
   const act=(key,value,html,cls='soft',attrs='')=>'<button type="button" data-vact="'+key+'" data-v="'+value+'" class="'+cls+'" '+attrs+'>'+html+'</button>';
   const option=(value,txt,chosen)=>'<option value="'+value+'"'+(chosen?' selected':'')+'>'+esc(txt)+'</option>';
   const label=x=>'aria-label="'+esc(x)+'"';
@@ -226,8 +233,7 @@ window.AtlasVoices=(()=>{
     const tools='<div class="actions">'+(extra?'<button class="soft" data-act="localAudio" data-index="'+e.index+'" data-clip="true">'+icon('play')+t('קטע שמע','Play clip')+'</button>':'')+
       '<button class="soft" data-act="inspect" data-index="'+e.index+'">'+t('פרטי מקור','Source details')+'</button>'+
       '<button class="link" data-act="focusMinute" data-index="'+e.index+'">'+t('מעבר לדקה','Go to minute')+'</button></div>';
-    return '<div class="v-when"><bdi dir="ltr">#e-'+r.anchor+'</bdi><span>'+full(r.startedAt)+
-        (r.endAt>r.startedAt?' – '+tag(stamp(r.endAt)):'')+'</span></div>'+
+    return '<div class="v-when"><bdi dir="ltr">#e-'+r.anchor+'</bdi><span>'+interval(r.startedAt,r.endAt)+'</span></div>'+
       '<div class="v-who"><strong>'+tag(fmt(e.who))+'</strong><span>'+ (r.attribution==='user_label'?t('תווית ידנית','User label'):t('שיוך משוער','Voice hypothesis'))+'</span>'+
       (e.overlap?'<span>'+t('חפיפה','Overlap')+'</span>':'')+(e.disagree?'<span>'+t('מחלוקת בין מודלים','Models disagree')+'</span>':'')+'</div>'+
       people+sourceLine(r)+tools+repeat+(draft?'<p class="v-staged">'+t('בטיוטה','In draft')+' · '+tag(fmt(draft.change.speaker))+'</p>':'')+panel(e);

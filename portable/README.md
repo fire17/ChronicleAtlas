@@ -84,3 +84,35 @@ Choose Local audio on an excerpt, or an individual word in Source details. The p
 The server opens a manifest basename directly inside the selected directory and rejects symlinks, non-regular files, size mismatches and digest mismatches. On first use it scans the whole part for SHA-256 verification. An in-memory digest result is reusable while the device, inode, length, modification and change times are unchanged. A later change requires verification again. Keep original files and trusted metadata private and stable while using this viewer.
 
 For ordinary single-unit AAC-LC ADTS streams the hash scan also records sparse byte positions every 128 frames, enabling late clips with a short decoder warm-up. AAC, WAV, MP3, FLAC, Ogg and MOV-family input are allowed through a restricted pipe. Some containers need seekable input, and other formats can require decoding from the beginning. A decode taking more than 60 seconds fails. Use the file-based reader or the displayed timestamp in an external player if the clip cannot be prepared.
+
+## Voice review
+
+Choose **Voices** in the portable reader. This view indexes a recording when you first open it. The same label in another recording belongs to a separate index. Nothing in this view identifies everyone in a room or verifies a person's identity.
+
+- Select a recording and optionally one or two labels. The comparison counts assigned labels separately from other candidates, including alternatives suggested for individual words. The queue includes excerpts mentioning either selection. Co-occurrence in an excerpt does not establish simultaneous speech.
+- Select a chart interval to narrow the queue by excerpt start. The upper bars show the selected label or all excerpts. Lower bars show flagged overlap or the comparison label. A coral mark shows overlap. The chart counts excerpts by start time. Speaker duration remains unknown.
+- Repeated labels are runs of at least two adjacent timed excerpts carrying the same assigned label, without a flagged overlap, with gaps between zero and two seconds. An unassigned excerpt starts no run. A run is a navigation aid only.
+- Use the queue filters for missing labels, other candidates, flagged overlap, disagreements and words with ASR probability below 65%. A score measures word recognition only. Counts refer to supplied data. Without `--include-words` word-level diagnostics and candidates are absent.
+- Focus the queue and use Up, Down, Home or End. Open Source details for the exact transcript and word diagnostics. If media is available, Play clip checks the selected original. Returning to Voices restores the queue position within the tab.
+
+To confirm or correct a single excerpt, choose its current label, another candidate, Unassigned or a manual label. Select Draft confirmation or Draft correction. This leaves all original rows and transcript verification unchanged. Drafts disappear on reload or tab close. They are never written automatically.
+
+Choose Draft to review individual changes. Download JSON creates a private plaintext `atlas.speaker_patch.v1` file with up to 4,096 changes. Each change includes the recording ID, excerpt ID, base revision (zero if absent), excerpt start, expected speaker, selected speaker and a confirm or correct decision. It contains no transcript, audio or voice vectors. The memory importer verifies the guards before applying changes. Rebuild the snapshot after an accepted import to see updated labels. A downloaded patch remains separate even after the in-tab draft is discarded.
+
+## Optional daily brief
+
+Generate an editorial reader from a trusted list of proposed notes. Place the output beside its original snapshot to keep its source links local.
+
+```sh
+python3 -B portable/brief.py /private/Atlas.html /private/cards.json /private/Brief.html --zone Asia/Jerusalem
+```
+
+Each JSON array item has a unique integer `number`, hierarchical `topics`, `kind`, `title`, `body`, source `cites`, optional `project`, optional `prior` and a proposed `priority` from 0 to 1. Supported kinds are action, decision, vision, question, idea, observation, note and belief. The example below refers to the synthetic excerpt above.
+
+```json
+[{"number":1,"topics":[["Field","Trail"]],"kind":"idea","title":"Sketch a route","body":"A drawing could clarify the trail options.","cites":["line-01"],"project":null,"prior":[],"priority":0.4}]
+```
+
+Citations use unique source row IDs. Prior references use existing lower card numbers. Explicit references and links based solely on a shared topic are labeled separately. The initial date has the most cited notes, using the latest date for ties. One note can appear on more than one day or hour according to its source starts. The selected zone governs this view. The linked Atlas reader uses the browser's zone.
+
+Only cited excerpts, proposed notes and aggregate coverage are embedded. Coverage counts non-overlapping excerpt time per recording. Missing end times contribute no duration. The briefing preserves raw source wording and labels interpretations independently. It does not verify, execute or schedule a proposal.

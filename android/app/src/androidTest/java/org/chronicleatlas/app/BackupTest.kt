@@ -233,6 +233,80 @@ class BackupTest {
         }
     }
 
+    @Test fun liveSealsGetPriorityWithoutStarvingEitherSideOfTheIndex() {
+        val chunks = (0 until 8).map {
+            BackupItem("live",it.toLong(),it,"synthetic.aac",expectedBytes=100)
+        }
+        store.insert(chunks,8)
+        store.insert(listOf(chunks.first().copy(session="earlier"),
+            chunks.first().copy(session="past")),1)
+        assertEquals(1000L,store.summary().getLong("pendingBytes"))
+        assertEquals(0,store.summary().getInt("pendingUnknown"))
+        val order = mutableListOf<String>()
+        repeat(10) {
+            val next = checkNotNull(store.next("live"))
+            order.add(next.session)
+            store.finish(next,next.expectedBytes)
+        }
+        assertEquals(listOf("live","live","live","earlier","live","live","live","past","live","live"),order)
+        assertEquals(0,store.summary().getInt("pendingBytes"))
+        assertEquals(1000L,store.summary().getLong("verifiedBytes"))
+        assertTrue(store.indexed("live",8))
+        assertFalse(store.indexed("live",9))
+    }
+
+    @Test fun migratedPendingSizesAreUnknownUntilMeasuredAndPartialHandlesSurvive() {
+        store.close()
+        ctx.openOrCreateDatabase(dbName,Context.MODE_PRIVATE,null).use { old ->
+            old.execSQL("CREATE TABLE folders(alias TEXT PRIMARY KEY, uri TEXT NOT NULL)")
+            old.execSQL("""CREATE TABLE jobs(session TEXT NOT NULL, start INTEGER NOT NULL,
+                ordinal INTEGER NOT NULL, name TEXT NOT NULL, audio TEXT, receipt TEXT,
+                state INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0,
+                checked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session,start))""")
+            old.execSQL("CREATE INDEX next_job ON jobs(state,session,start)")
+            old.execSQL("CREATE INDEX last_verified ON jobs(checked)")
+            old.execSQL("CREATE TABLE summary(pending INTEGER,verified INTEGER,skipped INTEGER,bytes INTEGER,checked INTEGER)")
+            old.execSQL("INSERT INTO summary VALUES(1,1,0,100,42)")
+            old.execSQL("INSERT INTO jobs VALUES('a',0,0,'a.aac','a','r',1,100,42)")
+            old.execSQL("INSERT INTO jobs VALUES('a',1,1,'b.aac','partial',NULL,0,0,0)")
+            old.version = 1
+        }
+        store = BackupQueue(ctx,dbName)
+        val old = store.summary()
+        assertEquals(100,old.getInt("verifiedBytes"))
+        assertEquals(1,old.getInt("pendingUnknown"))
+        assertEquals(0,old.getInt("pendingBytes"))
+        assertFalse(store.indexed("a",2))
+        val pending = checkNotNull(store.next())
+        assertEquals("partial",pending.audio)
+        repeat(2) { store.insert(listOf(pending.copy(expectedBytes=120)),2) }
+        assertEquals(0,store.summary().getInt("pendingUnknown"))
+        assertEquals(120,store.summary().getInt("pendingBytes"))
+        assertTrue(store.indexed("a",2))
+        store.finish(pending,120L)
+        assertEquals(220,store.summary().getInt("verifiedBytes"))
+        assertEquals(0,store.summary().getInt("pendingBytes"))
+        assertNull(store.next())
+        store.remove("a")
+        assertEquals(0,store.summary().getInt("verifiedBytes"))
+    }
+
+    @Test fun expiredJobsCannotStartCopyingBeforeColdStartMaintenance() {
+        val folder = Archive.dir(ctx,id)
+        val row = checkNotNull(Archive.read(folder)).put("retentionDays",1)
+            .put("startedAt",System.currentTimeMillis()-86_400_001L)
+        Archive.write(folder,row)
+        store.insert(items.map { it.copy(expectedBytes=packet.size.toLong()) },2)
+        copy()
+        assertEquals(packet.size,store.summary().getInt("pendingBytes"))
+        assertEquals(1,store.summary().getInt("skipped"))
+        assertEquals(0,target.directories)
+        assertTrue(folder.exists())
+        store.remove(id)
+        assertEquals(0,store.summary().getInt("pendingBytes"))
+        assertEquals(0,store.summary().getInt("skipped"))
+    }
+
     @Test fun unsealedTailAndTamperedPayloadAreSkippedBeforeAnyProviderMutation() {
         store.insert(items,1)
         val source = File(Archive.dir(ctx,id),items.first().name)

@@ -29,6 +29,7 @@ internal object AudioBackup {
     private const val WORK = "audio-backup-v1"
     private const val RIGHTS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     private val io = Executors.newSingleThreadExecutor()
+    private val scanner = Executors.newSingleThreadExecutor()
     private val scheduled = AtomicBoolean()
     @Volatile private var queue: BackupQueue? = null
     @Volatile private var requested: Boolean? = null
@@ -141,16 +142,30 @@ internal object AudioBackup {
             BackupGate.exclusive {
                 BackupGate.cancel()
                 // Only local bookkeeping is cleared. No external document is ever deleted.
-                val saved = prefs(ctx).edit().clear().commit()
+                val saved = prefs(ctx).edit().clear().putBoolean("purge",true).commit()
                 lastScan = null
-                db(ctx).clear()
                 check(saved)
             }
         } finally {
             // Drop platform access even when a full disk prevented local bookkeeping.
             release(ctx,Uri.parse(old.tree))
+            purgeDetached(ctx)
             disabling = false
             changed()
+        }
+    }
+
+    /** A large detached index should never block the WebView or delay release of the grant. */
+    private fun purgeDetached(ctx: Context) {
+        if (!prefs(ctx).getBoolean("purge",false)) return
+        io.execute {
+            // Picker results are serialized onto this same queue. A later grant clears the flag.
+            if (scope(ctx) == null && prefs(ctx).getBoolean("purge",false)) {
+                runCatching {
+                    db(ctx).clear()
+                    prefs(ctx).edit().remove("purge").apply()
+                }
+            }
         }
     }
 
@@ -172,7 +187,8 @@ internal object AudioBackup {
         io.execute {
             runCatching {
                 BackupGate.exclusive {
-                    if (active(app,cfg) && file.isFile) db(app).insert(listOf(segment),count)
+                    if (active(app,cfg) && file.isFile)
+                        db(app).insert(listOf(segment.copy(expectedBytes=file.length())),count)
                 }
                 if (active(app,cfg)) enqueue(app)
                 changed(false)
@@ -182,11 +198,13 @@ internal object AudioBackup {
 
     @Synchronized
     fun onStartup(ctx: Context, force: Boolean = false) {
-        val cfg = grant(ctx) ?: return
+        val cfg = grant(ctx) ?: return purgeDetached(ctx)
         if (scanning == cfg.generation || (!force && lastScan == cfg.generation)) return
         scanning = cfg.generation
-        io.execute {
+        scanner.execute {
             try {
+                if (force) issue(ctx,cfg,null)
+                var began = false
                 if (!DocumentTree(ctx,cfg.tree).allowed()) throw SecurityException()
                 val store = db(ctx)
                 val archive = Archive.list(ctx)
@@ -195,6 +213,9 @@ internal object AudioBackup {
                     val row = archive.getJSONObject(i)
                     if (!cfg.includes(row)) continue
                     val id = row.getString("id")
+                    if (id != Capture.id && Archive.expired(row)) continue
+                    if (row.optString("status") in setOf("completed","interrupted") &&
+                        store.indexed(id,row.optInt("segments"))) continue
                     val folder = Archive.dir(ctx,id)
                     val entries = Segment.entries(folder)
                     val snapshot = Archive.read(folder) ?: continue
@@ -203,19 +224,24 @@ internal object AudioBackup {
                     // A concurrent rename can precede its digest commit. Live rows get enqueued on seal.
                     val count = if (complete) entries.size else minOf(entries.size,trusted)
                     for (base in 0 until count step 128) {
+                        if (!active(ctx,cfg) || !folder.isDirectory) break
                         val items = (base until minOf(count,base+128)).map { index ->
                             val e = entries[index]
-                            BackupItem(id,e.startFrame,index,e.file.name)
+                            BackupItem(id,e.startFrame,index,e.file.name,expectedBytes=e.file.length())
                         }
                         BackupGate.exclusive {
                             if (active(ctx,cfg) && folder.isDirectory) store.insert(items,trusted)
                         }
+                        if (!began && active(ctx,cfg)) {
+                            enqueue(ctx,replace=force)
+                            began = true
+                        }
+                        changed(false)
                     }
                 }
                 if (active(ctx,cfg)) {
                     lastScan = cfg.generation
-                    issue(ctx,cfg,null)
-                    enqueue(ctx,replace=force)
+                    enqueue(ctx,replace=force && !began)
                 }
             } catch (ex: Exception) {
                 issue(ctx,cfg,if(ex is SecurityException) "permission_lost" else "unavailable")
@@ -249,7 +275,7 @@ internal object AudioBackup {
         val transfer = BackupTransfer(ctx,store,target) { active(ctx,cfg) && !stopped() }
         return try {
             while (!stopped() && active(ctx,cfg) && SystemClock.elapsedRealtime() < deadline) {
-                val item = store.next() ?: break
+                val item = store.next(Capture.id) ?: break
                 try { transfer.copy(item) } catch (_: ObsoleteCopy) {
                     if (!Archive.dir(ctx,item.session).isDirectory && active(ctx,cfg)) forget(ctx,item.session)
                     continue
