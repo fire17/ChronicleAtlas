@@ -88,7 +88,7 @@ class Separator:
     def __init__(self,blob,threads=1,*,model="moss"):
         import onnxruntime as rt
         _,_,size,sha=MODELS[model]
-        self.calibrated=model=="noisy"
+        self.calibrated=model=="clean"
         self.input="mix" if model=="moss" else "mixture"
         if not isinstance(blob,bytes) or len(blob)!=size or hashlib.sha256(blob).hexdigest()!=sha:
             raise ValueError("Unexpected model")
