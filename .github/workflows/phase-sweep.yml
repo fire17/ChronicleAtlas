@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       study:
-        description: Compare inference, decoder startup, review precheck or pause and stop markers
+        description: Compare inference, decoder startup, review precheck, quiet worker starts or audio endpoints
         type: choice
         required: true
         default: inference
-        options: [inference,decoder,review,tail]
+        options: [inference,decoder,review,gate,tail]
       api:
         description: Marker Android API level (other studies use 33)
         type: choice

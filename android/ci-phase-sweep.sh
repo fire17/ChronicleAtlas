@@ -8,6 +8,7 @@ case "$API_LEVEL" in 29|33|35|36) ;; *) exit 1 ;; esac
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$API_LEVEL"
 case "$STUDY" in
   inference|decoder|review) class=PhaseSweepTest ;;
+  gate) class=SilentWorkerTest ;;
   tail) class=TailMarkersTest ;;
   *) exit 1 ;;
 esac
@@ -72,6 +73,38 @@ if os.environ["STUDY"] == "tail":
         if r["stage"] in ("codec","trim"):
             print(json.dumps(r))
     print("```")
+    raise SystemExit(0)
+if os.environ["STUDY"] == "gate":
+    from statistics import median
+
+    workers = [r for r in rows if r["stage"] == "worker"]
+    reference = [r for r in rows if r["stage"] == "reference"]
+    expected = {"zero-first-0","zero-first-1","zero-first-2","zero-last-0","zero-last-1",
+                "below-level","above-level","below-length","above-length","normal"}
+    assert len(workers) == len(reference) == len(expected)
+    assert {r["case"] for r in workers} == {r["case"] for r in reference} == expected
+    assert all(r["exact"] and r["rows"] == r["referenceRows"] for r in reference)
+    assert {r["case"] for r in workers if r["eligible"]} == {"above-level","above-length","normal"}
+    row_counts = {r["case"]:r["rows"] for r in reference}
+    assert row_counts["normal"] > 0
+    quiet = [r for r in workers if r["case"].startswith("zero-")]
+    print("### Isolated WorkManager starts on synthetic AAC")
+    print()
+    print(f"Five zero-signal windows had median wall time {median(r['wallMs'] for r in quiet)} ms, "
+          f"median process CPU {median(r['cpuMs'] for r in quiet)} ms and median sampled increase in "
+          f"allocated native heap {median(r['nativeHeapIncrease'] for r in quiet)/2**20:.2f} MiB.")
+    print()
+    print("| Case | Eligible | Samples | Peak | Wall ms | CPU ms | Heap MiB | Matching rows |")
+    print("|---|---|---:|---:|---:|---:|---:|---:|")
+    for r in workers:
+        print(f"| {r['case']} | {r['eligible']} | {r['samples']} | {r['maxAbs']:.6f} | {r['wallMs']} "
+              f"| {r['cpuMs']} | {r['nativeHeapIncrease']/2**20:.2f} | {row_counts[r['case']]} |")
+    print()
+    print("Each synthetic recording starts after the previous worker finishes. Timings include journal writes, "
+          "WorkManager scheduling, media decoding, inference when eligible and the SQLite commit. Heap changes "
+          "are sampled and can miss peaks. A direct model run using the original cutoff checks text, speaker, "
+          "attribution, overlap and timing fields for every row. A matching empty result only demonstrates "
+          "agreement with that reference.")
     raise SystemExit(0)
 source = next(r for r in rows if r["stage"] == "source")
 policies = ["fixed","early"] if os.environ["MODE"] == "both" else [os.environ["MODE"]]
