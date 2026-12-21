@@ -52,3 +52,15 @@ class RoutingTests(unittest.TestCase):
                       ["--language-mode", "rapid"]):
             with self.assertRaises(ValueError):
                 run(parser().parse_args(["transcribe", "unused.wav"] + flags))
+
+    def test_merged_routes_keep_weakest_score_and_keep_abstentions(self):
+        from speech.transitions import merge
+        from speech.transition_bench import boundaries
+        def route(code, score):
+            return choose("small", {"he": "ivrit-turbo", "ar": "turbo"}, (code, score, []), 40000)
+        parts = list(merge([(0, 100, route("he", .91)), (100, 200, route("he", .78)),
+                            (200, 300, route("he", .58)), (300, 400, route("ar", .83))]))
+        self.assertEqual([(a, b) for a, b, _ in parts], [(0, 200), (200, 300), (300, 400)])
+        self.assertEqual(parts[0][2].language_probability, .78)
+        self.assertEqual(boundaries([(0, 200, "he"), (300, 400, "ar")], parts, 80),
+                         {"changes": 1, "cuts": 2, "matched": 1})
