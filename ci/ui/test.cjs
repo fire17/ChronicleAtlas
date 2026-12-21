@@ -13,7 +13,7 @@ const date18=()=>new Date(2026,5,18,9,4,0).getTime();
 const act=(page,key)=>page.locator('[data-act="'+key+'"]').first();
 const click=(page,key)=>act(page,key).click();
 const nav=(page,key)=>page.locator('nav [data-act="'+key+'"]').click();
-const dialogClick=(page,key)=>page.locator('dialog [data-act="'+key+'"]').click();
+const dialogClick=(page,key)=>page.locator('dialog '+(key==='close'?'.dialog-head ':'')+'[data-act="'+key+'"]').click();
 const assertText=async(page,selector,regex)=>assert.match((await page.locator(selector).first().textContent())||'',regex);
 
 async function pageFor(browser,width,height=890,bridge=false) {
