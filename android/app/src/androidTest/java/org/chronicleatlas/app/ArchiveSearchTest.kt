@@ -116,7 +116,21 @@ class ArchiveSearchTest {
             assertEquals(320,all.toSet().size)
             assertEquals(all.sortedWith(compareByDescending<Pair<String,Long>>{it.first}.thenByDescending{it.second}),all)
             val branch=base().put("topic",JSONArray("""["Work"]"""))
-            assertEquals(20,run(branch).getJSONArray("items").length())
+            // The first 320 rows are Workshop. An empty slice must preserve
+            // continuation to both sessions' Work / Studio descendants.
+            val work=mutableListOf<Pair<String,Long>>()
+            repeat(3) { slice ->
+                val batch=run(branch)
+                val items=batch.getJSONArray("items")
+                assertEquals(listOf(0,9,11)[slice],items.length())
+                for (j in 0 until items.length()) {
+                    val item=items.getJSONObject(j)
+                    work.add(item.getString("sessionId") to item.getLong("offsetMs"))
+                }
+                assertEquals(slice<2,batch.getBoolean("more"))
+                if (slice<2) branch.put("after",batch.getJSONArray("next"))
+            }
+            assertEquals(sessions.flatMap { id -> (0..9).map { id to it*100L } }.toSet(),work.toSet())
             assertTrue(run(base().put("q","absent")).getBoolean("more"))
             assertTrue(runCatching { run(base().put("after",JSONArray("[1]"))) }.isFailure)
             assertTrue(runCatching { run(base().put("after",JSONArray("""[5,"../",1]"""))) }.isFailure)
