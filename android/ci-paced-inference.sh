@@ -5,7 +5,7 @@ test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 [[ "$(adb get-serialno)" == emulator-* ]]
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 case "$DURATION" in 180|900|3600) ;; *) exit 1 ;; esac
-case "$CADENCE" in per-window|fixed30) ;; *) exit 1 ;; esac
+case "$CADENCE" in per-window|fixed30|fixed30-1500|fixed30-8000) ;; *) exit 1 ;; esac
 case "$WINDOW" in 10|30) ;; *) exit 1 ;; esac
 timeout -k 3 60 adb install -t android/app/build/outputs/apk/debug/app-debug.apk
 timeout -k 3 60 adb install -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -30,6 +30,8 @@ grep -F '"stage":"passed"' "$log"
   echo 'The whole run uses the regular on-device analysis queue. Each complete fixture repeats the same two synthetic English clips. The rest is intentional digital silence. Results estimate throughput on this emulator and cannot establish the accuracy of natural conversation transcriptions.'
   echo
   echo 'The fixed30 cadence repeats an identical pair every 720,000 PCM samples. A recording rollover can split the pair. The per-window stress cadence starts a pair in each full window, changing speech density when window size changes.'
+  echo
+  echo 'The fixed30 suffix changes the lead from 250 ms to 1500 or 8000 ms. Cuts are measured on the submitted PCM sample clock. A 20 ms source block with RMS at least 184 PCM16 units is active. A side is active over 100 ms if any of five such blocks is active. These energy measurements do not identify speech or guarantee decoder alignment.'
   echo
   echo 'Completion latency starts at the first observed queue entry. Fixture end lag includes waiting for rollover after each complete pair. Both end at an observed database completion with quarter-second polls.'
   echo

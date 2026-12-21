@@ -103,9 +103,14 @@ class PacedInferenceTest {
     private inner class PacedPcm : AudioInput {
         private val clip = ctx.assets.open("pace.pcm").use { it.readBytes() }
         private val total = sessionSamples
-        val stride = if (cadence == "fixed30") 30L*Adts.RATE else frames*Adts.SAMPLES
-        val lead = Adts.RATE/4
+        val stride = if (cadence.startsWith("fixed30")) 30L*Adts.RATE else frames*Adts.SAMPLES
+        val lead = when (cadence) {
+            "fixed30-1500" -> 3*Adts.RATE/2
+            "fixed30-8000" -> 8*Adts.RATE
+            else -> Adts.RATE/4
+        }
         val length = clip.size/2
+        fun cuts() = FixtureCuts(clip,split,stride,lead,frames*Adts.SAMPLES)
         val windows = ((total-lead-length)/stride+1).toInt()
         val split = ctx.assets.open("pace.split").bufferedReader().use { it.readText().trim().toLong() }
         private var origin = 0L
@@ -183,7 +188,7 @@ class PacedInferenceTest {
 
     /** Score across rows and rollovers, checking exact word provenance where available. */
     private fun compare(id: String, pcm: PacedPcm, parts: List<Segment>): JSONObject {
-        val score = PacedScores(pcm.windows,pcm.stride,pcm.lead,pcm.split,cadence == "fixed30",
+        val score = PacedScores(pcm.windows,pcm.stride,pcm.lead,pcm.split,cadence.startsWith("fixed30"),
             fixtureSamples=pcm.length,windows=parts.map { it.offsetMs until it.offsetMs+it.durationMs })
         db.rawQuery("SELECT payload FROM evidence WHERE s=? ORDER BY pos",arrayOf(id)).use { cursor ->
             while (cursor.moveToNext()) {
@@ -211,13 +216,17 @@ class PacedInferenceTest {
             if (start/size != last.toLong()) crossing++
             endLags.add(completionAt[last]-end*1000/Adts.RATE)
         }
-        return score.summary().put("fixtureStrideSamples",pcm.stride).put("crossingFixtures",crossing)
+        val cuts = pcm.cuts()
+        val result = score.summary(cuts)
+        check(cuts.crossings == crossing)
+        return result.put("fixtureLeadMs",pcm.lead*1000L/Adts.RATE)
+            .put("fixtureStrideSamples",pcm.stride).put("crossingFixtures",crossing)
             .put("fixtureEndLagP50Ms",pct(endLags,0.5)).put("fixtureEndLagP95Ms",pct(endLags,0.95))
     }
 
     @Test fun workerRemainsEnabled() {
         assumeTrue(args.getString("pacedInference") == "synthetic")
-        check(cadence in setOf("fixed30","per-window"))
+        check(cadence in setOf("fixed30","fixed30-1500","fixed30-8000","per-window"))
         check(seconds in setOf(180L,900L,3600L) && period in setOf(10,30))
         check(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
         check(InputFactory.synthetic == null && Archive.list(ctx).length() == 0 && !Integration.enabled(ctx))

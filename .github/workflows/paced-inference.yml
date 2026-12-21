@@ -16,11 +16,11 @@ on:
         default: '30'
         options: ['10','30']
       cadence:
-        description: Repeat every recording window or every 30 seconds of PCM
+        description: Repeat every window or every 30 s with 250, 1500 or 8000 ms initial silence
         type: choice
         required: true
         default: per-window
-        options: [per-window,fixed30]
+        options: [per-window,fixed30,fixed30-1500,fixed30-8000]
 permissions: {contents: read}
 concurrency:
   group: paced-asr-${{ inputs.cadence }}-${{ inputs.seconds }}-${{ inputs.window }}-${{ github.ref }}

@@ -587,9 +587,11 @@ async function restoreBridge(browser){
   await click(page,'restoreArchive');
   await assertText(page,'dialog',/Recording restored/);
   await select('dismiss').click();
-  await assertText(page,'.session',/Approximate deletion.*27 November 2026/);
-  await assertText(page,'.session .restore-origin',/Restored from ZIP.*20 November 2026.*unverified/);
-  await click(page,'sessionTools');
+  // Restoration time does not change the recording's original sort order.
+  const restored='.session[data-session="restored-local"]';
+  await assertText(page,restored,/Approximate deletion.*27 November 2026/);
+  await assertText(page,restored+' .restore-origin',/Restored from ZIP.*20 November 2026.*unverified/);
+  await page.locator(restored+' [data-act="sessionTools"]').click();
   await assertText(page,'dialog .restore-origin',/excluded from automatic folder backup/);
   await dialogClick(page,'close');
   for(const key of ['process','chooseBackup','play','export','delete'])assert.equal(await count(key),0);
@@ -644,7 +646,7 @@ async function restoreBridge(browser){
     {action:'confirmRestore',consent:true,previewId:'folder-two',retentionDays:0,acceptPartial:true});
   await update({state:'completed',id:'folder-copy'});
   await select('dismiss').click();
-  await assertText(page,'.session .restore-origin',/שוחזר מתיקיית גיבוי.*סוף ההקלטה חסר/);
+  await assertText(page,'.session[data-session="folder-copy"] .restore-origin',/שוחזר מתיקיית גיבוי.*סוף ההקלטה חסר/);
   await click(page,'language');
   await click(page,'restoreArchive');await select('folder').click();
   await update({...preview,previewId:'complete-folder',hasEndReceipt:true,partialReceiptRetries:0});
@@ -664,8 +666,9 @@ async function restoreBridge(browser){
   await update({state:'completed',id:'complete-folder-copy'});
   await assertText(page,'dialog',/Matches the recorder’s end receipt.*Source and timing unverified/);
   await select('dismiss').click();
-  await assertText(page,'.session .restore-origin',/Matches the recorder’s end receipt.*Source and timing unverified/);
-  assert.doesNotMatch(await page.locator('.session .restore-origin').first().textContent(),/may be missing/);
+  const completed='.session[data-session="complete-folder-copy"] .restore-origin';
+  await assertText(page,completed,/Matches the recorder’s end receipt.*Source and timing unverified/);
+  assert.doesNotMatch(await page.locator(completed).textContent(),/may be missing/);
   for(const key of ['process','chooseBackup','play','export','delete'])assert.equal(await count(key),0);
   await page.close();
 }

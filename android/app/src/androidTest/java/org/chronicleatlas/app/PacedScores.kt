@@ -202,7 +202,7 @@ internal class PacedScores(
         return values.sorted()[ceil(values.size*p).toInt()-1]
     }
 
-    fun summary(): JSONObject {
+    fun summary(cuts: FixtureCuts? = null): JSONObject {
         check(nonempty > 0)
         var errors = hypotheses.last().size
         val edits = Edits().apply { inserted = errors; afterLast = errors }
@@ -218,7 +218,7 @@ internal class PacedScores(
         // Reference voices are abstract A and B. A speaker tag can explain at most one voice.
         val labels = mutableMapOf<String,IntArray>()
         for (slot in 0 until repetitions) {
-            errors += align(hypotheses[slot],edits) { position, heard ->
+            val distance = align(hypotheses[slot],edits) { position, heard ->
                 matches++
                 val voice = if (position < first.size) 0 else 1
                 if (heard.speaker != "unknown") {
@@ -244,6 +244,8 @@ internal class PacedScores(
                     }
                 }
             }
+            errors += distance
+            cuts?.add(slot,distance)
         }
         // Two empty slots also handle one-label and fully abstained runs.
         val counts = labels.values.toList()+listOf(IntArray(2),IntArray(2))
@@ -269,5 +271,6 @@ internal class PacedScores(
             .put("clipStartsEarly200Ms",openingEarly).put("clipStartsLate200Ms",openingLate)
             .put("timedMatchedTokens",timedMatches).put("tokenStartsBeforeClip200Ms",early)
             .put("tokenStartsAfterClip200Ms",late)
+            .apply { if (cuts != null) put("cuts",cuts.summary(errors)) }
     }
 }
