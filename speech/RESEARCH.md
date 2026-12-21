@@ -890,3 +890,33 @@ The silhouette-only method hid 5,271 ms of correctly anchored speech on 704-fram
 | Held visitor | 704 | unavailable (1 / 0) | 0% (8 / 17) | 37.04% |
 
 Silhouette EER is a different diagnostic. It compares assigned solo time that agrees with the registration owner to solo time assigned to a different owner, weighted by milliseconds where a score exists. At 352 frames the AMI groups excluded 172,060 and 269,844 ms of owner-known solo claims without a silhouette. A segment's confidence is a particularly incomplete source for this task. Clean-pair EER relies on tiny selected samples, annotation-based inclusion and a separate crossing per row. It establishes neither an operating threshold nor perfect attribution. The nonzero end-to-end errors remain decisive. None of these experiments changes the Android path.
+
+### 57 · Check disputed solo intervals in a second context
+
+[Selective review](https://github.com/fire17/ChronicleAtlas/actions/runs/50758077441) used original trial 53 AAC sessions and fresh controls. The four additional AMI SDM recordings are zero-based rows 3 and 4 of validation parts 0 and 1 at seconds 60–240. They were outside earlier room comparisons. The other three mixes use twelve new LibriSpeech train-clean-100 readers from part 0001, with starts shifted by 0, 730 or 1,460 ms. These controls do not establish separation from upstream model training data.
+
+For files longer than ten seconds, the [reviewer](selective.py) centered an extra six-second call on each of up to three long contradictions found by trial 56. A veto required at least 160 ms of coincident masks in the two contexts. The views use the same network and are correlated. Only assigned solo intervals were eligible. A veto cleared the local label after registration, preserving the original audio and all profile updates. CPU RTF and p95 elapsed time are incremental review costs.
+
+| Group | Frames | Wrong of assigned, base → selective | Correct solo, base → selective | DER, base → selective | Added CPU RTF | Added p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| AMI | 352 | 4.28 → 3.96% | 64.36 → 64.30% | 46.45 → 46.63% | 0.0052 | 148 ms |
+| AMI | 704 | 3.52 → 3.24% | 72.72 → 72.70% | 36.48 → 36.83% | 0.0066 | 270 ms |
+| Visitor | 352 | 12.05 → 11.80% | 63.92 → 63.92% | 41.15 → 41.15% | 0.0035 | 73 ms |
+| Visitor | 704 | 7.65 → 7.65% | 63.67 → 63.67% | 41.01 → 41.01% | 0.0042 | 137 ms |
+| Fresh visitor | 352 | 23.04 → 21.56% | 57.15 → 56.97% | 49.21 → 49.37% | 0.0061 | 122 ms |
+| Fresh visitor | 704 | 15.46 → 15.46% | 63.88 → 63.88% | 42.50 → 42.50% | 0.0071 | 229 ms |
+| Fresh AMI | 352 | 3.06 → 2.80% | 70.77 → 70.72% | 35.57 → 35.62% | 0.0070 | 166 ms |
+| Fresh AMI | 704 | 1.30 → 1.12% | 74.85 → 74.85% | 31.60 → 31.60% | 0.0093 | 337 ms |
+
+[The Kotlin probe](registration/WordProbe.kt) applied the frozen app's direct and guarded attribution functions to a grid of 200 ms intervals. No transcript was decoded. A solo opportunity needed at least 160 ms from a single reference speaker and no contradictory activity. Probes touching any simultaneous speech formed the overlap group. Correct and foreign claims refer to the original enrollment owner. Ambiguous enrollments are listed separately. These counts pool eight rows with two different replays of the same audio.
+
+| Policy | Correct / 14,603 solo probes | Foreign | Ambiguous | Single claim over 1,307 overlap probes |
+|---|---:|---:|---:|---:|
+| Direct baseline | 9,055 | 292 | 1,396 | 708 |
+| Direct with ten-second veto | 9,004 | 225 | 1,358 | 635 |
+| Direct with selective veto | 9,050 | 269 | 1,380 | 693 |
+| Guarded baseline | 8,961 | 273 | 1,368 | 655 |
+| Guarded with ten-second veto | 8,887 | 208 | 1,332 | 567 |
+| Guarded with selective veto | 8,951 | 251 | 1,352 | 635 |
+
+The selective gate removed 22 foreign and 20 overlap claims at a cost of ten correctly anchored guarded probes. On the additional room sessions it removed 7 foreign and 3 overlap claims for three correct probes lost. It left brief foreign guest time unchanged in all four visitor rows. On the new 352-frame visitors 553 of 1,406 solo probes had ambiguous profile origins before review. A highly selective veto cannot repair those enrollments. Keep this method experimental pending stronger end-use evidence.
