@@ -22,3 +22,11 @@ class PulseTests(unittest.TestCase):
         self.assertEqual(c["shared_ms"], 390)
         self.assertEqual(c["recovered"], 1)
         self.assertEqual(c["false_events"], 1)
+
+    def test_continuity_only_with_one_known_uninterrupted_slot(self):
+        from speech.live_slots import crossing
+        evidence = [(1100, 4000, (2,))]
+        self.assertEqual(crossing(evidence, 2000, 2000, "S003"), 2)
+        self.assertIsNone(crossing(evidence, 2000, 2000, "unknown"))
+        self.assertIsNone(crossing([(1750, 4000, (0,))], 2000, 2000, "S003"))
+        self.assertIsNone(crossing([(1100, 4000, (0, 1))], 2000, 2000, "S003"))

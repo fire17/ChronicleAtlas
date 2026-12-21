@@ -158,3 +158,37 @@ This study draws on [powerset segmentation](https://www.isca-archive.org/intersp
 The experimental [stream](pulse.py) accepts 2 s blocks. One policy uses no history. A second keeps 2 s of previous audio and analyzes both parts together. A third rechecks a block with up to 4 s of preceding audio only when at least 120 ms of scores are ambiguous or overlap reaches the leading edge. The 10 s policy uses the original training duration for comparison. Shorter contexts are experimental. No future block participates in the posterior estimate. Hysteresis delays final event boundaries.
 
 The reference pipeline processes 24 s of audio with full clustering, then discards identity labels for comparison. Timing that full pipeline against overlap-only inference cannot establish a speedup for speaker identification. Inference RTF excludes file I/O, loading and initialization. Hosted Linux CPU time cannot establish handset power consumption. Activity truth comes from estimated source clip intervals. The scenes include a second voice for 320, 650, 1,100 and 2,000 ms at different positions, plus single-voice, tone, noise and silence controls. An event is recovered if a detected interval or combination covers at least half its duration. A false event has no intersection with a reference event.
+
+[Initial trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50726310393) used eight readers and 64 overlap events. The [frozen comparison](https://github.com/fire17/ChronicleAtlas/actions/runs/50726603673) used twelve other readers and 96 events.
+
+| Policy | Initial F1 | Additional F1 | Additional events recovered | Additional false events | Additional CPU RTF |
+|---|---:|---:|---:|---:|---:|
+| Full diarizer projected to overlap | 0.7349 | 0.7022 | 60 / 96 | 0 | 0.1217 |
+| 10 s direct | 0.7567 | 0.8385 | 81 / 96 | 1 | 0.0027 |
+| 2 s direct | 0.6733 | 0.7492 | 68 / 96 | 2 | 0.0027 |
+| 2 s plus previous 2 s | 0.7431 | 0.8146 | 80 / 96 | 0 | 0.0052 |
+| Selective second look | 0.7347 | 0.8030 | 79 / 96 | 2 | 0.0063 |
+
+On the additional set, rolling 2 s evidence improved overlap duration recall from 59.53% to 79.57%. Precision fell from 85.58% to 83.45%. Even without a separate false event, extending a real event into solo time produces false-positive duration. The selective approach spent extra compute on 140 of 299 blocks. It offered no advantage here.
+
+### 13 · Longer speaker context
+
+[Sixteen mixtures](https://github.com/fire17/ChronicleAtlas/actions/runs/50725795989) tested whether a recording boundary splits a quiet speaker across adjacent clusters. Whisper tiny word timing stayed fixed. The original 24 s block and 0.50 clustering threshold yielded estimated DER 15.23%, 51 of 56 expected profiles, and 64 wrong assignments in 1,889 assigned words out of 1,987 eligible words. Grouping up to three blocks and using a 0.62 clustering threshold produced DER 12.30%, 54 profiles and 18 wrong assignments in 1,881 assigned words. RTF rose from 0.1697 to 0.2182. The 0.38 threshold matched the total expected profile count but worsened DER to 28.12%. Counts cannot determine whether an ID is correct. These results come from a small parameter search and require validation before deployment.
+
+### 14 · Causal frame embeddings and speaker memory
+
+[FASTDIAR v0.1.0](https://github.com/microsoft/fastdiar/tree/e7f9bbccf98865216f48a04868d74f1d53c8734e) small provides 192-dimensional speaker embeddings every 80 ms. The [CPU trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50727063653) uses the official streaming implementation, two CPU threads, 320 ms input cadence, its default 960 ms clustering delay, and no whole-stream relabeling. Frame callbacks arrived a median of 1,120 ms and a 95th percentile of 1,280 ms of media after the corresponding frame ends. This excludes computation and the final flush.
+
+The fourth batch contains eight previously unused readers in four simulated mixtures. DER includes overlap. For a single-speaker claim we separately score the fraction of solo duration assigned to one anonymous profile, incorrect duration among assignments and the fraction of concurrent speech presented as single-speaker speech. Overlap evidence can withhold an attribution, while the underlying diarizer and its DER are unchanged.
+
+| Method | Estimated DER | Solo coverage | Wrong assigned | Concurrent time exposed | CPU RTF |
+|---|---:|---:|---:|---:|---:|
+| Native WeSpeaker | 22.65% | 83.87% | 4.93% | 53.94% | 0.1450 |
+| FASTDIAR small | 26.03% | 91.93% | 16.19% | 100.00% | 0.0543 |
+| FASTDIAR plus rolling overlap guard | 26.03% | 91.59% | 16.07% | 37.92% | 0.0592 |
+
+The [upstream clustering code](https://github.com/microsoft/fastdiar/blob/e7f9bbccf98865216f48a04868d74f1d53c8734e/fastdiar/clustering.py) retains a growing embedding matrix and additional history for online medians. At 12.5 frames per second, 192 float32 components per frame imply about 34.56 MB of vector payload per hour, excluding spare capacity and Python objects. A [bounded centroid experiment](https://github.com/fire17/ChronicleAtlas/actions/runs/50727504222) used the same causal encoder and VAD with at most 48 anonymous profiles, 12 delayed frames and a capped pending queue. Replaying the upstream features and VAD through the new rule reproduced the new streaming decisions exactly. On the fourth batch the stored vector payload dropped from 417–449 kB per clip to 16.9–18.4 kB peak. Estimated DER worsened from 26.03% to 35.03% and solo coverage fell to 81.77%. This candidate remains experimental. There is no evidence here for deploying the replacement clustering rule.
+
+### 15 · A failed noisy transition heuristic
+
+The [noisy timing check](https://github.com/fire17/ChronicleAtlas/actions/runs/50725795804) used 6.5–9 s readings with sentence IDs disjoint from the earlier duration band. At a tolerance of 180 ms, the rapid language policy placed one correct boundary among twelve true changes in each condition. Adding acoustic pause screening and merging repeated language decisions placed none correctly. On the 120 ms gap set it reduced incorrect requested language duration among forced predictions from 27.62% to 18.93%, while correct requested duration over all speech slipped from 53.23% to 51.50%. The extra heuristic has no demonstrated net benefit.

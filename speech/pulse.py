@@ -56,7 +56,7 @@ class Segmenter:
         self.net = ort.InferenceSession(str(path), sess_options=opts,
                                         providers=["CPUExecutionProvider"])
 
-    def evidence(self, pcm):
+    def posterior(self, pcm):
         import numpy as np
         if pcm.ndim != 1 or not 8000 <= len(pcm) <= 160000:
             raise ValueError("Expected 0.5–10 s mono 16 kHz")
@@ -68,8 +68,13 @@ class Segmenter:
         else:
             relative = np.exp(logits - logits.max(axis=1, keepdims=True))
             probabilities = relative / relative.sum(axis=1, keepdims=True)
+        return probabilities
+
+    def evidence(self, pcm):
+        import numpy as np
+        probabilities = self.posterior(pcm)
         # The publisher specifies 991-sample receptive field and 270-sample stride.
-        centers = 495 + 270 * np.arange(len(logits))
+        centers = 495 + 270 * np.arange(len(probabilities))
         ticks = 80 + 160 * np.arange(len(pcm)//160)
         return np.interp(ticks, centers, probabilities[:, 4:].sum(axis=1))
 
