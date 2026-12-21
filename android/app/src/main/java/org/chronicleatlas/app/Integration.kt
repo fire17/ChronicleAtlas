@@ -100,6 +100,7 @@ internal object Integration {
                 prefs.edit().remove("failure").apply()
                 io.execute { runCatching { queue(ctx,id) }.onFailure { Capture.error("Cannot process recording") } }
             }
+            "rollup" -> return db(ctx).query(request,rollup=true)
             "query" -> return db(ctx).query(request)
             "review" -> return db(ctx).review(request)
             "history" -> return db(ctx).history(request)

@@ -41,7 +41,7 @@ class ReviewTest {
         } finally {
             Archive.delete(context,id)
         }
-        for (table in listOf("evidence","versions","centroid","segments")) {
+        for (table in listOf("paths","facets","evidence","versions","centroid","segments")) {
             db.readableDatabase.rawQuery("SELECT count(*) FROM $table WHERE s=?",arrayOf(id)).use {
                 assertTrue(it.moveToFirst())
                 assertEquals(0,it.getInt(0))
