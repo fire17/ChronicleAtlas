@@ -659,3 +659,25 @@ After the original region check, one WeSpeaker ResNet34 instance checked continu
 Ordinary covers the 160 long, late, short and phone cases. Replacement uses forty cases in which the main speaker is absent from a known 1.1 s center interval. Controls use single, gap and alternating cases. The joined method preserved just four of the 24 correct region assignments in 400 ms interruptions. The [separate roster-based confirmation study](https://github.com/fire17/ChronicleAtlas/actions/runs/50748052098) retained 46 correct ordinary assignments, one correct replacement assignment and no observed wrong assignment under its guard setting. These are different coverage and error tradeoffs. Neither result establishes correct words during overlap.
 
 Of 235 primary channel claims after the original region filter, 199 met the extra signal and duration conditions. Timing sums actual CPU calls needed for each option and divides by 1,229.53 s of input, excluding roster-held-out counterfactuals. P95 for the joined option varied from 86.8 to 189.3 ms across four Linux runners. A silent or missing side disables the continuity check. Additional evaluation must vary replacement lengths, positions and uncertain region boundaries.
+
+### 48 · Conditional trimming against the phone's full waveform baseline
+
+[Full-waveform comparison](https://github.com/fire17/ChronicleAtlas/actions/runs/50749187658) repeated the previous two enrollment-error groups with the app's eight-second cap, shared [Kotlin gate](signal-guard/src/VoiceSupport.kt) and the pinned WeSpeaker ResNet34. The full method encoded one concatenation. Trim compared three non-overlapping excerpts of 3, 3 and 2 s using the conditional rule from trial 46 and then encoded the retained waveform. Mistakes replaced the last two seconds with another reader whose correct profile was absent. On LibriSpeech, enrollment used three separate utterances. On AMI, annotation-defined solo intervals were ordered longest first. Probe timing and speaker grouping came from the public annotations. This isolates the linking procedure and omits the phone's segmentation, AAC and ASR.
+
+| Three-second probes with mistaken enrollment | Owner correct, full → trim | Guest false links, full → trim |
+|---|---:|---:|
+| LibriSpeech validation-other | 363 → 379 / 380 | 1 → 1 / 380 |
+| LibriSpeech validation-clean | 373 → 380 / 380 | 14 → 2 / 380 |
+| AMI test shard 2, 240–420 s | 24 → 28 / 40 | 0 → 0 / 40 |
+| AMI validation shard 0, 240–420 s | 9 → 9 / 12 | 9 → 9 / 12 |
+| AMI test shard 1, 420–600 s | 12 → 13 / 13 | 0 → 0 / 13 |
+| AMI validation shard 1, 420–600 s | 1 → 2 / 14 | 0 → 0 / 14 |
+
+In a separate chronological AMI replay the first 90 s supplied all roles meeting the eight-second prior minimum. The next 90 s included every eligible solo query in time order, including naturally unregistered speakers. The index created, updated and matched IDs using the phone's rules. Each query length starts a fresh replay. These counts cover twelve excerpts with no deliberately contaminated profiles.
+
+| Query | Attempts | Correct existing link | Correct first ID | Duplicate ID | Wrong link | Unknown |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 s | 637 | 194 | 20 | 63 | 0 | 360 |
+| 3 s | 159 | 131 | 11 | 2 | 0 | 15 |
+
+Both methods gave the same totals. Trimming gained one correct one-second link in test shard 2 and lost one in validation shard 1. The clean enrollment cost was 1.96–2.03 times the full method. This ratio sums timed encoder calls per simulated update and excludes gate, startup and transfer time. Repeated comparisons reuse measured embeddings for identical material. The high residual guest error in one AMI group and the additional work argue against routine trimming.

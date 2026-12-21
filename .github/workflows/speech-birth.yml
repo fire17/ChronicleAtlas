@@ -1,0 +1,47 @@
+name: Short voice registrations and first valid ID latency
+on:
+  push:
+    paths: ['speech/birth.py', 'speech/birth_trial.py', '.github/workflows/speech-birth.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [matched, further, heldout]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: b2dbb29d07510cf0534f438558572b41b558b70b
+          path: frozen
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with: {python-version: '3.11'}
+      - run: python -m pip install -r frozen/speech/requirements.txt "https://files.pythonhosted.org/packages/46/1f/7f02009bc7fc8955c391defee5348f510e589a020e4b40ca05edcb847854/pyarrow-20.0.0-cp311-cp311-manylinux_2_28_x86_64.whl#sha256=a6ad3e7758ecf559900261a4df985662df54fb7fdb55e8e3b3aa99b23d526b62"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with: {distribution: temurin, java-version: '17'}
+      - name: Build isolated Kotlin guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --proto-redir '=https' --retry 3 --fail --silent --show-error --location \
+            https://github.com/JetBrains/kotlin/releases/download/v2.1.20/kotlin-compiler-2.1.20.zip -o compiler.zip
+          echo "a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a  compiler.zip" | sha256sum -c -
+          unzip -q compiler.zip
+          kotlinc/bin/kotlinc -jvm-target 1.8 "$GITHUB_WORKSPACE"/frozen/speech/signal-guard/src/*.kt "$GITHUB_WORKSPACE"/frozen/speech/signal-guard/*.kt -include-runtime -d guard.jar
+      - name: Replay the frozen control and compare short registrations
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          GROUP: ${{ matrix.group }}
+        shell: bash
+        run: |
+          cd frozen
+          test "$(git rev-parse HEAD)" = b2dbb29d07510cf0534f438558572b41b558b70b
+          cp ../speech/birth.py ../speech/birth_trial.py speech/
+          python -m speech.birth_trial --allow-download --jar "$RUNNER_TEMP/guard.jar" --group "$GROUP" | tee -a "$GITHUB_STEP_SUMMARY"
