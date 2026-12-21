@@ -11,7 +11,7 @@ curl_safe=(curl --proto '=https' --proto-redir '=https' --retry 3 --fail --silen
 echo "a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a  compiler.zip" | sha256sum -c -
 unzip -q compiler.zip
 kotlinc/bin/kotlinc -jvm-target 1.8 -classpath "$ANDROID_HOME/platforms/android-35/android.jar" \
-  "$here/NativeDiarizer.kt" "$here/WindowReview.kt" "$here/Probe.kt" "$here/BurstProbe.kt" \
+  "$here/src/NativeDiarizer.kt" "$here/src/WindowReview.kt" "$here/Probe.kt" "$here/BurstProbe.kt" \
   -include-runtime -d probe.jar
 mkdir dex
 "$ANDROID_HOME/build-tools/35.0.1/d8" --release --min-api 26 --lib "$ANDROID_HOME/platforms/android-35/android.jar" --output dex probe.jar

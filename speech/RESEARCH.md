@@ -334,3 +334,17 @@ The [first NDK build](https://github.com/fire17/ChronicleAtlas/actions/runs/5073
 | 50 / 4 / 128 | 20.88% | 89.90% | 5.81% | 54.74% | 0.1100 | 453 ms |
 
 All three alternatives failed the quality screen. Halving the cache cut the repeated processing burst by approximately half, but the third recording had 18.97% wrong assignments with that policy. The 100 / 1 / 264 setting remains the default for this optional adapter. Overlap masking is evaluated separately from these raw baseline intervals.
+
+### 28 · Android burst timing with repeated synthetic speech
+
+[Matched AVD trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50734120857) repeated the 12 s generated signal three times for each configuration. Each run used its own model and stream in the same Android emulator. Timing excludes initialization and includes the final flush. The serial queue uses observed inference time and simulated real-time packet arrivals. The fixed order and variable runner load limit inference about the cause of the timing differences.
+
+| Center / right / cache | Packet | First input | Repeated median | Longest push | Flush | Wall RTF | CPU s / audio s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 100 / 1 / 264 | 80 ms | 8.16 s | 3.63 s | 4.99 s | 5.64 s | 0.5149 | 0.5135 |
+| 50 / 1 / 264 | 80 ms | 4.16 s | 2.68 s | 2.94 s | 7.95 s | 0.7251 | 0.8435 |
+| 50 / 1 / 128 | 80 ms | 4.16 s | 1.95 s | 3.11 s | 3.17 s | 0.5546 | 0.5981 |
+| 50 / 4 / 128 | 80 ms | 4.40 s | 2.51 s | 4.63 s | 4.40 s | 0.6335 | 0.6174 |
+| 50 / 1 / 128 | 640 ms | 4.48 s | 1.62 s | 2.15 s | 2.68 s | 0.4035 | 0.5282 |
+
+Smaller input packets do not guarantee shorter maximum blocking calls. The shortest median also depended on a compressed speaker cache that failed the independent quality screen. The default remains unchanged. A caller can reduce JNI call frequency without modifying the model configuration, subject to a separate parity check.

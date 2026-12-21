@@ -42,7 +42,7 @@ The repository provides only the integration source. Dependencies are fetched on
 
 ## Android integration plan
 
-Use [WindowReview.kt](WindowReview.kt) when the input already exists as one immutable AAC segment. The caller owns capture, decoding and the source clock. The prototype accepts a 16 kHz mono float array between 100 ms and 10 minutes. For long input, prefer the streaming API to avoid an extra full-window float array. A 120 s input occupies 7.68 MB before any acoustic inference. Run this on a worker thread.
+Use [WindowReview.kt](src/WindowReview.kt) when the input already exists as one immutable AAC segment. The caller owns capture, decoding and the source clock. The prototype accepts a 16 kHz mono float array between 100 ms and 10 minutes. For long input, prefer the streaming API to avoid an extra full-window float array. A 120 s input occupies 7.68 MB before any acoustic inference. Run this on a worker thread.
 
 ```kotlin
 val review = reviewWindow(privateModelPath, decodedMono16k, mediaStartMs)
@@ -72,4 +72,19 @@ The [cross-platform check](https://github.com/fire17/ChronicleAtlas/actions/runs
 
 The [notice staging script](notices.sh) runs in Actions after each native build. Its verified contents are in `$RUNNER_TEMP/chronicle-native-<ABI>/notices` and include a checksum manifest, upstream NeMo, ggml, [parakeet.cpp MIT](https://github.com/jason-ni/parakeet.cpp/blob/1675ee5b612b629645e3bb4b42f671da27a76d5b/LICENSE), Android NDK, LLVM toolchain, Kotlin, and [OpenMDW 1.1](https://github.com/OpenMDW/openmdw/blob/b26b32b34ad2edcc29a7707abb68dcfb25a538c1/1.1/LICENSE.OpenMDW-1.1) notices. The build corrects the 64-bit tensor-count logging format inside the temporary upstream checkout and records that change. Keep applicable notices visible in any distributed app. Check them against the actual final package. Keep the separate model opt-in explicit.
 
-Use only `NativeDiarizer.kt` and `WindowReview.kt` in production source sets. Both probe classes belong exclusively to CI. Use the same source revision for Kotlin and each ABI. A bridge version check rejects mismatches. The optional workflow input `burst` adds five longer timing variants on generated speech. The [held-out room study](../RESEARCH.md#27--shorter-native-bursts-and-speaker-state-cost) rejected all three reduced-context candidates on quality grounds.
+The [src directory](src) contains only the production adapter files `NativeDiarizer.kt` and `WindowReview.kt`. Both probe classes belong exclusively to CI. Use the same source revision for Kotlin and each ABI. A bridge version check rejects mismatches. The optional workflow input `burst` adds five longer timing variants on generated speech. The [held-out room study](../RESEARCH.md#27--shorter-native-bursts-and-speaker-state-cost) rejected all three reduced-context candidates on quality grounds.
+
+## Repeated windows from one recording
+
+```kotlin
+SessionWindowReviewer(privateModelPath, sessionToken).use { worker ->
+    for (chunk in readyChunks) {
+        val review = worker.reviewWindow(sessionToken, chunk.pcm, chunk.mediaStartMs)
+        storeReviewIfCurrent(chunk, review)
+    }
+}
+```
+
+Use a fresh opaque session token for each recording. The worker retains verified model weights and up to six compiled graph shapes within the process. Each completed epoch must flush before reuse. [The upstream reset](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/v0.3.1/src/asr/diar/diar_pipeline.cpp) clears the logical speaker cache, timing, feature history, audio and probabilities. The next result has a different anonymous epoch ID. A mismatched token closes the worker. Check remaining recording permissions and model availability before each call and close the worker at deletion or session end. The adapter has no persistence. Logical reset does not securely erase previously allocated process memory or link a returning voice to its earlier anonymous slot.
+
+The optional `rightFrames` and `cacheFrames` controls on the raw JNI class are for reproducible experiments. The higher-level window API keeps the full 264-frame speaker cache and one frame of right context. The [timing comparison](../RESEARCH.md#28--android-burst-timing-with-repeated-synthetic-speech) found shorter bursts on some smaller configurations alongside a substantial increase in assignment errors on the meeting evaluation.
