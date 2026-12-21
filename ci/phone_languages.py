@@ -72,7 +72,7 @@ def main():
         for row in manifest[:3]:
             fetch(row)
         extension()
-        clips=examples(Path(tmp),locale,offset=58,count=12)
+        clips=examples(Path(tmp),locale,offset=58 if locale=="he_il" else 18,count=12)
         auto,base=evaluate(engine("",True),clips)
         fixed,forced=evaluate(engine(locale[:2],True),clips)
         report("auto-"+locale,auto)
