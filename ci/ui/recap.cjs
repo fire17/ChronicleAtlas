@@ -156,4 +156,113 @@ module.exports=async(browser,pageFor,dir)=>{
   assert.ok(await page.evaluate(()=>!window.calls.some(r=>['installReview','installEngine','review','process','play','export'].includes(r.action))));
   await page.close();
   console.log('Bounded recording recap and live word timing passed with cross-midnight, privacy and stale update checks.');
+  await captions(browser,pageFor,dir);
 };
+
+async function captions(browser,pageFor,dir){
+  const page=await pageFor(browser,360,800,true);
+  await page.evaluate(scenario);
+  await page.evaluate(()=>{
+    const original=window.AtlasNative.call;
+    const settings={hebrewState:'ready',hebrewEnabled:true};
+    window.captionOptions=patch=>{Object.assign(settings,patch);window.atlasEvent({type:'engine'})};
+    window.captionCalls=[];
+    window.captionReply={ok:true,text:'',interrupted:false};
+    window.AtlasNative.call=raw=>{
+      const r=JSON.parse(raw);
+      if(r.action==='caption'){
+        window.captionCalls.push({...r,at:performance.now()});
+        return JSON.stringify(r.active?window.captionReply:{ok:true});
+      }
+      if(r.action==='engine')return JSON.stringify({...JSON.parse(original(raw)),...settings});
+      return original(raw);
+    };
+  });
+  const set=patch=>page.evaluate(p=>window.captionOptions(p),patch);
+  const reply=(text,interrupted=false)=>page.evaluate(p=>window.captionReply={ok:true,...p},{text,interrupted});
+  const calls=()=>page.evaluate(()=>window.captionCalls);
+  const el=s=>page.locator(s);
+  const click=a=>el('dialog [data-act="'+a+'"]').first().click();
+  const tab=t=>el('dialog [data-act="recapTab"][data-value="'+t+'"]').click();
+  const enter=()=>el('nav [data-act=record]').click();
+  const show=()=>click('recapToggle');
+  const open=async()=>{
+    assert.equal(await el('#live-caption').count(),1);
+    assert.equal((await calls()).at(-1).active,true);
+  };
+  const release=async action=>{
+    const stopped=()=>calls().then(all=>all.filter(r=>!r.active).length);
+    const before=await stopped();
+    await action();
+    assert.equal(await el('#live-caption').count(),0);
+    assert.equal(await stopped(),before+1,'release exactly once');
+    assert.equal((await calls()).at(-1).active,false);
+  };
+  const quiet=async()=>{
+    const count=(await calls()).length;
+    await page.waitForTimeout(650);
+    assert.equal((await calls()).length,count,'no heartbeat');
+  };
+  const top=()=>el('#recap-stream').evaluate(node=>node.getBoundingClientRect().top);
+  await enter();await click('start');await page.waitForSelector('#saved');
+  await show();await quiet();
+  await set({captionAvailable:true,hebrewEnabled:false});await quiet();
+  await show();await set({hebrewEnabled:true});await quiet();
+  assert.deepEqual(await calls(),[],'unavailable, disabled or collapsed');
+  const injected='<img src="bad" onerror="window.leaked=1"> DRAFT_ONLY';
+  await reply(injected);await show();await open();
+  await page.waitForFunction(()=>window.captionCalls.length>=3);
+  const observed=await calls();
+  assert.ok(observed.slice(1).every((r,i)=>r.at-observed[i].at>=430),'no polling from meter updates');
+  assert.equal(await el('.caption-text').textContent(),injected);
+  assert.equal(await el('#live-caption img').count(),0);
+  assert.match(await el('#caption-heading').textContent(),/טיוטה.*לא מאומתת.*לא נשמרת/);
+  assert.ok(!((await el('#recap-stream').textContent()).includes('DRAFT_ONLY')));
+  const y=await top();
+  await reply('מילה '.repeat(150)+'תצפית בחלל',true);
+  await page.waitForSelector('#live-caption .caption-gap:visible');
+  assert.ok((await el('.caption-text').textContent()).endsWith('תצפית בחלל'));
+  assert.equal(await top(),y,'draft size and interruptions do not move saved excerpts');
+  await page.evaluate(()=>window.recapEvent(12));
+  await page.waitForFunction(()=>document.querySelector('#recap-stream article>.original blockquote')?.textContent==='Solar orbit');
+  assert.ok((await calls()).every(r=>r.active),'sealed evidence refresh preserves the same caption');
+  await reply('הכוכב נראה מעל האופק',false);
+  await page.waitForFunction(()=>document.querySelector('.caption-text')?.textContent==='הכוכב נראה מעל האופק');
+  await page.screenshot({path:path.join(dir,'draft-caption-he.png')});
+  await release(()=>tab('topics'));await tab('actions');await quiet();
+  await tab('words');await open();
+  await release(()=>click('pause'));await quiet();await click('resume');await open();
+  await release(()=>set({captionAvailable:false}));await quiet();await set({captionAvailable:true});await open();
+  await release(()=>set({hebrewEnabled:false}));await set({hebrewEnabled:true});await open();
+  await release(show);await quiet();await show();await open();
+  await release(()=>page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));
+  }));
+  await quiet();
+  assert.equal(await el('#recap').textContent(),'');
+  await show();await release(()=>click('close'));
+  await el('#header [data-act=language]').click();
+  await page.setViewportSize({width:320,height:675});
+  await reply('The camera is pointed east.',true);
+  await enter();await show();await open();
+  assert.match(await el('#caption-heading').textContent(),/Live draft.*unverified.*not saved/);
+  assert.ok(await el('dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+  assert.ok(await el('#transport').evaluate(d=>d.getBoundingClientRect().bottom<innerHeight));
+  await page.screenshot({path:path.join(dir,'draft-caption-en.png')});
+  await release(async()=>{
+    await page.evaluate(()=>window.captionReply={ok:false,error:'DO_NOT_SHOW'});
+    await page.waitForSelector('#live-caption',{state:'detached'});
+  });
+  await quiet();
+  assert.ok(!(await el('dialog').textContent()).includes('DO_NOT_SHOW'));
+  await reply('New prompt');await tab('topics');await tab('words');await open();
+  await release(()=>click('stop'));await page.waitForSelector('.session');
+  await el('.session [data-act="recap"][data-id="new"]').click();await quiet();
+  assert.equal(await el('#live-caption').count(),0,'no archived captions');
+  assert.ok((await calls()).every(r=>r.id==='new'&&typeof r.active==='boolean'&&Object.keys(r).length===4));
+  assert.equal(await page.evaluate(()=>window.leaked||JSON.stringify([localStorage,sessionStorage,window.calls]).includes('DRAFT_ONLY')),false);
+  await page.close();
+  console.log('Temporary draft captions passed availability, privacy, cadence, scrolling, interruption and release checks.');
+}

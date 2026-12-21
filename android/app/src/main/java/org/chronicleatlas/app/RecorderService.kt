@@ -50,6 +50,7 @@ internal object Capture {
         true
     }
     fun reset() = synchronized(signal) {
+        LiveCaptions.stop()
         id = null
         startedAt = 0
         elapsedMs = 0
@@ -69,6 +70,7 @@ internal object Capture {
             "stop" -> status = "stopping"
             else -> return false
         }
+        if (action!="resume") LiveCaptions.stop()
         signal.notifyAll()
         true
     }
@@ -250,6 +252,7 @@ class RecorderService : Service() {
                 updateNotification()
                 return pump(journal, recorder, codec)
             } finally {
+                LiveCaptions.stop()
                 runCatching { codec.stop() }
                 codec.release()
             }
@@ -346,6 +349,8 @@ class RecorderService : Service() {
                             }
                             updateNotification()
                         }
+                        if (!muted && count==pcmBytes && !Capture.pauseRequested && !Capture.stopping)
+                            LiveCaptions.offer(buffer)
                         codec.queueInputBuffer(input, 0, pcmBytes, pts, 0)
                         journal.input.submit(count/2,peak == 0,policySilenced,samples == 0L,recorder.sourceRate)
                         samples += Adts.SAMPLES

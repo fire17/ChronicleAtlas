@@ -133,6 +133,7 @@ class LanguageTimingTest {
                 putString("stream","AtlasLanguage $report\n")
             })
             check(timed>0 && complete>=timed)
+            livePreview(ctx)
             HebrewPack.select(ctx,false)
             assertNull(HebrewPack.activeDir(ctx))
             assertTrue(pack.ready())
@@ -147,5 +148,54 @@ class LanguageTimingTest {
             HebrewPack.remove(ctx)
             prefs.edit().remove("enabled").commit()
         }
+    }
+
+    /** Exercises the same as-captured 24 kHz path without ever opening a mic. */
+    private fun livePreview(ctx:Context) {
+        val link=CaptionLink(ctx,"synthetic")
+        val frame=ByteBuffer.allocateDirect(2048).order(ByteOrder.LITTLE_ENDIAN)
+        var frames=0
+        var first=0L
+        var changes=0
+        var prior=""
+        try {
+            repeat(96) { link.ring.offer(frame) }
+            val timeout=SystemClock.elapsedRealtime()+12000
+            while (link.alive() && !link.interrupted && SystemClock.elapsedRealtime()<timeout) {
+                link.beat()
+                SystemClock.sleep(100)
+            }
+            check(link.interrupted && link.alive())
+            val start=SystemClock.elapsedRealtime()
+            repeat(3) { i ->
+                val bytes=ctx.assets.open("language/he-$i.f32").use { it.readBytes() }
+                val samples=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+                for (n in 0 until samples.remaining()*3/2) {
+                    frame.putShort((samples.get(n*2/3).coerceIn(-1f,1f)*32767).toInt().toShort())
+                    if (frame.hasRemaining()) continue
+                    val due=start+(++frames*1024L)/24L
+                    SystemClock.sleep(maxOf(0L,due-SystemClock.elapsedRealtime()))
+                    link.beat()
+                    link.ring.offer(frame)
+                    check(frame.position()==2048 && link.alive())
+                    frame.clear()
+                    val text=link.text
+                    if (text.isNotBlank() && text!=prior) {
+                        if (first==0L) first=SystemClock.elapsedRealtime()-start
+                        check(text.length<=240)
+                        prior=text
+                        changes++
+                    }
+                }
+            }
+            check(changes>0)
+            SystemClock.sleep(3500)
+            check(!link.alive() && link.text.isEmpty())
+            val report=JSONObject().put("language","he-stream").put("frames",frames).put("updates",changes)
+                .put("firstMs",first).put("expired",true).put("overflow",true)
+            InstrumentationRegistry.getInstrumentation().sendStatus(2,Bundle().apply {
+                putString("stream","AtlasLanguage $report\n")
+            })
+        } finally { link.close() }
     }
 }

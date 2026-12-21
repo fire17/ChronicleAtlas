@@ -24,6 +24,7 @@
             </intent-filter>
         </activity>
         <service android:name=".AcousticService" android:exported="false" android:process=":acoustics" />
+        <service android:name=".CaptionService" android:exported="false" android:process=":captions" />
         <service android:name=".RecorderService" android:exported="false"
             android:foregroundServiceType="microphone" android:stopWithTask="false" />
     </application>

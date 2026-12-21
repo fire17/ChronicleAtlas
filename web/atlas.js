@@ -62,6 +62,7 @@ let awaitingStart=false,offset=0,windowKey='',deferredData=false;
 const pageSize=100;
 let liveFollow=false,seenFrame=0;
 let recap=null,recapTimer=null;
+let liveCaption=null;
 let newestFirst=false,scrub=null;
 let decision='',tally=null,matchedCount=0,assignments=null,assignmentOffset=0,assignmentMore=false;
 let replay=null,replayTimer=null,returnPoint=null,previewEnd=null,pinnedExcerpt=null;
@@ -1704,7 +1705,67 @@ function evidenceDialog(row){
 }
 // This panel reads only its own recording, even when the underlying map is
 // filtered to another project, date or source. No live text preference persists.
+// The caption draft belongs to its DOM node for this visible tab only. It
+// never enters the evidence rows, the snapshot signature, or saved settings.
+function captionId(){
+  if(!native||document.hidden||dialogMode!=='recorder'||!modal.open||
+    !recap?.live||recap.tab!=='words'||recap.error||recap.pausePending||recap.captionFailed||
+    state.status!=='recording'||state.id!==recap.id||engine.hebrewEnabled!==true||
+    engine.captionAvailable!==true||!$('#recap-stream'))return null;
+  return recap.id;
+}
+function releaseCaption(){
+  const prior=liveCaption;
+  if(!prior)return;
+  liveCaption=null;
+  clearTimeout(prior.timer);
+  prior.node.querySelector('.caption-text').textContent='';
+  prior.node.remove();
+  call('caption',{id:prior.id,active:false},true);
+}
+function pollCaption(){
+  const current=liveCaption;
+  if(!current||current.id!==captionId()){releaseCaption();return}
+  const reply=call('caption',{id:current.id,active:true},true);
+  if(current!==liveCaption)return;
+  if(reply.ok!==true||typeof reply.text!=='string'||typeof reply.interrupted!=='boolean'){
+    // A failed bridge should not be polled continuously. Reopening Words
+    // explicitly permits another attempt.
+    if(recap)recap.captionFailed=true;
+    releaseCaption();return;
+  }
+  const body=current.node.querySelector('.caption-text');
+  current.node.querySelector('.caption-gap').hidden=!reply.interrupted;
+  const text=reply.text.slice(-512)||t('ממתינים לדיבור…','Waiting for speech…');
+  if(body.textContent!==text){
+    body.textContent=text;
+    body.scrollTop=body.scrollHeight;
+  }
+  current.timer=setTimeout(pollCaption,500);
+}
+function syncCaption(){
+  const id=captionId();
+  if(liveCaption&&id!==liveCaption.id)releaseCaption();
+  if(!id)return;
+  if(liveCaption){
+    // New sealed excerpts can replace the recap. Preserve the current
+    // caption node and cadence while the same session remains open.
+    if(!liveCaption.node.isConnected)$('#recap-stream').before(liveCaption.node);
+    return;
+  }
+  const node=document.createElement('section');
+  node.id='live-caption';
+  node.setAttribute('aria-labelledby','caption-heading');
+  node.setAttribute('aria-live','off');
+  node.innerHTML='<div><strong id="caption-heading">'+
+    t('טיוטה חיה · לא מאומתת · לא נשמרת','Live draft · unverified · not saved')+'</strong>'+
+    '<span class="caption-gap" hidden>'+t('קטיעה','Gap')+'</span></div><div class="caption-text" dir="auto"></div>';
+  $('#recap-stream').before(node);
+  liveCaption={id,node};
+  pollCaption();
+}
 function clearRecap(){
+  releaseCaption();
   clearTimeout(recapTimer);recapTimer=null;recap=null;
   if($('#recap'))$('#recap').replaceChildren();
   if($('#recap-toggle')){
@@ -1790,6 +1851,7 @@ function paintRecap(){
     '<div id="recap-refresh" role="status" '+(error||recap.dirty?'':'hidden')+'>'+
     button('recapRefresh',icon('reset')+(error?t('ניסיון נוסף','Retry'):t('יש עדכונים · רענון','Updates available · Refresh')),'link')+'</div>'+
     (error?'':'<div id="recap-stream" tabindex="0" role="region" aria-label="'+options.find(o=>o[0]===tab)[1]+'">'+recapBody()+'</div>');
+  syncCaption();
 }
 function loadRecap(changed=false){
   if(!recap||!$('#recap')||document.hidden)return;
@@ -1906,6 +1968,7 @@ function refreshRealtime(){
   if($('#processing'))$('#processing').textContent=state.muted?t('אין אות מהמיקרופון','No microphone signal'):processing();
   if($('#queue'))$('#queue').textContent=processing();
   if(dialogMode==='recorder'){
+    syncCaption();
     $('#counter').textContent=duration(state.elapsedMs);
     $('#saved').textContent=t('נשמר מקומית','Saved locally')+' · '+duration(state.savedMs);
     const warning=state.muted?t('אין אות מהמיקרופון. בדקו אם אפליקציה אחרת משתמשת בו.','No microphone signal. Check whether another app is using it.'):'';
@@ -1998,6 +2061,7 @@ function refresh(list=false,force=false,paint=true){
     if(!catalog.error&&recap&&!recap.live&&!sessions.some(s=>s.id===recap.id))close();
   }
   if(changed){
+    if(recap?.live)recap.pausePending=false;
     if(recording())names?.changed();
     if(!recording())liveFollow=false;
     if(dialogMode==='recorder'||dialogMode==='consent'||awaitingStart){
@@ -2262,7 +2326,7 @@ function click(target){
     case 'recapTab':case 'recapRefresh':
       if(!recap)return;
       if(action==='recapRefresh')loadRecap();
-      else {recap.tab=value;paintRecap()}
+      else {recap.tab=value;recap.captionFailed=false;paintRecap()}
       $('#recap .active, #recap-refresh:not([hidden]) button')?.focus({preventScroll:true});
       return;
     case 'recapReview':case 'recapSource':{
@@ -2291,7 +2355,10 @@ function click(target){
       if(source!=='device')changeSource('device');
       close();awaitingStart=call('start',{consent:true}).ok;refresh();return;
     case 'pause':case 'resume':case 'stop':
-      if(call(action).ok){refresh();if(action==='stop')go('library')}return;
+      if(action!=='resume'&&recap?.live){recap.pausePending=true;releaseCaption()}
+      if(call(action).ok){refresh();if(action==='stop')go('library')}
+      else if(recap?.live){recap.pausePending=false;syncCaption()}
+      return;
     case 'restoreArchive':restore?.open();return;
     case 'sessionTools':selectedSession=id;manage();return;
     case 'nameVoice':names?.open(sessions.find(s=>s.id===selectedSession));return;
@@ -2602,6 +2669,7 @@ if(native){
       else if(recap)close();
     }else{refresh(true);render();restore?.update()}
   });
+  window.addEventListener('pagehide',()=>{if(recap?.live)clearRecap()});
 }
 if(archive)window.addEventListener('hashchange',openAnchor);
 if(!archive||!openAnchor())render();

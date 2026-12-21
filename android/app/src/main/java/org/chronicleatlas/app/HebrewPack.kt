@@ -32,7 +32,7 @@ internal object HebrewPack {
             Integration.prefs(ctx).getBoolean("hebrewError",false) -> "error"
             else -> "loading"
         }
-        out.put("hebrewState",state).put("hebrewEnabled",activeDir(ctx)!=null)
+        out.put("hebrewState",state).put("hebrewEnabled",activeDir(ctx)!=null).put("captionAvailable",true)
     }
 
     fun ensure(ctx:Context) {
@@ -51,10 +51,12 @@ internal object HebrewPack {
     fun select(ctx:Context, enabled:Boolean) {
         require(available(ctx))
         Integration.prefs(ctx).edit().putBoolean("useHebrew",enabled).apply()
+        if (!enabled) LiveCaptions.stop()
         Integration.schedule(ctx)
     }
     fun remove(ctx:Context) {
         Integration.prefs(ctx).edit().remove("hebrew").remove("useHebrew").remove("hebrewError").apply()
+        LiveCaptions.stop()
         WorkManager.getInstance(ctx).cancelUniqueWork(WORK)
         io.execute {
             // Never unlink a model during native initialization or an active download.

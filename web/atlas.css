@@ -623,6 +623,11 @@ dialog.with-recap>#recap{display:flex;flex:0 1 auto;flex-direction:column;gap:8p
 .recap-tab{font-size:14px;white-space:normal;gap:6px;color:#cbdad8;padding-inline:2px}
 .recap-tab bdi{font:13px var(--mono);color:var(--mint)}
 .recap-tab.active{background:#23403d;color:#cbf2e4}
+#live-caption{flex:none;border-radius:12px;border:1px dashed #987948;background:#2a2922;padding:7px 10px}
+#live-caption>div:first-child{display:flex;justify-content:space-between;gap:6px;align-items:center;font-size:12px;line-height:1.4;color:var(--gold)}
+#caption-heading{max-width:calc(100% - 39px)}
+#live-caption .caption-gap{color:#ffb392;font-weight:600}
+#live-caption .caption-text{height:2.8em;font-size:16px;line-height:1.4;margin-top:3px;color:#fff4dc;overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap}
 #recap-refresh{align-self:center}
 #recap-stream{min-height:64px;max-height:49vh;overflow:auto;overscroll-behavior:contain;scrollbar-color:#688984 transparent;padding:3px 3px 6px}
 #recap-stream>small{display:block;margin-bottom:8px}

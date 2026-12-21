@@ -228,6 +228,11 @@ class MainActivity : Activity() {
             val ok = JSONObject().put("ok", true)
             when (action) {
                 "state" -> return state()
+                "caption" -> {
+                    val reply=LiveCaptions.poll(applicationContext,id,visible && request.opt("active")==true)
+                    if (!visible) { LiveCaptions.stop(); return ok }
+                    return reply
+                }
                 "list" -> return Archive.catalog(applicationContext,request)
                 "start" -> {
                     if (!visible) return fail(getString(R.string.background_error))
@@ -407,6 +412,7 @@ class MainActivity : Activity() {
     }
     override fun onStop() {
         visible = false
+        LiveCaptions.stop()
         unregisterReceiver(headphonesUnplugged)
         playback.pause()
         if (ready) web.onPause()
