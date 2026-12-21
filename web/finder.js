@@ -121,7 +121,7 @@ window.createArchiveSearch=({modal,call,t,esc,icon,popup,displayDate,clock,withM
     const source=r.verified?t('תמליל מאומת','Verified transcript'):revision?t('גרסה ערוכה · לא מאומתת','Edited · unverified'):t('תמלול משוער','Transcript hypothesis');
     const at=clock(startedAt)+':'+String(new Date(startedAt).getSeconds()).padStart(2,'0');
     const content='<span class="find-meta"><bdi>'+at+'</bdi><bdi dir="ltr">+'+withMs(offsetMs)+'</bdi></span>'+
-      '<span class="source-label">'+source+'</span><span dir="auto" class="find-snippet">'+
+      '<span class="source-label" data-wording="'+(r.verified?'checked':'draft')+'">'+icon(r.verified?'check':'transcript')+source+'</span><span dir="auto" class="find-snippet">'+
       (r.head?'…':'')+(words||t('ללא תמלול','No transcript'))+(r.tail?'…':'')+'</span>'+path+
       '<span class="find-jump">'+t('פתיחת המקור','Open source')+icon(document.documentElement.dir==='rtl'?'back':'next')+'</span>';
     $('#find-results').insertAdjacentHTML('beforeend',date+origin+control('open',content,'find-hit','data-row="'+i+'"'));

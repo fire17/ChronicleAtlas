@@ -1014,6 +1014,7 @@ async function nativeBridge(browser){
   assert.deepEqual(update.changes.topics,[['Local','Outreach'],['People']]);
   assert.equal(update.changes.relevance,1);assert.equal(update.changes.kind,'decision');
   await assertText(page,'.source-label',/Verified transcript/);
+  assert.equal(await page.locator('.excerpt .original').first().getAttribute('data-wording'),'checked');
   await click(page,'history');assert.equal(await page.locator('.revision').count(),2);
   await dialogClick(page,'close');
   await click(page,'daily');
@@ -1126,6 +1127,7 @@ async function nativeBridge(browser){
       for(const r of results)if(r.status==='rejected')problems.push(r.reason.stack);
     });
     await hebrewBridge(browser);
+    await require('./day.cjs')(browser,pageFor,dir);
     await require('./finder.cjs')(browser,pageFor,dir);
     await require('./turns.cjs')(browser,pageFor,dir);
     await require('./catalog.cjs')(browser,pageFor,dir);
