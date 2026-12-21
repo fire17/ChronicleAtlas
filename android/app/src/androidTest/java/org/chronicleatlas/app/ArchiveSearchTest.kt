@@ -54,7 +54,7 @@ class ArchiveSearchTest {
         val other = JSONArray("""[["Workshop","Studio"]]""")
         val key = "אור%_"
         fun run(r:JSONObject) = ArchiveSearch(ctx,store.readableDatabase).run(r)
-        fun base() = JSONObject().put("from",first).put("to",first+2)
+        fun base() = JSONObject().put("from",first).put("to",first+3)
         try {
             sessions.forEach {
                 val dir = Archive.dir(ctx,it)
@@ -65,7 +65,10 @@ class ArchiveSearchTest {
                 for (i in 0 until 320) for (id in sessions) {
                     val offset = i*100L
                     val text = if (i==0) "🪐".repeat(90)+" $key ORBIT "+"x".repeat(400)+"never-in-snippet" else "Orbit"
-                    store.put(sql,evidence(id,offset,offset+100,first+i/160,"S001",text,"fixture")
+                    // Separate the two rare matches from the other tied rows.
+                    // At one time instant, session sorts before media offset.
+                    val wall=if (i==0) first else first+1+i/160
+                    store.put(sql,evidence(id,offset,offset+100,wall,"S001",text,"fixture")
                         .put("topics",if (i<10) paths else other)
                         .put("verified",id==sessions[0]).put("words",JSONArray("""[{"text":"private-word"}]""")))
                 }
@@ -97,7 +100,7 @@ class ArchiveSearchTest {
             assertTrue(run(lookup).getBoolean("valid"))
             val wrong=JSONObject(lookup.toString()).put("startedAt",first+1)
             assertFalse(run(wrong).getBoolean("valid"))
-            val today=base().put("to",first+1).put("limit",999)
+            val today=base().put("from",first+2).put("limit",999)
             val all=mutableListOf<Pair<String,Long>>()
             for (i in 0 until 16) {
                 val batch=run(today)

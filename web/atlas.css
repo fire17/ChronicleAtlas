@@ -700,6 +700,9 @@ dialog.archive-finder{width:min(95vw,630px);max-height:92vh;overscroll-behavior:
 #find-topics>div{display:flex;align-items:center;flex-wrap:wrap;gap:6px;border-top:1px solid var(--line)}
 #find-topics>div span{color:#89a5a4}
 #find-topics .link{color:var(--mint);max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:start}
+#find-topics [data-find=path]{margin-block:5px;padding:5px 10px;background:#1c3435;border:1px solid #385454;border-radius:10px}
+#find-topics .actions{justify-content:space-between;gap:12px;padding-top:4px}
+#find-topics [data-find=done]{color:var(--gold)}
 #find-state:not(:empty){padding:10px 0;margin-top:9px;font-size:13px;line-height:1.45;color:var(--mint);border-block:1px solid var(--line)}
 #find-results h3{color:var(--gold);font-size:17px;margin:18px 0 12px}
 .find-session{display:flex;align-items:center;gap:5px;margin-top:10px;color:#c6d6d6}

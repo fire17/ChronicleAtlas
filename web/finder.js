@@ -45,7 +45,7 @@ window.createArchiveSearch=({modal,call,t,esc,icon,popup,displayDate,clock,withM
     popup('archive-search',t('חיפוש בהקלטות','Search recordings'),
       '<small>'+t('בתמלילים במכשיר בלבד · לפי הזמן המקומי','On-device transcripts only · local time')+'</small>'+
       '<form id="find-form" autocomplete="off"><div class="find-line"><input id="find-text" type="search" dir="auto" maxlength="120" autocorrect="off" spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="'+
-        t('מילים מהתמליל','Transcript words')+'" placeholder="'+t('מילים מהשיחה','Words from the conversation')+'">'+
+        t('מילים מהתמליל','Transcript words')+'" placeholder="'+t('מילים בשיחה','Find words')+'">'+
       '<button class="primary" type="submit">'+icon('search')+t('חיפוש','Search')+'</button></div>'+
       '<div class="find-options"><label class="soft">'+icon('calendar')+'<span id="find-dates"></span>'+
         '<input id="find-day" type="date" min="1970-01-01" max="2099-12-31" aria-label="'+t('בחירת תאריך מקומי','Choose local date')+'"></label>'+
