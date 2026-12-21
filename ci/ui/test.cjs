@@ -539,8 +539,8 @@ function fakeNative(){
         const first=window.calls.filter(c=>c.action==='auditRecording').length===1;
         res.state='checking';
         setTimeout(()=>window.atlasEvent({type:'integrity',id:r.id,report:{
-          state:first?'partial':'structure_only',segments:9,checkedDigests:0,bytes:400000,durationMs:210000,gaps:1,
-          inputSignal:{sampleRate:24000,inputSamples:240000,zeroPacketSamples:24000,longestZeroSamples:18000,
+          state:first?'partial':'structure_only',segments:9,checkedDigests:0,bytes:400000,durationMs:11200,gaps:1,
+          inputSignal:{sampleRate:24000,inputSamples:240000,inputDurationMs:10000,zeroPacketSamples:24000,longestZeroSamples:18000,
             ...(!first?{sourceRatesHz:[48000,44100],convertedSamples:216000}:{}),
             policyObservedSamples:first?0:120000,policySilencedSamples:first?0:30000,runs:2,checkpointOnly:first},
           corruptSegments:0,preservedFragments:1,routeChanges:1,signalWarnings:2,stopReason:'process_loss'
@@ -966,6 +966,7 @@ async function nativeBridge(browser){
   await assertText(page,'dialog .audit',/Partial check or recovered fragment/);
   await assertText(page,'dialog .audit',/Transcript accuracy and speaker identity remain separate/);
   await assertText(page,'dialog .input-signal',/10\.0%.*0\.75 s.*Unavailable.*last checkpoint/);
+  assert.doesNotMatch(await page.locator('dialog .input-signal').textContent(),/Playback minus input/);
   assert.equal(await page.evaluate(()=>window.calls.find(c=>c.action==='play').offsetMs),108*900);
   assert.equal(await page.evaluate(()=>window.atlasBack()),true);
   await click(page,'inspect');
@@ -1080,6 +1081,7 @@ async function nativeBridge(browser){
   await dialogClick(page,'audit');
   await page.waitForFunction(()=>document.querySelector('dialog .audit')?.textContent.includes('structure checked only'));
   await assertText(page,'dialog .input-signal',/observed samples25\.0%/);
+  await assertText(page,'dialog .input-signal',/Accepted input time00:00:10\.000.*Playable AAC duration00:00:11\.200.*Playback minus input\+1\.200 s.*excludes pauses and codec padding/);
   await assertText(page,'dialog .input-signal',/AudioRecord output rates48 · 44\.1 kHz.*Samples converted to 24 kHz216000.*hardware rate is unknown/);
   assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.action==='auditRecording').length),2);
   await dialogClick(page,'close');

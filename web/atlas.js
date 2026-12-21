@@ -1154,7 +1154,7 @@ function stopLabel(reason){
     no_input:t('אין אות שמע','No audio input'),capture_error:t('שגיאת הקלטה','Capture error')};
   return labels[reason]||t('סיבה לא ידועה','Unknown stop reason');
 }
-function inputSignalPanel(info){
+function inputSignalPanel(info,playable){
   const positive=n=>Number.isSafeInteger(n)&&n>0;
   const portion=(n,total)=>Number.isSafeInteger(n)&&n>=0&&n<=total;
   if(!info||!positive(info.inputSamples)||!positive(info.sampleRate)||
@@ -1165,8 +1165,14 @@ function inputSignalPanel(info){
     portion(info.policySilencedSamples,info.policyObservedSamples);
   const rates=Array.isArray(info.sourceRatesHz)?[...new Set(info.sourceRatesHz.filter(positive))].slice(0,6):[];
   const converted=Number.isSafeInteger(info.convertedSamples)&&info.convertedSamples>=0;
+  const compare=info.checkpointOnly!==true&&positive(playable)&&Number.isSafeInteger(info.inputDurationMs)&&info.inputDurationMs>=0;
+  const delta=compare?playable-info.inputDurationMs:0;
   const sec=info.longestZeroSamples/info.sampleRate;
   return '<details class="input-signal"><summary>'+t('אות מהמיקרופון','Microphone input')+'</summary><dl>'+
+    (compare?line(t('זמן קלט שהתקבל','Accepted input time'),withMs(info.inputDurationMs))+
+      line(t('משך שמע לנגינה','Playable AAC duration'),withMs(playable))+
+      line(t('הפרש בנגינה מול הקלט','Playback minus input'),
+        (delta>0?'+':'')+(delta/1000).toFixed(3)+' s'):'')+
     line(t('דגימות במנות שכולן אפס','Samples in all-zero packets'),pct(info.zeroPacketSamples,info.inputSamples))+
     line(t('רצף האפסים הארוך ביותר','Longest zero run'),(sec>0&&sec<.01?'&lt;0.01':sec.toFixed(2))+' s')+
     line(t('השתקה לפי Android, מתוך הדגימות שנצפו','Android silencing among observed samples'),
@@ -1175,6 +1181,8 @@ function inputSignalPanel(info){
     (rates.length?line(t('קצבי הפלט של AudioRecord','AudioRecord output rates'),rates.map(r=>r/1000).join(' · ')+' kHz'):'')+
     (converted?line(t('דגימות שהומרו ל־24 kHz','Samples converted to 24 kHz'),info.convertedSamples):'')+'</dl>'+
     '<small>'+(info.checkpointOnly?t('הנתונים עד נקודת השמירה האחרונה בלבד. ','Data through the last checkpoint only. '):'')+
+    (compare?t('זמן הקלט אינו כולל השהיות או ריפוד של המקודד. הפעלה מחדש של המקודד יכולה לשנות את משך השמע לנגינה. ',
+      'Input time excludes pauses and codec padding. Encoder restarts can change the playable duration. '):'')+
     t('שקט דיגיטלי עשוי להיות מכוון. המדידה מתייחסת לקלט שהתקבל במכשיר.','Digital silence may be intentional. These measurements describe the received microphone input.')+
     (rates.length?' '+t('הקצבים מדווחים על ידי Android. קצב החומרה בפועל אינו ידוע.', 'Android reports these rates. The physical hardware rate is unknown.'):'')+'</small></details>';
 }
@@ -1206,7 +1214,7 @@ function auditPanel(id){
   return '<section class="audit'+(warnings?' warning':'')+'" data-audit="'+esc(id)+'">'+
     '<div class="row" role="status">'+icon('shield')+'<strong>'+esc(labels[report.state]||labels.unavailable)+'</strong></div>'+
     (complete?'<details '+(warnings?'open':'')+'><summary>'+esc(stopLabel(report.stopReason))+'</summary>'+
-      '<dl>'+details+'</dl></details>'+inputSignalPanel(report.inputSignal)+'<small>'+
+      '<dl>'+details+'</dl></details>'+inputSignalPanel(report.inputSignal,report.durationMs)+'<small>'+
       t('הבדיקה חלה על קובצי השמע שנשמרו בלבד. היא אינה מאמתת את התמליל או את זהות הדוברים.','The check covers only the saved audio files. Transcript accuracy and speaker identity remain separate.')+'</small>':'')+'</section>';
 }
 function startAudit(id,explicit=false){
