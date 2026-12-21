@@ -348,3 +348,26 @@ All three alternatives failed the quality screen. Halving the cache cut the repe
 | 50 / 1 / 128 | 640 ms | 4.48 s | 1.62 s | 2.15 s | 2.68 s | 0.4035 | 0.5282 |
 
 Smaller input packets do not guarantee shorter maximum blocking calls. The shortest median also depended on a compressed speaker cache that failed the independent quality screen. The default remains unchanged. A caller can reduce JNI call frequency without modifying the model configuration, subject to a separate parity check.
+
+### 29 · Reusing verified weights inside one session
+
+[First AVD validation](https://github.com/fire17/ChronicleAtlas/actions/runs/50734664244) and [repeated run](https://github.com/fire17/ChronicleAtlas/actions/runs/50735438746) processed 12 s of synthetic speech, then 2 s of silence, then the identical 12 s of speech. Between windows the engine reset its arrival-ordered speaker cache, raw frames, features and offsets. It retained verified model weights and at most six graph shapes. Both runs returned three distinct epoch IDs, zero silence activity, identical repeated speech spans and refused a new session token. Both matched the Linux reference on all 12,000 ms of activity and overlap flags.
+
+| API 33 x86-64 | Verify and load | Reset | Open and review | Reset and review | Paced inference RTF |
+|---|---:|---:|---:|---:|---:|
+| First run | 414.68 ms | 0.983 ms | 7.890 s | 4.489 s | 1.1516 |
+| Repeat | 1,182.52 ms | 1.437 ms | 10.455 s | 8.334 s | 0.8047 |
+
+The warm reset avoids file verification and model initialization. It still pays the cost of every inference. The two full-review comparisons have fixed order and substantial timing noise. Keep the model private to one session and close it on withdrawal or session completion.
+
+### 30 · Reducing API calls at fixed model geometry
+
+[Packet trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50735094446) used previously untested AMI SDM validation shard 1, the same 60–240 s range in its first three sessions. The 100 / 1 / 264 model configuration stayed fixed. An initial 160 ms packet followed by 1 s packets aligned deliveries with the observed 8.16 s first output boundary. Order rotated across recordings and every method got a fresh native stream per recording.
+
+| Delivery | Calls in 9 min | Wall RTF | CPU s / audio s | Serial p95 |
+|---|---:|---:|---:|---:|
+| 80 ms | 6,750 | 0.0837 | 0.3308 | 8.399 s |
+| 640 ms | 846 | 0.0838 | 0.3315 | 8.729 s |
+| Aligned 1 s | 543 | 0.0837 | 0.3312 | 8.401 s |
+
+All 432,024 raw scores per schedule matched exactly. Both threshold timelines were identical on all three recordings. DER was 26.00%, solo coverage 81.05%, and 0.64% of assigned solo speech was wrong. Fewer calls did not yield a measurable reduction in model compute here. The 640 ms schedule increased simulated delay.

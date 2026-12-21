@@ -1,6 +1,6 @@
 # Local Android diarization experiment
 
-This directory is isolated from the phone app. It contains an original JNI adapter, Kotlin caller, fixture generator and reproducible CI scripts. The probe emits anonymous frame scores. It opens no microphone, assigns no names and transcribes no words. It does not install an APK.
+The standalone test harness is separate from the phone app. The app compiles the two Kotlin files in `src/` and checks for an optional native library at runtime. It contains an original JNI adapter, Kotlin caller, fixture generator and reproducible CI scripts. The probe emits anonymous frame scores. It opens no microphone, assigns no names and transcribes no words. It does not install an APK.
 
 ## Build and run
 

@@ -26,3 +26,20 @@ class MobileStrideTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 adts("input.wav", target)
             encode.assert_not_called()
+
+    def test_encoder_isolates_shared_libraries_and_sanitizes_failures(self):
+        from pathlib import Path
+        from unittest.mock import Mock, patch
+        from speech.archive_smoke import adts
+        target = Path("/tmp/secret output.aac")
+        with (patch.dict("os.environ", {"LD_LIBRARY_PATH": "/custom/runtime"}),
+              patch.object(Path, "exists", return_value=False),
+              patch("speech.archive_smoke.run") as encode):
+            encode.return_value = Mock(returncode=1, stderr=(
+                b"missing symbol in /custom/lib.so\n/tmp/secret output.aac\x1b"))
+            with self.assertRaisesRegex(RuntimeError, "missing symbol") as error:
+                adts("in.wav", target)
+            self.assertNotIn("LD_LIBRARY_PATH", encode.call_args.kwargs["env"])
+            self.assertNotIn("secret", str(error.exception))
+            self.assertNotIn("custom", str(error.exception))
+            self.assertNotIn("\n", str(error.exception))

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
+import re
 from subprocess import run
 import sys
 import tempfile
@@ -15,11 +17,20 @@ from .smoke import SCRIPT, synthesize
 def adts(pcm, aac):
     if aac.exists():
         raise FileExistsError("Refusing to reuse a previous AAC test output")
+    # The Linux diarizer may require its bundled shared objects. System FFmpeg
+    # must load its own codec libraries, even when called from that process.
+    env = os.environ.copy()
+    env.pop("LD_LIBRARY_PATH", None)
     completed = run(["ffmpeg", "-nostdin", "-n", "-v", "error", "-i", str(pcm),
                      "-ar", "24000", "-ac", "1", "-b:a", "48k",
-                     "-c:a", "aac", "-f", "adts", str(aac)], check=True, stderr=-1)
-    if completed.stderr.strip() or not aac.is_file():
-        raise RuntimeError("AAC fixture encoder failed")
+                     "-c:a", "aac", "-f", "adts", str(aac)], env=env, stderr=-1)
+    if completed.returncode or completed.stderr.strip() or not aac.is_file():
+        message = completed.stderr.decode("utf-8", errors="replace")
+        for path in (pcm, aac):
+            message = message.replace(str(path), "<fixture>")
+        message = re.sub(r"/[^\s]+", "<path>", message)
+        message = " ".join(re.sub(r"[^ -~]+", " ", message).split())
+        raise RuntimeError(f"AAC fixture encoder failed ({completed.returncode}) {message[:512]}")
     data = aac.read_bytes()
     frames = pos = 0
     while pos < len(data):

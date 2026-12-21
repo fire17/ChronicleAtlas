@@ -55,6 +55,12 @@ jobs:
             fi
             if [[ "$module" == "speech.app_trial" ]]; then
               command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+              # Diagnose accidental interposition from the native runtime before
+              # the public fixture encoder launches in its clean environment.
+              if ! LD_LIBRARY_PATH="$(dirname "$abi")" ffmpeg -version >/dev/null 2>&1; then
+                echo 'Bundled native libraries are incompatible with system FFmpeg'
+              fi
+              env -u LD_LIBRARY_PATH ffmpeg -version | sed -n '1p'
             fi
             LD_LIBRARY_PATH="$(dirname "$abi")" python -m "$module" --library "$abi" --allow-download | tee -a "$GITHUB_STEP_SUMMARY"
           fi
