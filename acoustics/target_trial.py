@@ -86,11 +86,35 @@ def trial(voices,worker,encoders):
         # Score channel order on the test region, never on the easier full window.
         refs=np.stack([x[a:b],y[a:b]])
         order,corr=consistency(refs,split.a[:,a:b])
-        for lane,keep in [("base",True),("local",region.accepted)]:
-            if not keep: continue
+        # Independent score on the target alone, never the surrounding context.
+        # For the small controls the target can be just 400 ms. Keep an explicit
+        # count for unsupported inputs. No padding with adjacent voices.
+        local=[]
+        if region.accepted:
+            t=time.perf_counter()
+            for e in encoders:
+                try:
+                    v=np.stack([np.stack([vec(e,s[a:b]) for s in z]) for z in (split.a,split.b)])
+                except ValueError:
+                    break
+                local.append(v)
+            score["crop_ms"]+=int((time.perf_counter()-t)*1000)
+        tests=[("base",labels,without)]
+        if region.accepted:
+            tests.append(("local",labels,without))
+            if len(local)==len(views):
+                score["encoded_local"]+=1
+                for strategy,level,gap in [("inside",.43,.105),("guard",.32,.06)]:
+                    agree=assign(roster,local,minimum=level,margin=gap)
+                    smaller=assign([p[[0,2]] for p in roster],local,minimum=level,margin=gap)
+                    confirmed=[k if k==j else -1 for k,j in zip(labels,agree)]
+                    reduced=[k if k==j else -1 for k,j in zip(without,smaller)]
+                    tests.append((strategy,confirmed,reduced))
+        for lane,labels,without in tests:
             if case in ("single","gap","alternating"):
                 # Neither side should be treated as a simultaneous pair.
                 score[lane+"_pair_on_control"]+=int(min(labels)>=0)
+                score[lane+"_single_on_control"]+=int(max(labels)>=0)
             if case in ("single","gap"):
                 score[lane+"_absent_claim"]+=int(1 in labels)
                 continue
