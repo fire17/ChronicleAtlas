@@ -49,7 +49,7 @@ class RestoreTests(unittest.TestCase):
         (self.folder / "dangling.aac").write_bytes(b"incomplete")
         stats = restore(self.folder, self.output, expected_duration_ms=128)
         self.assertEqual(stats, dict(segments=2, durationMs=128,
-                                     bytes=len(self.one + self.two), unreferencedAacFiles=1))
+                                     bytes=len(self.one + self.two), unreferencedAacFiles=1, hasEndReceipt=False))
         with source(self.output) as (stream, timeline):
             self.assertEqual(stream.read(10_000), self.one + self.two)
             self.assertEqual(timeline.cuts, [85])
@@ -59,6 +59,27 @@ class RestoreTests(unittest.TestCase):
             self.assertEqual(len(evidence["wall_spans"]), 2)
         with ZipFile(self.output) as archive:
             self.assertIsNone(archive.testzip())
+
+    def test_end_receipt_binds_timeline_and_detects_missing_tail(self):
+        digest = hashlib.sha256()
+        for index, frames, stamp, data in [(0, 2, 1_700_000_000_000, self.one),
+                                           (2, 1, 1_700_000_420_000, self.two)]:
+            line = f"{index}\t{frames}\t{stamp}\t{len(data)}\t{hashlib.sha256(data).hexdigest()}\n"
+            digest.update(line.encode())
+        end = ("chronicle.backup.end.v1\n00000000-0000-4000-b000-000000000001\n2\n3\n128\n"
+               f"{len(self.one + self.two)}\n{digest.hexdigest()}\n").encode()
+        marker = self.folder / "session.complete.txt"
+        marker.write_bytes(end[:13])
+        self.assertFalse(restore(self.folder, self.output)["hasEndReceipt"])
+        self.output.unlink()
+        (self.folder / "session.complete (1).txt").write_bytes(end)
+        self.assertTrue(restore(self.folder, self.output)["hasEndReceipt"])
+        self.output.unlink()
+        old = self.second.read_text()
+        self.second.write_text(json.dumps(dict(json.loads(old), startedAt=1_700_000_440_000)))
+        self.reject()
+        self.second.unlink()
+        self.reject()
 
     def test_duplicate_provider_names_must_agree(self):
         duplicate = self.segment("retry (1)", self.one, 0, 2, 1_700_000_000_123)

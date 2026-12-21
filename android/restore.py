@@ -32,12 +32,13 @@ def millis(frames):
     return frames * FRAME_SAMPLES * 1000 // SAMPLE_RATE
 
 
-def bounded_file(path, limit):
+def bounded_file(path, limit, *, allow_empty=False):
     require(not path.is_symlink() and path.is_file(), "Expected a regular local file")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with os.fdopen(os.open(path, flags), "rb") as handle:
         info = os.fstat(handle.fileno())
-        require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= limit, "Invalid file size")
+        require(stat.S_ISREG(info.st_mode) and (allow_empty or info.st_size > 0) and
+                info.st_size <= limit, "Invalid file size")
         return handle.read(limit + 1)
 
 
@@ -94,6 +95,17 @@ def audio_bytes(folder, item):
     return data
 
 
+def end_receipt(session, unique, frames, size):
+    digest = hashlib.sha256()
+    for key in sorted(unique):
+        item = unique[key]
+        fields = ("startFrame", "frames", "startedAt", "bytes", "sha256")
+        line = "\t".join(str(item[field]) for field in fields) + "\n"
+        digest.update(line.encode("ascii"))
+    return (f"chronicle.backup.end.v1\n{session}\n{len(unique)}\n{frames}\n"
+            f"{millis(frames)}\n{size}\n{digest.hexdigest()}\n").encode("ascii")
+
+
 def restore(folder: Path, output: Path, expected_duration_ms=None):
     """Validate every receipt in one session folder and publish a new timeline ZIP."""
     require(folder.is_dir() and not folder.is_symlink(), "Expected one local session folder")
@@ -101,8 +113,13 @@ def restore(folder: Path, output: Path, expected_duration_ms=None):
             "Choose a new .zip output file")
     unique = {}
     used = set()
+    markers = []
     session = None
     for path in folder.iterdir():
+        if re.fullmatch(r"session\.complete(?: \([0-9]{1,6}\))?\.txt", path.name):
+            require(len(markers) < 32, "Too many end receipts")
+            markers.append(bounded_file(path, 8192, allow_empty=True))
+            continue
         if path.suffix.lower() != ".json":
             continue
         item = read_receipt(path)
@@ -126,6 +143,9 @@ def restore(folder: Path, output: Path, expected_duration_ms=None):
         count += item["frames"]
         size += item["bytes"]
     duration = millis(count)
+    end = end_receipt(session, unique, count, size)
+    require(all(end.startswith(marker) for marker in markers), "End receipt does not match this timeline")
+    complete = end in markers
     require(expected_duration_ms is None or expected_duration_ms == duration,
             "Duration differs from the expected recording")
     manifest = json.dumps(dict(schema="chronicle.timeline.v1", sessionId=session,
@@ -154,7 +174,8 @@ def restore(folder: Path, output: Path, expected_duration_ms=None):
         os.link(name, output)
     finally:
         os.unlink(name)
-    return dict(segments=len(parts), bytes=size, durationMs=duration, unreferencedAacFiles=unused)
+    return dict(segments=len(parts), bytes=size, durationMs=duration,
+                unreferencedAacFiles=unused, hasEndReceipt=complete)
 
 
 def main():
@@ -171,7 +192,7 @@ def main():
     except (OSError, ValueError, BadZipFile):
         print("Cannot read source or create a verified ZIP in this destination.", file=sys.stderr)
         return 1
-    if args.expected_duration_ms is None:
+    if args.expected_duration_ms is None and not result["hasEndReceipt"]:
         print("Verified contiguous prefix only. Receipts cannot reveal a missing final segment.",
               file=sys.stderr)
     print(json.dumps(result))

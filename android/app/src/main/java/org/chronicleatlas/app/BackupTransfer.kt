@@ -209,6 +209,27 @@ internal class BackupTransfer(
             guarded(item) { queue.finish(item,null) }
             return
         }
+        if (item.completionCount != null) {
+            val count = item.completionCount
+            val destinationFolder = queue.folder(item.session)
+            if (metadata.optString("status") != "completed" || metadata.optInt("segments") != count ||
+                metadata.optInt("sealedDigests") != count || !queue.allVerified(item.session,count) ||
+                destinationFolder == null) {
+                guarded(item) { queue.finish(item,null) }
+                return
+            }
+            val receipt = try {
+                BackupEnd.fromArchive(folder,metadata) { if (!valid(item)) throw ObsoleteCopy() }
+            } catch (_: IllegalStateException) {
+                guarded(item) { queue.finish(item,null) }
+                return
+            }
+            val end = publish(item,destinationFolder,item.receipt,BackupEnd.NAME,"text/plain",receipt,false)
+            val name = provider(item) { destination.displayName(end,it) }
+            if (!destination.allowed()) throw SecurityException()
+            guarded(item) { queue.finish(item,if (BackupEnd.filename.matches(name)) 0L else null) }
+            return
+        }
         val source = File(folder, item.name)
         require(source.parentFile == folder && source.extension == "aac")
         val index = File(folder, "audio.sha256")

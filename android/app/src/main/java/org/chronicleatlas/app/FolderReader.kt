@@ -124,6 +124,7 @@ internal object FolderReader {
             ensureRestore(documents.put(name,id) == null)
         }
         val collected = ArrayList<Receipt>()
+        val markers = mutableListOf<ByteArray>()
         val fingerprint = AudioIntegrity.digest()
         var audioFiles = 0
         for ((name,id) in documents) {
@@ -132,6 +133,13 @@ internal object FolderReader {
             fingerprint.update(0.toByte())
             if (name.endsWith(".aac",ignoreCase=true)) {
                 audioFiles++
+                continue
+            }
+            if (BackupEnd.filename.matches(name)) {
+                ensureRestore(markers.size < 32)
+                val bytes = folder.read(id,::receipt)
+                fingerprint.update(AudioIntegrity.digest().digest(bytes))
+                markers.add(bytes)
                 continue
             }
             if (!name.endsWith(".json",ignoreCase=true)) continue
@@ -145,6 +153,7 @@ internal object FolderReader {
         ensureRestore(collected.isNotEmpty())
         collected.sortBy { it.piece.start }
         val session = collected.first().session
+        val endReceipt = BackupEnd(session)
         val referenced = HashSet<String>()
         var previous: Receipt? = null
         var frames = 0L
@@ -162,16 +171,25 @@ internal object FolderReader {
                 continue
             }
             ensureRestore(piece.start == frames && referenced.add(item.name))
+            endReceipt.append(piece,item.sha256)
             frames += piece.frames
             bytes += piece.bytes
             end = piece.wall+Adts.ms(frames)-Adts.ms(piece.start)
             count++
             previous = item
         }
+        val expectedEnd = endReceipt.encode()
+        var complete = false
+        for (marker in markers) {
+            // A provider can retain a short write followed by a suffixed retry. Never let a
+            // conflicting full receipt or changed timeline be mistaken for a clean stop.
+            if (marker.contentEquals(expectedEnd)) complete = true
+            else ensureRestore(marker.size < expectedEnd.size && marker.indices.all { marker[it] == expectedEnd[it] })
+        }
         val digest = fingerprint.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
         val plan = RestorePreview(session,bytes,count,collected.first().piece.wall,end,Adts.ms(frames),
             digest,0,sourceType="folder",unreferencedAudio=audioFiles-referenced.size,
-            duplicateReceipts=collected.size-count)
+            duplicateReceipts=collected.size-count,hasEndReceipt=complete)
         if (expected == null) return plan
         ensureRestore(expected == plan,"changed")
         var next = 0L

@@ -66,6 +66,7 @@ internal object RestoreArchive {
                 .put("durationMs",preview.durationMs).put("segments",segments).put("bytes",written)
                 .put("sealedDigests",segments).put("status","completed").put("recovered",false)
                 .put("stopReason","completed")
+            if (preview.sourceType == "folder") row.put("hasEndReceipt",preview.hasEndReceipt)
             Archive.write(stage,row)
             ensureRestore(Archive.read(stage)?.optString("sourceSessionId") == preview.sourceSessionId,"storage")
             ensureRestore(!Archive.duplicate(context,preview.sourceSessionId),"duplicate")

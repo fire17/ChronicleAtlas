@@ -68,7 +68,8 @@ internal object AudioBackup {
             !DocumentTree(ctx,config.tree).allowed() -> "permission_lost"
             problem == "capture_space" -> "unavailable"
             problem != null -> problem
-            scanning == config.generation || counts.getLong("pending") > 0L -> "copying"
+            scanning == config.generation || counts.getLong("pending") > 0L ||
+                counts.getLong("pendingCompletions") > 0L -> "copying"
             else -> "ready"
         }
         if (state == "unavailable" && problem == "capture_space") counts.put("reason",problem)
@@ -198,6 +199,30 @@ internal object AudioBackup {
         }
     }
 
+    private fun registerEnd(ctx: Context, cfg: BackupGrant, store: BackupQueue, row: JSONObject) {
+        val id = row.getString("id")
+        val count = row.optInt("segments")
+        if (row.optString("status") != "completed" || count == 0 ||
+            count != row.optInt("sealedDigests") || !cfg.includes(row) || !store.indexed(id,count)) return
+        BackupGate.exclusive {
+            if (active(ctx,cfg) && Archive.dir(ctx,id).isDirectory) store.complete(id,count)
+        }
+    }
+
+    /** Queue only after a clean stop. Incomplete or recovered recordings remain explicit prefixes. */
+    fun onComplete(ctx: Context, row: JSONObject) {
+        val cfg = grant(ctx) ?: return
+        if (!cfg.includes(row)) return
+        val app = ctx.applicationContext
+        io.execute {
+            runCatching {
+                registerEnd(app,cfg,db(app),row)
+                if (active(app,cfg)) enqueue(app)
+                changed(false)
+            }.onFailure { issue(app,cfg,"unavailable") }
+        }
+    }
+
     @Synchronized
     fun onStartup(ctx: Context, force: Boolean = false) {
         val cfg = grant(ctx) ?: return purgeDetached(ctx)
@@ -217,7 +242,10 @@ internal object AudioBackup {
                     val id = row.getString("id")
                     if (id != Capture.id && Archive.expired(row)) continue
                     if (row.optString("status") in setOf("completed","interrupted") &&
-                        store.indexed(id,row.optInt("segments"))) continue
+                        store.indexed(id,row.optInt("segments"))) {
+                        registerEnd(ctx,cfg,store,row)
+                        continue
+                    }
                     val folder = Archive.dir(ctx,id)
                     val entries = Segment.entries(folder)
                     val snapshot = Archive.read(folder) ?: continue
@@ -240,6 +268,7 @@ internal object AudioBackup {
                         }
                         changed(false)
                     }
+                    registerEnd(ctx,cfg,store,snapshot)
                 }
                 if (active(ctx,cfg)) {
                     lastScan = cfg.generation
@@ -277,7 +306,7 @@ internal object AudioBackup {
         val transfer = BackupTransfer(ctx,store,target) { active(ctx,cfg) && !stopped() }
         return try {
             while (!stopped() && active(ctx,cfg) && SystemClock.elapsedRealtime() < deadline) {
-                val item = store.next(Capture.id) ?: break
+                val item = store.next(Capture.id) ?: store.nextCompletion() ?: break
                 try { transfer.copy(item) } catch (_: ObsoleteCopy) {
                     if (!Archive.dir(ctx,item.session).isDirectory && active(ctx,cfg)) forget(ctx,item.session)
                     continue
@@ -286,7 +315,7 @@ internal object AudioBackup {
             }
             if (!stopped() && active(ctx,cfg)) {
                 issue(ctx,cfg,null)
-                if (store.next() != null) enqueue(ctx)
+                if (store.next() != null || store.nextCompletion() != null) enqueue(ctx)
             }
             true
         } catch (ex: Exception) {

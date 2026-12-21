@@ -44,7 +44,7 @@ class BackupTest {
         }
         override fun create(parent: String, name: String, type: String, lease: BackupLease): String {
             val key = names.size.toString()
-            names[key] = "provider-$key-$name"
+            names[key] = if (name == BackupEnd.NAME) name else "provider-$key-$name"
             return key
         }
         override fun displayName(doc: String, lease: BackupLease) = names.getValue(doc)
@@ -128,6 +128,49 @@ class BackupTest {
         for (field in listOf("verified","verifiedBytes","pending","skipped","lastVerifiedAt"))
             assertEquals(0L,store.summary().getLong(field))
         assertEquals(4,target.files.size)
+    }
+
+    @Test fun endReceiptWaitsForEverySegmentAndResumesTheSameReadback() {
+        store.insert(items,2)
+        repeat(2) { store.complete(id,2) }
+        assertEquals(1,store.summary().getInt("pendingCompletions"))
+        assertNull(store.nextCompletion())
+        copy()
+        assertNull(store.nextCompletion())
+        copy()
+        val transfer = BackupTransfer(ctx,store,target) { enabled }
+        target.onRead = { if (it == "4") throw IOException() }
+        assertTrue(runCatching { transfer.copy(checkNotNull(store.nextCompletion())) }
+            .exceptionOrNull() is IOException)
+        assertEquals(0,store.summary().getInt("completedSessions"))
+        assertEquals(2,store.summary().getInt("verified"))
+        store.close()
+        store = BackupQueue(ctx,dbName)
+        val pending = checkNotNull(store.nextCompletion())
+        assertEquals("4",pending.receipt)
+        target.onRead = {}
+        BackupTransfer(ctx,store,target) { enabled }.copy(pending)
+        assertNull(store.nextCompletion())
+        assertEquals(5,target.files.size)
+        val text = target.files.getValue("4").toString(Charsets.US_ASCII)
+        assertTrue(text.startsWith("chronicle.backup.end.v1\n$id\n2\n2\n85\n192\n"))
+        assertEquals(0,store.summary().getInt("pendingCompletions"))
+        assertEquals(1,store.summary().getInt("completedSessions"))
+        store.remove(id)
+        assertEquals(0,store.summary().getInt("completedSessions"))
+        assertEquals(5,target.files.size)
+    }
+
+    @Test fun aSkippedSegmentCannotProduceAnEndReceipt() {
+        store.insert(items,2)
+        copy()
+        store.finish(checkNotNull(store.next()),null)
+        store.complete(id,2)
+        BackupTransfer(ctx,store,target) { enabled }.copy(checkNotNull(store.nextCompletion()))
+        assertEquals(2,target.files.size)
+        assertNull(store.nextCompletion())
+        assertEquals(0,store.summary().getInt("completedSessions"))
+        assertEquals(0,store.summary().getInt("pendingCompletions"))
     }
 
     @Test fun lostReadAcknowledgementSurvivesReopenWithoutRewritingAudio() {

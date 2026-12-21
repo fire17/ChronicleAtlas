@@ -119,11 +119,12 @@ class FolderBackupTest {
         return checkNotNull(resolver.openInputStream(doc)).use { it.readBytes() }
     }
 
-    private fun verified(count: Int) {
+    private fun verified(count: Int, ended: Int = 0) {
         until("verified-$count",60) {
             val status = AudioBackup.status(context)
             status.getString("state") == "ready" && status.getInt("verified") == count &&
                 status.getLong("verifiedBytes") == count.toLong() * packet.size &&
+                status.getInt("completedSessions") == ended && status.getInt("pendingCompletions") == 0 &&
                 status.getInt("pending") == 0 && status.getInt("skipped") == 0 &&
                 status.getLong("pendingBytes") == 0L && status.getInt("pendingUnknown") == 0
         }
@@ -157,7 +158,7 @@ class FolderBackupTest {
             live.finish()
             Capture.reset()
             val future = fixture()
-            verified(3)
+            verified(3,2)
             val parent = children(root).single()
             check(parent.second == "ChronicleAtlas-v1")
             val groups = children(parent.first)
@@ -166,7 +167,11 @@ class FolderBackupTest {
             for ((group,session) in groups) {
                 val entries = children(group)
                 val expected = if (session == live.id) 2 else 1
-                assertEquals(2*expected,entries.size)
+                assertEquals(2*expected+1,entries.size)
+                val end = entries.single { it.second == BackupEnd.NAME }
+                val folder = Archive.dir(context,session)
+                val metadata = checkNotNull(Archive.read(folder))
+                assertArrayEquals(BackupEnd.fromArchive(folder,metadata) {},contents(end.first))
                 val receipts = entries.filter { it.second.endsWith(".json") }
                 assertEquals(expected,receipts.size)
                 for ((doc,_) in receipts) {
@@ -178,8 +183,8 @@ class FolderBackupTest {
                 }
             }
             Archive.delete(context,live.id)
-            verified(1)
-            assertEquals(4,children(groups.single { it.second == live.id }.first).size)
+            verified(1,1)
+            assertEquals(5,children(groups.single { it.second == live.id }.first).size)
             if (InstrumentationRegistry.getArguments().getString("phase") == "stage") {
                 stageMissedSeal()
                 staged = true
@@ -225,7 +230,7 @@ class FolderBackupTest {
         for (id in created) if (Archive.dir(context,id).exists()) Archive.delete(context,id)
     }
 
-    private fun restoreDeletedFromFolder(host: MainActivity, group: Pair<String,String>) {
+    private fun restoreDeletedFromFolder(host: MainActivity, group: Pair<String,String>, complete: Boolean) {
         val (document,source) = group
         check(document == "$root/ChronicleAtlas-v1/$source" && UUID.fromString(source).toString() == source)
         check(!Archive.duplicate(context,source) && resolver.persistedUriPermissions.isEmpty())
@@ -260,31 +265,37 @@ class FolderBackupTest {
             wait("preview")
             val plan = TimelineRestore.status(context)
             assertEquals("folder",plan.getString("sourceType"))
-            assertEquals(2,plan.getInt("totalSegments"))
+            assertEquals(if (complete) 2 else 1,plan.getInt("totalSegments"))
+            assertEquals(complete,plan.getBoolean("hasEndReceipt"))
             assertEquals(0,plan.getInt("unreferencedAudio"))
             assertEquals(0,plan.getInt("duplicateReceipts"))
             check(!Archive.duplicate(context,source))
             val token = plan.getString("previewId")
-            assertEquals("consent",call("confirmRestore","previewId" to token,"consent" to true,
-                "retentionDays" to 1).getString("errorCode"))
-            check(call("confirmRestore","previewId" to token,"consent" to true,
-                "retentionDays" to 1,"acceptPartial" to true).getBoolean("ok"))
+            val initial = call("confirmRestore","previewId" to token,"consent" to true,"retentionDays" to 1)
+            if (complete) check(initial.getBoolean("ok")) else {
+                assertEquals("consent",initial.getString("errorCode"))
+                check(call("confirmRestore","previewId" to token,"consent" to true,
+                    "retentionDays" to 1,"acceptPartial" to true).getBoolean("ok"))
+            }
             wait("completed")
             val session = TimelineRestore.status(context).getString("id")
             assertNotEquals(source,session)
             created.add(session)
             val metadata = checkNotNull(Archive.read(Archive.dir(context,session)))
             assertEquals("folder",metadata.getString("sourceType"))
+            assertEquals(complete,metadata.getBoolean("hasEndReceipt"))
             assertEquals(source,metadata.getString("sourceSessionId"))
             assertEquals("verified",AudioIntegrity.audit(context,session).getString("state"))
             val restored = Archive.segments(context,session)
-            assertEquals(listOf(1_750_000_000_000L,1_750_000_100_000L),restored.map { it.startedAt })
+            val clocks = if (complete) listOf(1_750_000_000_000L,1_750_000_100_000L)
+                else listOf(1_750_000_000_000L)
+            assertEquals(clocks,restored.map { it.startedAt })
             for (segment in restored) assertArrayEquals(packet,segment.audio())
             assertTrue(resolver.persistedUriPermissions.isEmpty())
             assertEquals(0,Integration.db(context).pending())
             assertFalse(BackupGrant("test","tree",null,true).includes(metadata))
             call("dismissRestore")
-            report("restored")
+            report(if (complete) "restored-complete" else "restored-prefix")
         } finally {
             instrumentation.removeMonitor(monitor)
         }
@@ -310,9 +321,9 @@ class FolderBackupTest {
         }
         val screen = openTestScreen()
         try {
-            verified(2)
+            verified(2,1)
             screen.recreate()
-            verified(2)
+            verified(2,1)
             val parent = children(root).single()
             check(parent.second == "ChronicleAtlas-v1")
             val sessions = children(parent.first)
@@ -320,7 +331,7 @@ class FolderBackupTest {
             check(sessions.size == 3)
             check(sessions.count { it.second in created } == 2)
             val sizes = sessions.map { children(it.first).size }.sorted()
-            assertEquals(listOf(2,2,4),sizes)
+            assertEquals(listOf(2,3,5),sizes)
             val recovered = Archive.list(context)
             check((0 until recovered.length()).count {
                 recovered.getJSONObject(it).optBoolean("recovered")
@@ -330,7 +341,12 @@ class FolderBackupTest {
             detach()
             lateinit var host: MainActivity
             screen.onActivity { host = it }
-            restoreDeletedFromFolder(host,deleted)
+            restoreDeletedFromFolder(host,deleted,complete=true)
+            val interrupted = (0 until recovered.length()).map { recovered.getJSONObject(it) }
+                .single { it.optBoolean("recovered") }.getString("id")
+            val prefix = sessions.single { it.second == interrupted }
+            Archive.delete(context,interrupted)
+            restoreDeletedFromFolder(host,prefix,complete=false)
             report("passed")
         } finally {
             cleanup()

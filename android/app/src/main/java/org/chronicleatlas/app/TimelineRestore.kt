@@ -88,6 +88,7 @@ internal object TimelineRestore {
             .put("id",id).put("errorCode",error).apply {
                 preview?.let {
                     put("previewId",token).put("retentionDays",days ?: Archive.days(context))
+                    if (folder) put("hasEndReceipt",it.hasEndReceipt)
                     put("unreferencedAudio",it.unreferencedAudio).put("duplicateReceipts",it.duplicateReceipts)
                     put("startedAt",it.startedAt).put("endedAt",it.endedAt).put("durationMs",it.durationMs)
                     put("totalSegments",it.segments).put("totalBytes",it.bytes)
@@ -156,7 +157,7 @@ internal object TimelineRestore {
                     if (permissionPending || Capture.status != "idle") return rejected("recording")
                     if (view.state != "preview" || request.opt("previewId") != task.token)
                         return rejected("changed")
-                    if (task.folder && request.opt("acceptPartial") != true) return rejected("consent")
+                    if (task.folder && !plan.hasEndReceipt && request.opt("acceptPartial") != true) return rejected("consent")
                     if (available < plan.requiredBytes) return rejected("storage")
                     view = view.copy(state="restoring",days=days)
                     worker.execute { run(ctx,task,plan,days) }

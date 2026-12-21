@@ -77,6 +77,24 @@ class FolderReaderTest {
         assertTrue(runCatching { FolderReader.extract(folder,preview,{}) { _,_ -> } }.isFailure)
     }
 
+    @Test fun aCompleteReceiptBindsTheLastSegmentAndBothWallTimes() {
+        val tree = Tree().apply { segment(0); segment(1) }
+        val expected = BackupEnd(source)
+        expected.append(RestorePiece(0,1,wall,packet.size),sha)
+        expected.append(RestorePiece(1,1,wall+65_000,packet.size),sha)
+        val receipt = expected.encode()
+        assertFalse(FolderReader.preview(tree).hasEndReceipt)
+        tree.files[BackupEnd.NAME] = receipt.copyOf(8)
+        assertFalse(FolderReader.preview(tree).hasEndReceipt)
+        tree.files["session.complete (1).txt"] = receipt
+        assertTrue(FolderReader.preview(tree).hasEndReceipt)
+        tree.rewrite { JSONObject(it).put("startedAt",wall+100).toString() }
+        assertTrue(runCatching { FolderReader.preview(tree) }.isFailure)
+        tree.segment(0)
+        tree.files.keys.removeAll { it.startsWith("0000000000000001_") }
+        assertTrue(runCatching { FolderReader.preview(tree) }.isFailure)
+    }
+
     @Test fun missingMiddleUnsafeNameMixedSessionAndConflictsFailClosed() {
         fun invalid(block: Tree.() -> Unit) {
             val folder = Tree().apply { segment(0); block() }

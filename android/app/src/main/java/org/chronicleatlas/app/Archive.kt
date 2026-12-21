@@ -306,6 +306,8 @@ internal class Journal(private val context: Context, private val json: JSONObjec
         if (frames > 0L) {
             input.snapshot(checkpointOnly=false)?.let { json.put("inputSignal",it) }
             Archive.write(folder, json.put("status", "completed").put("stopReason", "completed"))
+            runCatching { AudioBackup.onComplete(context,json) }
+                .onFailure { Capture.error("Audio saved. Retry folder backup in settings.") }
         } else folder.deleteRecursively()
     }
 

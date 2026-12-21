@@ -7,12 +7,13 @@ import org.json.JSONObject
 
 internal data class BackupItem(
     val session: String, val start: Long, val ordinal: Int, val name: String,
-    val audio: String? = null, val receipt: String? = null, val expectedBytes: Long = 0
+    val audio: String? = null, val receipt: String? = null, val expectedBytes: Long = 0,
+    val completionCount: Int? = null
 )
 
 /** Independent, app-private queue. No recording bytes or transcripts enter SQLite. */
 internal class BackupQueue(context: Context, name: String? = "audio-backup-v1.db") :
-    SQLiteOpenHelper(context.applicationContext, name, null, 2) {
+    SQLiteOpenHelper(context.applicationContext, name, null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE folders(alias TEXT PRIMARY KEY, uri TEXT NOT NULL)")
         db.execSQL("""CREATE TABLE jobs(
@@ -27,10 +28,16 @@ internal class BackupQueue(context: Context, name: String? = "audio-backup-v1.db
             checked INTEGER, pending_bytes INTEGER, missing_sizes INTEGER)""")
         db.execSQL("INSERT INTO summary VALUES(0,0,0,0,0,0,0)")
         triggers(db)
+        completions(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion == 1 && newVersion == 2)
+        check(oldVersion in 1..2 && newVersion == 3)
+        if (oldVersion == 1) upgradeFromOne(db)
+        completions(db)
+    }
+
+    private fun upgradeFromOne(db: SQLiteDatabase) {
         // Preserve partial provider handles, acknowledgements and counters. The next scan can
         // populate sizes for pending jobs. Reporting an incomplete total would be misleading.
         for (trigger in listOf("queued","finalized","forgotten"))
@@ -41,6 +48,24 @@ internal class BackupQueue(context: Context, name: String? = "audio-backup-v1.db
         db.execSQL("UPDATE summary SET missing_sizes=pending")
         db.execSQL("UPDATE jobs SET audio=NULL,receipt=NULL WHERE state!=0")
         triggers(db)
+    }
+
+    private fun completions(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE summary ADD COLUMN ending INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE summary ADD COLUMN ended INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("""CREATE TABLE completions(session TEXT PRIMARY KEY, expected INTEGER NOT NULL,
+            receipt TEXT, state INTEGER NOT NULL DEFAULT 0)""")
+        db.execSQL("CREATE INDEX next_end ON completions(state,session)")
+        db.execSQL("""CREATE TRIGGER end_queued AFTER INSERT ON completions BEGIN
+            UPDATE summary SET ending=ending+1;
+            END""")
+        db.execSQL("""CREATE TRIGGER end_written AFTER UPDATE OF state ON completions
+            WHEN old.state=0 AND new.state!=0 BEGIN
+            UPDATE summary SET ending=ending-1,ended=ended+(new.state=1);
+            END""")
+        db.execSQL("""CREATE TRIGGER end_forgotten AFTER DELETE ON completions BEGIN
+            UPDATE summary SET ending=ending-(old.state=0),ended=ended-(old.state=1);
+            END""")
     }
 
     private fun triggers(db: SQLiteDatabase) {
@@ -68,14 +93,16 @@ internal class BackupQueue(context: Context, name: String? = "audio-backup-v1.db
 
     fun clear() {
         transaction { db ->
+            db.delete("completions", null, null)
             db.delete("jobs", null, null)
             db.delete("folders", null, null)
             db.execSQL("""UPDATE summary SET pending=0,verified=0,skipped=0,bytes=0,checked=0,
-                pending_bytes=0,missing_sizes=0""")
+                pending_bytes=0,missing_sizes=0,ending=0,ended=0""")
         }
     }
     fun remove(session: String) {
         transaction { db ->
+            db.delete("completions", "session=?", arrayOf(session))
             db.delete("jobs", "session=?", arrayOf(session))
             db.delete("folders", "alias=?", arrayOf(session))
             db.execSQL("UPDATE summary SET checked=coalesce((SELECT max(checked) FROM jobs),0)")
@@ -118,13 +145,43 @@ internal class BackupQueue(context: Context, name: String? = "audio-backup-v1.db
     fun folder(alias: String, uri: String) {
         writableDatabase.execSQL("INSERT OR REPLACE INTO folders VALUES(?,?)",arrayOf(alias,uri))
     }
+    fun complete(session: String, segments: Int) {
+        require(segments > 0)
+        writableDatabase.execSQL("INSERT OR IGNORE INTO completions(session,expected) VALUES(?,?)",
+            arrayOf<Any>(session,segments))
+    }
+
+    fun allVerified(session: String, expected: Int): Boolean =
+        readableDatabase.rawQuery("SELECT count(*) FROM jobs WHERE session=? AND state=1",
+            arrayOf(session)).use { it.moveToFirst() && it.getInt(0) == expected }
+
+    /** Only consider final receipts after queued audio has been drained. */
+    fun nextCompletion(): BackupItem? = readableDatabase.rawQuery(
+        """SELECT session,expected,receipt FROM completions WHERE state=0 AND
+            NOT EXISTS(SELECT 1 FROM jobs WHERE state=0 AND session=completions.session)
+            ORDER BY session LIMIT 1""",null).use {
+        if (it.moveToFirst()) BackupItem(it.getString(0),0L,0,BackupEnd.NAME,
+            receipt=it.getString(2),completionCount=it.getInt(1)) else null
+    }
+
     fun attach(item: BackupItem, audio: Boolean, uri: String) {
+        if (item.completionCount != null) {
+            check(!audio)
+            writableDatabase.execSQL("UPDATE completions SET receipt=? WHERE session=? AND state=0",
+                arrayOf<Any>(uri,item.session))
+            return
+        }
         val field = if (audio) "audio" else "receipt"
         writableDatabase.execSQL("UPDATE jobs SET $field=? WHERE session=? AND start=? AND state=0",
             arrayOf<Any>(uri,item.session,item.start))
     }
     fun finish(item: BackupItem, verifiedBytes: Long?) {
         val state = if (verifiedBytes == null) 2 else 1
+        if (item.completionCount != null) {
+            writableDatabase.execSQL("UPDATE completions SET state=?,receipt=NULL WHERE session=? AND state=0",
+                arrayOf<Any>(state,item.session))
+            return
+        }
         val checked = if (verifiedBytes == null) 0L else System.currentTimeMillis()
         // Acknowledged and skipped items never need the remote document URI again.
         writableDatabase.execSQL("""UPDATE jobs SET state=?,bytes=?,checked=?,audio=NULL,receipt=NULL
@@ -155,11 +212,12 @@ internal class BackupQueue(context: Context, name: String? = "audio-backup-v1.db
     }
 
     fun summary(): JSONObject = readableDatabase.rawQuery(
-        "SELECT pending,verified,skipped,bytes,checked,pending_bytes,missing_sizes FROM summary",null).use {
+        "SELECT pending,verified,skipped,bytes,checked,pending_bytes,missing_sizes,ending,ended FROM summary",null).use {
         check(it.moveToFirst())
         JSONObject().put("pending",it.getLong(0)).put("verified",it.getLong(1))
             .put("skipped",it.getLong(2)).put("verifiedBytes",it.getLong(3))
             .put("lastVerifiedAt",it.getLong(4)).put("pendingBytes",it.getLong(5))
-            .put("pendingUnknown",it.getLong(6))
+            .put("pendingUnknown",it.getLong(6)).put("pendingCompletions",it.getLong(7))
+            .put("completedSessions",it.getLong(8))
     }
 }
