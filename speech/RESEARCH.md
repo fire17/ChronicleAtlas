@@ -558,3 +558,16 @@ The separate LibriSpeech validation used 20 readers new to the guard test, one e
 Static filtered noise, moving white noise and one second padded with two seconds of zeros each yielded 760 impostor pairs above the 0.55 diagnostic threshold. Basic removed them all. Moving filtered noise produced 760 high pairs with one common noise source and 760 with independent sources. All survived the basic check. An extra absolute lag-correlation spread of 0.10 removed them, with severe losses on fan-noise speech. Keep this extra condition out of the app.
 
 When the overlap indicator was deliberately omitted, 19 of 40 equal-level mixtures and 38 of 40 mixtures with one source at quarter amplitude received a single speaker claim. The basic gate preserved those mistakes. The phone uses the basic test only to skip profile extraction and updates from weak inputs. It keeps voice activity, transcript processing, overlap rules and unknown attributions independent of this decision.
+
+### 42 · Weak speech, filtered noise and ordinary distant-microphone speech
+
+[One-thread room comparison](https://github.com/fire17/ChronicleAtlas/actions/runs/50745677028) tested a [relative variation rule](signal-guard/Relative.kt) on top of the shared basic veto. For each active 20 ms frame it measures the ratio of successive-sample squared differences to DC-corrected energy. The 90th percentile must be at least 1.8 times the 10th. Every dictation, fan, whisper and generated non-speech acceptance count matched the basic rule from trial 41. On the same 20 readers, four moving-noise conditions lost all 3,040 high impostor pairs, including the new three- and eleven-tap filters. A 29-tap smoother and changing filter still leaked 1,520. Worse, all 35 correct links under a moving 160 Hz hum disappeared. Keep the extra rule experimental.
+
+The room check used 420–600 s from each of the first three AMI SDM test shard 0 sessions. Solo required one annotated speaker for at least 80% of the window, quiet allowed up to 50 ms speech, and overlap required at least 20% simultaneous speech. The remaining windows were mixed. Low solo indicates the lowest RMS quartile per excerpt. Counts are accepted windows, including pauses.
+
+| Fixed window | Solo | Low solo | Quiet | Overlap | Mixed | WeSpeaker RTF | Basic p95 | Projected RTF with basic |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 s | 311 / 311 | 79 / 79 | 48 / 48 | 117 / 117 | 64 / 64 | 0.0503 | 0.166 ms | 0.0504 |
+| 3 s | 74 / 74 | 20 / 20 | 7 / 7 | 51 / 51 | 48 / 48 | 0.0494 | 0.516 ms | 0.0495 |
+
+Neither veto rejected any AMI window. Both preserve lower-volume speech here and neither can identify silence or overlap reliably. Within-session solo pairs above or equal to 0.55 comprised 399 of 13,163 same-speaker and 0 of 4,396 different-speaker pairs at one second. Three-second windows yielded 430 of 968 and 0 of 142 respectively. The window populations differ and pairs reuse the same observations. The counts measure the difficulty of linking short turns, without evaluating a complete index. RTF covers ResNet34 extraction on Linux CPU. Projected RTF adds measured JVM calls and excludes initialization, transfer, segmentation, phone decoding and ASR.

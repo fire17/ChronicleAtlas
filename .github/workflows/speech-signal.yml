@@ -1,14 +1,14 @@
 name: Kotlin voice support veto
 on:
   push:
-    paths: ['speech/signal-guard/*.kt', 'speech/signal-guard/src/*.kt', 'speech/signal_study.py', 'speech/signal_validation.py', 'speech/signal_rooms.py', 'speech/dictation_manifest.py', '.github/workflows/speech-signal.yml']
+    paths: ['speech/signal-guard/*.kt', 'speech/signal-guard/src/*.kt', 'speech/signal_study.py', 'speech/signal_validation.py', 'speech/signal_rooms.py', 'speech/signal_environment.py', 'speech/environment_manifest.py', 'speech/dictation_manifest.py', '.github/workflows/speech-signal.yml']
   workflow_dispatch:
     inputs:
       study:
         description: Public voice support comparison
         type: choice
-        default: rooms
-        options: [rooms, validation, initial]
+        default: environment
+        options: [environment, rooms, validation, initial]
 permissions: {contents: read}
 jobs:
   probe:
@@ -33,7 +33,8 @@ jobs:
           unzip -q compiler.zip
           kotlinc/bin/kotlinc -jvm-target 1.8 "$GITHUB_WORKSPACE"/speech/signal-guard/src/*.kt "$GITHUB_WORKSPACE"/speech/signal-guard/*.kt -include-runtime -d guard.jar
       - run: |
-          module=speech.signal_rooms
+          module=speech.signal_environment
+          if [[ "$STUDY" == "rooms" ]]; then module=speech.signal_rooms; fi
           if [[ "$STUDY" == "validation" ]]; then module=speech.signal_validation; fi
           if [[ "$STUDY" == "initial" ]]; then module=speech.signal_study; fi
           python -m "$module" --allow-download --jar "$RUNNER_TEMP/guard.jar" | tee -a "$GITHUB_STEP_SUMMARY"
