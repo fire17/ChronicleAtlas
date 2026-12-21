@@ -113,12 +113,19 @@ module.exports=async(browser,pageFor,dir)=>{
   await loc('nav [data-act=library]').click();
   await loc('#header [data-act=search]').click();
   await page.setViewportSize({width:320,height:720});
+  await loc('#find-day').focus();
+  assert.ok(await loc('#find-day').evaluate(el=>document.activeElement===el&&getComputedStyle(el).opacity==='1'&&el.getBoundingClientRect().height>=44),
+    'keyboard users can see the actual date segments');
   await loc('#find-day').fill('2026-01-01');
+  assert.equal(await loc('#find-day').inputValue(),'2026-01-01');
+  await fits();
   await run('');await status('Search complete');
   assert.equal(await hits(),1,'local date includes the previous evening only');
   const day=(await calls()).at(-1);
   assert.equal(day.to,Date.UTC(2026,0,1,22));
   await find('all');await status('Earlier excerpts remain');
+  assert.equal(await loc('[data-find=all]').getAttribute('aria-pressed'),'true');
+  assert.equal(await loc('#find-results').getAttribute('aria-busy'),'false');
   assert.equal(await hits(),20);
   await find('topics');await find('next-topics');
   await fits();await page.screenshot({path:dir+'/find-topics-en.png'});
@@ -135,6 +142,7 @@ module.exports=async(browser,pageFor,dir)=>{
   await find('reset');
   await page.evaluate(()=>window.stopSoon=true);
   await run('absent');await status('Search stopped');
+  assert.equal(await loc('#find-results').getAttribute('aria-busy'),'false');
   const count=(await calls()).length;
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.equal((await calls()).length,count,'stop cancels the pending scan');

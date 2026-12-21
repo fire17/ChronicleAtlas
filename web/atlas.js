@@ -714,13 +714,16 @@ function pagination(){
     button('newer',t('מאוחרים יותר','Newer'),'soft',offset?'':'disabled')+'</div>';
 }
 function periodHeader(){
+  const unit=scale===0?'minute':scaleNames()[scale].toLowerCase();
+  const prev=t(['הדקה הקודמת','השעה הקודמת','היום הקודם','השבוע הקודם','החודש הקודם','השנה הקודמת'][scale],'Previous '+unit);
+  const next=t(['הדקה הבאה','השעה הבאה','היום הבא','השבוע הבא','החודש הבא','השנה הבאה'][scale],'Next '+unit);
   return '<div class="heading period"><div><span class="eyebrow">'+
     (replay?t('שחזור','Replay'):page==='map'?t('מפת הידע','Knowledge map'):page==='daily'?t('סקירה יומית','Daily review'):t('תמליל','Transcript'))+'<i></i>'+
     (archive?t('עותק מקומי','Local copy'):source==='demo'?t('נתונים בדיוניים','Fictional data'):source==='file'?t('תצוגה זמנית','Temporary view'):t('פרטי','Private'))+
     '</span><h1>'+button('calendar',frameName()+icon('calendar'),'date')+'</h1></div>'+
-    '<div class="steps" dir="ltr">'+tool('prev','back',t('אחורה','Previous'))+
+    '<div class="steps" dir="ltr">'+tool('prev','back',prev)+
     button('today',source==='demo'||archive?t('עוגן','Reset'):t('היום','Today'))+
-    tool('next','next',t('קדימה','Next'))+'</div></div>';
+    tool('next','next',next)+'</div></div>';
 }
 // One pass for both the topic ring and all of its visible children. Deduplicate shared paths per row.
 function topicIndex(rows){
@@ -898,8 +901,14 @@ function dialInfo(){
     [year,t('שנה','YEAR'),10,d.getFullYear()%10]
   ][scale];
 }
+// The engraved ring is indexed from zero, but day, week and month start at one.
+// Keep both the initial slider value and pointer updates aligned with the date.
+function dialBase(index){
+  return scale===5?new Date(focus).getFullYear()-index:scale>=2?1:0;
+}
 function dial(){
   const [number,subtitle,divisions,index]=dialInfo();
+  const base=dialBase(index);
   let ticks='',nums='';
   const count=divisions*(divisions<=12?10:divisions<=31?5:2);
   const gap=divisions>31?5:divisions>24?3:divisions>12?2:1;
@@ -912,7 +921,7 @@ function dial(){
     const [x,y]=radial(150,150,81,(i-index)/divisions*Math.PI*2);
     nums+='<text x="'+x+'" y="'+(y+3.2)+'">'+two(i+([2,3,4].includes(scale)?1:0))+'</text>';
   }
-  return '<div id="dial" role="slider" aria-describedby="dial-help" aria-keyshortcuts="ArrowLeft ArrowRight Home End + -" aria-valuetext="'+esc(frameName())+'" aria-label="'+t('מחוג הזמן','Time dial')+'" aria-valuemin="0" aria-valuemax="'+(divisions-1)+'" aria-valuenow="'+index+'" tabindex="0">'+
+  return '<div id="dial" role="slider" aria-describedby="dial-help" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End + -" aria-valuetext="'+esc(frameName())+'" aria-label="'+t('מחוג הזמן','Time dial')+'" aria-valuemin="'+base+'" aria-valuemax="'+(base+divisions-1)+'" aria-valuenow="'+(base+index)+'" tabindex="0">'+
     '<svg viewBox="0 0 300 300" aria-hidden="true"><defs>'+
     '<linearGradient id="metal" x1="0" y1="0" x2="0.73" y2="1"><stop stop-color="#ffe0a9"/><stop offset=".32" stop-color="#b58c58"/><stop offset=".6" stop-color="#594533"/><stop offset=".82" stop-color="#d4a96b"/><stop offset="1" stop-color="#654728"/></linearGradient>'+
     '<linearGradient id="rim" x1="0" y1="0" x2=".5" y2="1"><stop stop-color="#657478"/><stop offset=".25" stop-color="#142729"/><stop offset=".65" stop-color="#091113"/><stop offset="1" stop-color="#495459"/></linearGradient>'+
@@ -929,7 +938,9 @@ function dial(){
     '<text class="dial-sub" x="150" y="176">'+esc(subtitle)+'</text></svg></div>';
 }
 function scaleControls(){
-  return '<div class="scales">'+scaleNames().map((name,i)=>button('scale',name,'scale'+active(i===scale),'data-value="'+i+'" '+flag(i===scale))).join('')+'</div>';
+  return '<div class="scales" role="group" aria-label="'+t('יחידת זמן','Time scale')+'">'+
+    scaleNames().map((name,i)=>button('scale',name,'scale'+active(i===scale),
+      'data-value="'+i+'" '+flag(i===scale)+(i?'':' aria-label="'+t('דקה','Minute')+'"'))).join('')+'</div>';
 }
 function dialPanel(){
   if(replay?.history)return topicHistory();
@@ -2575,9 +2586,9 @@ document.addEventListener('keydown',e=>{
   if(e.target.id==='dial'){
     const [,,count,index]=dialInfo();
     const step={ArrowRight:1,ArrowLeft:-1,ArrowUp:1,ArrowDown:-1,Home:-index,End:count-index-1}[e.key];
-    if(Number.isInteger(step)){e.preventDefault();if(step)move(step)}
+    if(Number.isInteger(step)){e.preventDefault();if(step){liveFollow=false;move(step)}}
     else if(['+','=','-'].includes(e.key)){
-      e.preventDefault();jump(focus,Math.max(0,Math.min(scales.length-1,scale+(e.key==='-'?1:-1))));
+      e.preventDefault();liveFollow=false;jump(focus,Math.max(0,Math.min(scales.length-1,scale+(e.key==='-'?1:-1))));
     }else return;
     ($('#dial')||$('#replay-range'))?.focus({preventScroll:true});
   }
@@ -2653,8 +2664,10 @@ document.addEventListener('pointermove',e=>{
   const html=dial();current.innerHTML=html.slice(html.indexOf('<svg'),-6);
   current.setAttribute('aria-valuetext',frameName());
   const [,,count,index]=dialInfo();
-  current.setAttribute('aria-valuemax',String(count-1));
-  current.setAttribute('aria-valuenow',String(index));
+  const base=dialBase(index);
+  current.setAttribute('aria-valuemin',String(base));
+  current.setAttribute('aria-valuemax',String(base+count-1));
+  current.setAttribute('aria-valuenow',String(base+index));
   cancelAnimationFrame(nextFrame);nextFrame=requestAnimationFrame(updateDial);
 });
 for(const type of ['pointerup','pointercancel','lostpointercapture'])document.addEventListener(type,e=>{

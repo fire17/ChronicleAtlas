@@ -42,6 +42,10 @@ async function checkGeometry(page,name){
     });
     return {
       width:innerWidth,content:document.documentElement.scrollWidth,colliding,
+      timeTargets:[...document.querySelectorAll('.steps button,.scales .scale')].filter(el=>{
+        const b=el.getBoundingClientRect();
+        return b.width<44||b.height<44||el.scrollWidth>el.clientWidth+1;
+      }).map(el=>el.getAttribute('aria-label')||el.textContent),
       onScreen,headerHeight,dialWidth:box('#dial').width,
       activeNav:document.querySelector('nav .active')?.textContent,
       heading:document.querySelector('.date')?.textContent
@@ -52,6 +56,7 @@ async function checkGeometry(page,name){
   assert.ok(metrics.onScreen,name+' offscreen controls');
   assert.equal(metrics.colliding.length,0,name+' nav overlaps '+metrics.colliding.join('/'));
   assert.ok(metrics.dialWidth>=142,name+' undersized dial');
+  if(metrics.width<=760)assert.deepEqual(metrics.timeTargets,[],name+' time controls should fit 44px touch targets');
   await page.screenshot({path:path.join(dir,name+'.png'),animations:'disabled'});
 }
 async function responsive(browser){
@@ -170,6 +175,8 @@ async function demo(browser){
   for (let i of [5,4,3,2,1,0]){
     await page.locator('[data-act="scale"][data-value="'+i+'"]').click();
     assert.equal(await page.locator('.scale.active').getAttribute('data-value'),String(i));
+    const range=await page.locator('#dial').evaluate(el=>['min','now','max'].map(k=>Number(el.getAttribute('aria-value'+k))));
+    assert.deepEqual(range,[[0,4,59],[0,9,23],[1,18,30],[1,25,53],[1,6,12],[2020,2026,2029]][i]);
   }
   assert.equal(await page.locator('.total').textContent(),'2');
   await assertText(page,'.meta',/Overlap/);
@@ -281,11 +288,17 @@ async function keyboardUI(browser){
   await press('Enter');await focus('#nav .active');
   for(const lang of ['he','en']){
     assert.equal(await page.locator('html').getAttribute('lang'),lang);
+    const units=page.getByRole('group',{name:lang==='he'?'יחידת זמן':'Time scale'});
+    assert.equal(await units.getByRole('button').count(),6);
+    assert.equal(await act(page,'prev').getAttribute('aria-label'),lang==='he'?'היום הקודם':'Previous day');
     await enter('.skip[href="#dial"]');await focus('#dial');
     await press('Home');await assertText(page,'.dial-value',/^01$/);
+    assert.equal(await page.locator('#dial').getAttribute('aria-valuenow'),'1');
     await press('End');await assertText(page,'.dial-value',/^30$/);
+    assert.equal(await page.locator('#dial').getAttribute('aria-valuenow'),'30');
     await press('-');await focus('#dial');
     assert.equal(await page.locator('.scale.active').getAttribute('data-value'),'3');
+    assert.equal(await act(page,'next').getAttribute('aria-label'),lang==='he'?'השבוע הבא':'Next week');
     await enter('[data-act=today]');await focus('[data-act=today]');
     assert.equal(await page.locator('.node[tabindex="0"]').count(),1);
     await page.locator('.hub').focus();
@@ -1020,6 +1033,10 @@ async function nativeBridge(browser){
   await page.screenshot({path:path.join(dir,'simulated-recording.png')});
   await dialogClick(page,'openLive');
   await assertText(page,'.live-bar',/No microphone signal/);
+  assert.equal(await page.locator('[data-act="followLive"]').getAttribute('aria-pressed'),'true');
+  await page.locator('#dial').press('ArrowLeft');
+  assert.equal(await page.locator('[data-act="followLive"]').getAttribute('aria-pressed'),'false','keyboard time travel leaves live follow');
+  await click(page,'followLive');
   assert.equal(await page.locator('[data-act="followLive"]').getAttribute('aria-pressed'),'true');
   await click(page,'followLive');
   assert.equal(await page.locator('[data-act="followLive"]').getAttribute('aria-pressed'),'false');

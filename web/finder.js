@@ -28,11 +28,17 @@ window.createArchiveSearch=({modal,call,t,esc,icon,popup,displayDate,clock,withM
     view.entries=[];view.pages=[];view.next=null;view.scanned=0;view.options=null;
     $('#find-state').textContent=message;
     $('#find-results').replaceChildren();
+    $('#find-results').setAttribute('aria-busy','false');
     $('#find-pages').replaceChildren();
   }
   function dateName(){
     const value=$('#find-day').value;
     $('#find-dates').textContent=value?displayDate(+beginDate(value)):t('כל התאריכים','All dates');
+    const now=new Date(),today=localDate(now);
+    now.setDate(now.getDate()-1);
+    for(const [key,date] of [['today',today],['yesterday',localDate(now)],['all','']]){
+      $('[data-find='+key+']').setAttribute('aria-pressed',String(date===value));
+    }
   }
   function selected(){
     const path=view.topic;
@@ -47,8 +53,8 @@ window.createArchiveSearch=({modal,call,t,esc,icon,popup,displayDate,clock,withM
       '<form id="find-form" autocomplete="off"><div class="find-line"><input id="find-text" type="search" dir="auto" maxlength="120" autocorrect="off" spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="'+
         t('מילים מהתמליל','Transcript words')+'" placeholder="'+t('מילים בשיחה','Find words')+'">'+
       '<button class="primary" type="submit">'+icon('search')+t('חיפוש','Search')+'</button></div>'+
-      '<div class="find-options"><label class="soft">'+icon('calendar')+'<span id="find-dates"></span>'+
-        '<input id="find-day" type="date" min="1970-01-01" max="2099-12-31" aria-label="'+t('בחירת תאריך מקומי','Choose local date')+'"></label>'+
+      '<div class="find-options"><span id="find-dates" hidden></span>'+
+        '<input id="find-day" type="date" dir="ltr" min="1970-01-01" max="2099-12-31" aria-describedby="find-dates" aria-label="'+t('בחירת תאריך מקומי','Choose local date')+'">'+
       control('topics',icon('layers')+t('נושאים','Topics'),'soft','aria-expanded="false" aria-controls="find-topics"')+'</div>'+
       '<div class="actions">'+control('today',t('היום','Today'))+control('yesterday',t('אתמול','Yesterday'))+
         control('all',t('כל התאריכים','All dates'))+control('reset',t('איפוס','Reset'))+'</div>'+
@@ -91,6 +97,7 @@ window.createArchiveSearch=({modal,call,t,esc,icon,popup,displayDate,clock,withM
       partial?t('עדיין לא נמצאו התאמות','No matches yet'):pages.length?t('אין התאמות נוספות','No further matches'):
       t('לא נמצאו התאמות בתמלילים','No matching transcript excerpts');
     const extent=running?t('החיפוש נמשך','Searching'):stopped?t('החיפוש נעצר','Search stopped'):partial?t('נותרו קטעים מוקדמים יותר לבדיקה','Earlier excerpts remain to search'):t('החיפוש הושלם','Search complete');
+    $('#find-results').setAttribute('aria-busy',String(running));
     $('#find-state').textContent=result+' · '+extent+' · '+scanned+' '+t('נבדקו בעמוד','checked on page');
     $('#find-pages').innerHTML=(running?control('stop',t('עצירת חיפוש','Stop search'),'soft'):
       (pages.length?control('prev',t('חזרה לעמוד הקודם','Previous page'),'soft'):'')+
@@ -145,8 +152,10 @@ window.createArchiveSearch=({modal,call,t,esc,icon,popup,displayDate,clock,withM
     view.next=r.more?r.next:null;
     view.running=r.more&&entries.length<pageSize&&++view.steps<slices;
     const finished=!view.running,focus=$('#find-pages').contains(document.activeElement);
-    if(finished||view.steps%4===0)notice();
-    if(focus)$('#find-pages button')?.focus({preventScroll:true});
+    // Keep the Stop button mounted through the scan. Replacing it while the
+    // user is pressing it can lose a touch and interrupt keyboard navigation.
+    if(finished)notice();
+    if(finished&&focus)($('#find-pages button')||$('#find-state')).focus({preventScroll:true});
     if(!finished)timer=requestAnimationFrame(scan);
     else if(view.target){
       const index=entries.findIndex(v=>v.id===view.target);

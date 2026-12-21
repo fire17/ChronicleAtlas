@@ -12,6 +12,15 @@ Chronicle Atlas pairs a microphone foreground service with a bundled WebView and
 
 The service starts only on a user action in a visible activity. It uses the [microphone foreground service type and runtime permission](https://developer.android.com/develop/background-work/services/fgs/service-types#microphone). Android [restricts microphone service starts](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start) in the background. The service does not restart the microphone on boot or after a process kill. If an already-active audio route dies, the service flushes the current encoder and can reacquire input twice (250 ms and 500 ms backoff). A healthy 30-second interval resets the retry counter. A pause, stop, permission loss or expired retry budget stops retries. Unrecorded intervals can occur during reconnection. A new wall-time anchor marks each resumed run. Notification permission, vendor battery policies, microphone privacy switches, phone calls and [other audio capture clients](https://developer.android.com/media/platform/sharing-audio-input) can affect recording. Android 11 and later receive a privacy-sensitive microphone request. The app checks whether Android 10 or later reports a silenced input. Ten seconds of digital zero samples also trigger a warning, but low-level noise or a missing speaker may go undetected. No direct phone-call recording is attempted.
 
+## Find a conversation
+
+In **Library → Search recordings** (ארכיון ← חיפוש בהקלטות), choose a local date, type words, or open **Topics** and tap a branch. A branch includes its descendants. The topic browser lists all dates. The results apply your chosen date, phrase and topic together. **Search all recordings** in the period search carries over the words only.
+
+- Search uses current transcript wording on this device. It skips summaries and audio without a transcript. Text matching uses a literal substring up to 120 UTF-16 units, with case folding for ASCII. Spelling and diacritics matter.
+- Results run newest first by the excerpt’s local start time, even if a recording crossed midnight. The `+` time is the playback offset. **Open source** selects that excerpt in its recording. Listen while capture is idle. A suggested topic or speaker remains an estimate even if the wording was verified.
+- **No matches yet** means there is more to check. Choose **Search earlier excerpts** to continue until **Search complete**. **Stop search** pauses the current page. **Resume search** continues it. Each page takes up to 20 matches or 4,096 examined excerpts, whichever comes first.
+- Android Back from the source reruns the results page. The app checks the recording, excerpt, timing and revision before opening it. If the excerpt changed or was removed, search again. The finder writes no search history and closes when the app goes into the background.
+
 ## Files and clocks
 
 - App-private credential-protected storage contains `recordings/<session UUID>/session.json`, rolling `<16-digit frame offset>_<wall epoch ms>.aac` files and at most one open `.part` file. The manifest opts out of Android backup and device transfer. The app adds no extra encryption. Folder copies are disabled by default.
@@ -106,6 +115,7 @@ The bundled page calls `JSON.parse(window.AtlasNative.call(JSON.stringify({actio
 | --- | --- |
 | `state` | status, id, startedAt, elapsedMs, savedMs, level, muted, freeBytes, retentionDays, segmentSeconds, bitrateKbps, quietCuts, analysisWaitingForResume, playback |
 | `list` | sessions sorted by start time. Each includes id, startedAt, optional endedAt, durationMs, bytes, segments, status, recovered, retentionDays. Captured sessions include segmentSeconds, bitrateKbps and quietCuts. Restored sessions include origin, sourceSessionId and importedAt |
+| `archiveSearch` | Mode `hits` accepts `from` inclusive and `to` exclusive in epoch ms, `q`, `topic` path, `limit` up to 20 and an exclusive descending `after` tuple of [wallMs, sessionId, offsetMs]. Returns items, scanned (up to 256), more and optional next. Mode `topics` returns up to 12 paths and accepts the returned {path, sessionId} cursor as `after`. Mode `resolve` checks id, sessionId, startedAt, offsetMs and revision, returning `valid` without text. |
 | `start` | Requires `consent: true` and a visible activity |
 | `pause`, `resume`, `stop` | Control the live foreground service |
 | `play` | Session id and offsetMs. Playback runs while the app is visible and capture is idle |
