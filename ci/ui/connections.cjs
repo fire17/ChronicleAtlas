@@ -11,7 +11,7 @@ const unsafe='  טקסט & "רוח" </script><script>window.alarm=42</script>\r\
 function build(){
   const begin=Date.UTC(2026,4,13,20,50);
   const rows=Array.from({length:112},(_,k)=>({
-    id:'row-'+k,sessionId:'invented',startedAt:begin+180000*k,endAt:begin+180000*k+3000,
+    id:'row-'+k,sessionId:'invented',startedAt:begin+360000*Math.floor(k/2)+15000*(k%2),endAt:begin+360000*Math.floor(k/2)+15000*(k%2)+3000,
     text:['נצא מוקדם כדי לראות את הזריחה על הגבעה.','בדרך חזרה אפשר לעבור ליד המטע ולבדוק את גובה המים.',
         'העלים נשארים רטובים אחרי הגשם.','Maybe we could meet before it gets dark.'][k%4],
     topics:[['Unused metadata']]}));
@@ -19,6 +19,7 @@ function build(){
   rows[19].text='عِندَ الْجِسْرِ';
   // Deliberately put one pair close in time. Keep a final unindexed source out of the snapshot.
   rows[2].startedAt=rows[1].startedAt+60000;rows[2].endAt=rows[2].startedAt+3000;
+  rows[3].startedAt=rows[2].startedAt+15000;rows[3].endAt=rows[3].startedAt+3000;
   rows.at(-1).text='not-indexed';
   const src=path.join(dir,'rows.jsonl'),atlas=path.join(dir,'A #.html'),db=path.join(dir,'test.sqlite');
   const save=()=>{
