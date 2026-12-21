@@ -19,8 +19,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.nio.ByteBuffer
-import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.ceil
 
 /** A real on-device worker stays enabled through the whole synthetic capture and final drain. */
@@ -32,6 +30,7 @@ class PacedInferenceTest {
     private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
     private val args get() = InstrumentationRegistry.getArguments()
     private val seconds get() = checkNotNull(args.getString("paceSeconds")).toLong()
+    private val cadence get() = args.getString("paceCadence") ?: "per-window"
     private val period get() = checkNotNull(args.getString("paceWindow")).toInt()
     private val frames get() = RecordingProfile(period,48).segmentFrames.toLong()
     private val sessionSamples get() = Adts.RATE*seconds
@@ -49,6 +48,7 @@ class PacedInferenceTest {
     private var finalMedia = 0L
     private val queued = mutableMapOf<Long,Long>()
     private val delays = mutableListOf<Long>()
+    private val completionAt = mutableListOf<Long>()
     private var completedThrough = 0L
     private var peakQueue = 0
     private var peakQueueAudio = 0L
@@ -75,7 +75,7 @@ class PacedInferenceTest {
         memory()
         val elapsed = now()
         lastReport = elapsed
-        val row = extra.put("stage",stage).put("targetSeconds",seconds).put("windowSeconds",period)
+        val row = extra.put("cadence",cadence).put("stage",stage).put("targetSeconds",seconds).put("windowSeconds",period)
             .put("wallMs",elapsed-began).put("processCpuMs",Process.getElapsedCpuTime()-processStart)
             .put("nativeHeapBytes",Debug.getNativeHeapAllocatedSize()).put("peakNativeHeapBytes",peakNative)
             .put("peakJavaHeapBytes",peakJava).put("freeBytes",ctx.filesDir.usableSpace)
@@ -103,7 +103,7 @@ class PacedInferenceTest {
     private inner class PacedPcm : AudioInput {
         private val clip = ctx.assets.open("pace.pcm").use { it.readBytes() }
         private val total = sessionSamples
-        private val stride = frames*Adts.SAMPLES
+        val stride = if (cadence == "fixed30") 30L*Adts.RATE else frames*Adts.SAMPLES
         val lead = Adts.RATE/4
         val length = clip.size/2
         val windows = ((total-lead-length)/stride+1).toInt()
@@ -169,6 +169,7 @@ class PacedInferenceTest {
                     1 -> {
                         check(offset == completedThrough) { "Non-contiguous completed queue" }
                         delays.add(time-first)
+                        completionAt.add(time-captureBegan)
                         completedThrough += duration
                         queued.remove(offset)
                     }
@@ -180,30 +181,9 @@ class PacedInferenceTest {
         peakQueueAudio = maxOf(peakQueueAudio,pendingAudio)
     }
 
-    private fun edits(ref: List<String>, actual: List<String>): Int {
-        var row = IntArray(ref.size+1) { it }
-        for ((i,token) in actual.withIndex()) {
-            val next = IntArray(row.size)
-            next[0] = i+1
-            for (j in ref.indices) next[j+1] = minOf(next[j]+1,row[j+1]+1,
-                row[j]+if (token == ref[j]) 0 else 1)
-            row = next
-        }
-        return row.last()
-    }
-
-    /** Compare only the fixed, generated English fixture. No output text enters CI logs. */
+    /** Score across rows and rollovers, checking exact word provenance where available. */
     private fun compare(id: String, pcm: PacedPcm, parts: List<Segment>): JSONObject {
-        val ref = "we should meet in the park on saturday morning i will bring some water for everyone".split(' ')
-        val firstWords = setOf("meet","park","saturday","morning")
-        val secondWords = setOf("bring","water","everyone")
-        val hypotheses = List(parts.size) { mutableListOf<String>() }
-        val a = LongArray(parts.size) { -1 }
-        val b = LongArray(parts.size) { -1 }
-        var merged = 0
-        var unknown = 0
-        var nonempty = 0
-        var rows = 0
+        val score = PacedScores(pcm.windows,pcm.stride,pcm.lead,pcm.split,cadence == "fixed30")
         db.rawQuery("SELECT payload FROM evidence WHERE s=? ORDER BY pos",arrayOf(id)).use { cursor ->
             while (cursor.moveToNext()) {
                 val item = JSONObject(cursor.getString(0))
@@ -213,40 +193,30 @@ class PacedInferenceTest {
                 check(begin >= 0 && end > begin && end <= finalMedia)
                 val index = (Adts.frameAt(begin)/frames).toInt()
                 val part = parts[index]
+                check(begin >= part.offsetMs && end <= part.offsetMs+part.durationMs)
                 check(item.getLong("startedAt") == part.startedAt+begin-part.offsetMs)
-                rows++
-                if (item.optString("speaker") == "unknown") unknown++
-                val tokens = Regex("[a-z]+").findAll(item.getString("text").lowercase(Locale.ROOT))
-                    .map { it.value }.toList()
-                if (tokens.isEmpty()) continue
-                nonempty++
-                hypotheses[index].addAll(tokens)
-                val left = tokens.any { it in firstWords }
-                val right = tokens.any { it in secondWords }
-                if (left && right) merged++
-                if (left && a[index] < 0) a[index] = begin-part.offsetMs
-                if (right && b[index] < 0) b[index] = begin-part.offsetMs
+                check(item.getLong("endAt") == part.startedAt+end-part.offsetMs)
+                score.add(item,index)
             }
         }
-        val errors = hypotheses.indices.sumOf {
-            edits(if (it < pcm.windows) ref else emptyList(),hypotheses[it])
-        }
-        val starts = mutableListOf<Long>()
+        // Include rollover time. The fixture is available only when every containing segment is done.
+        val endLags = mutableListOf<Long>()
+        var crossing = 0
         for (i in 0 until pcm.windows) {
-            if (a[i] >= 0) starts.add(abs(a[i]-pcm.lead*1000L/Adts.RATE))
-            if (b[i] >= 0) starts.add(abs(b[i]-(pcm.lead+pcm.split)*1000L/Adts.RATE))
+            val start = i*pcm.stride+pcm.lead
+            val end = start+pcm.length
+            val size = frames*Adts.SAMPLES
+            val last = ((end-1)/size).toInt()
+            if (start/size != last.toLong()) crossing++
+            endLags.add(completionAt[last]-end*1000/Adts.RATE)
         }
-        check(nonempty > 0)
-        return JSONObject().put("completeFixtures",pcm.windows).put("evidenceRows",rows)
-            .put("unknownSpeakerRows",unknown).put("nonemptyRows",nonempty)
-            .put("fixturesWithWords",hypotheses.take(pcm.windows).count { it.isNotEmpty() })
-            .put("mergedKeywordRows",merged).put("referenceTokens",pcm.windows*ref.size)
-            .put("tokenEdits",errors).put("matchedClipStarts",starts.size)
-            .put("clipStartDeltaP50Ms",pct(starts,0.5)).put("clipStartDeltaP95Ms",pct(starts,0.95))
+        return score.summary().put("fixtureStrideSamples",pcm.stride).put("crossingFixtures",crossing)
+            .put("fixtureEndLagP50Ms",pct(endLags,0.5)).put("fixtureEndLagP95Ms",pct(endLags,0.95))
     }
 
     @Test fun workerRemainsEnabled() {
         assumeTrue(args.getString("pacedInference") == "synthetic")
+        check(cadence in setOf("fixed30","per-window"))
         check(seconds in setOf(180L,900L,3600L) && period in setOf(10,30))
         check(Build.HARDWARE in setOf("ranchu","goldfish") || Build.MODEL.contains("sdk_gphone"))
         check(InputFactory.synthetic == null && Archive.list(ctx).length() == 0 && !Integration.enabled(ctx))
