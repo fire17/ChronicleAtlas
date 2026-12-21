@@ -10,6 +10,16 @@ The [anonymous index](../android/app/src/main/java/org/chronicleatlas/app/Hypoth
 
 The [two-second reference implementation](live.py), [three-reference experiment](anchor_cache.py) and [alias review study](alias_review.py) are separate research paths. The phone's primary index does not silently merge assignments based on these studies. See [the research log](RESEARCH.md) for frozen inputs and the test groups where each assumption failed.
 
+## Why processing time changes at ten seconds
+
+With the [pinned model](../android/app/src/main/assets/voicepack.json), one segmentation window is 160,000 samples at 16 kHz. Use the exact input length, including short final files. A 234-frame file at 24 kHz lasts 9.984 seconds. A full 352-frame file lasts just over 15 seconds. The [paired AAC test](https://github.com/fire17/ChronicleAtlas/actions/runs/50755359695) verifies the model metadata and reports CPU time for each branch.
+
+- At or below 160,000 samples, [sherpa-onnx 2.0.4](https://github.com/k2-fsa/sherpa-onnx/blob/4d40f91e0ddedf4bc7937aee5a2ca5862785a745/sherpa-onnx/csrc/offline-speaker-diarization-pyannote-impl.h#L142-L160) returns local segmentation slots directly. Changing the internal clustering encoder can leave all these slots identical. The separate Android session index still uses the speaker encoder.
+- Above 160,000 samples, the same model runs in overlapping views and groups the resulting slots. With default settings and enough qualifying observations, [clustering](https://github.com/k2-fsa/sherpa-onnx/blob/4d40f91e0ddedf4bc7937aee5a2ca5862785a745/sherpa-onnx/csrc/offline-speaker-diarization-pyannote-impl.h#L675-L757) uses embeddings with at least two seconds of clean frames and assigns remaining observations to their closest centroid. A brief new speaker may be absorbed into an existing label. The session index receives the grouped spans.
+- The [Kotlin confidence field](https://github.com/k2-fsa/sherpa-onnx/blob/4d40f91e0ddedf4bc7937aee5a2ca5862785a745/sherpa-onnx/kotlin-api/OfflineSpeakerDiarization.kt#L17-L37) is optional. An unavailable score of −2 gives no evidence about identity. A valid silhouette measures cluster separation. It cannot verify a word's speaker. The primary app configuration leaves this computation disabled.
+
+If reviewing claims after profile assignment, keep the original spans for ASR windows. Use separate spans for [word attribution](../android/app/src/main/java/org/chronicleatlas/app/WordTiming.kt). To preserve speech and abstain on an uncertain solo interval, clear its labels. Setting its risk flag would also record overlap, which requires separate evidence.
+
 ## Experimental two-second cadence
 
 1. Keep recording and periodically closing audio files independently of inference. Use a single owner for each session's speaker tracker. A delayed analysis job should be able to seek its next unprocessed frame in durable audio.

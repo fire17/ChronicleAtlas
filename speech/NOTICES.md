@@ -19,6 +19,8 @@ The optional [reader experiment](readers.py) uses selected, short passages of [L
 
 The [entry and departure challenge](room_entries.py) uses different readers from the clean and other LibriSpeech validation sets. It uses the same authors and [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) terms. The [OpenSLR packaging](https://huggingface.co/datasets/openslr/librispeech_asr/tree/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1) supplies the original recordings and anonymous grouping fields. The runner excludes the previous test reader IDs, trims and rescales excerpts, simulates departure, phone-bandwidth interruptions, noise and AAC compression, and reports only aggregate timing and identity errors. There is no distribution of voices, personal names, text, inferred profiles or the remixed signals.
 
+The [selective review trial](selective_trial.py) adds previously unused recordings from [LibriSpeech train-clean-100](https://huggingface.co/datasets/openslr/librispeech_asr/tree/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1/clean/train.100) under those same terms. Temporary public reader mixes have added start offsets, background noise, fading, guest filtering and AAC encoding. The trial reports aggregate activity and assignment statistics. It uses no transcript or speaker name.
+
 ### Optional native comparison
 
 [NVIDIA's Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) model card lists [OpenMDW 1.1](https://openmdw.ai/license/1-1/). The optional comparison downloads its unmodified Q8 GGUF and uses the official [NeMo-Speech.cpp v0.3.1](https://github.com/NVIDIA/NeMo-Speech.cpp/releases/tag/v0.3.1) binary on a temporary GitHub runner. Neither file is distributed here.

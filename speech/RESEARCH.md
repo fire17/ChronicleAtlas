@@ -854,3 +854,39 @@ A separate audit groups by actual input length. This puts short tails from the 3
 | >10 s | Held visitor | 20 / 21 | 0.1161 | 0.0089 | 142 ms | 629 / 221 |
 
 Under the short-input branch, 2,369 ms of correctly anchored speech were lost for 724 ms of foreign claims hidden. The additional cost exceeded twice the base diarization CPU work. Under the longer branch 1,976 ms correct and 7,833 ms foreign were hidden. At 352 frames, wrong guest assignments on brief speech fell from 2,060 to 960 ms on original visitors but stayed at 1,420 ms on the held group. All eight DER rates increased. The experiment rules out an unconditional pass for short files and leaves the long-file version unshipped. The CPU timings are Linux runner observations, with variation between jobs. No device power claim follows from them.
+
+### 56 · Separating voice verification from confidence in a whole segment
+
+[Long-file comparison](https://github.com/fire17/ChronicleAtlas/actions/runs/50756528250) used the same four groups at 352 and 704 frames. Every available historical control reproduced the fourteen frozen counts. Held AMI and held visitors at 704 frames were additional controls. The six- and ten-second methods re-ran the same engine on shifted views of files longer than ten seconds, withholding conflicting solo claims after the index had made its decisions. A supporting view kept an original claim. The [confidence methods](confidence_veto.py) used sherpa's optional silhouette, with valid values through 0.15 marked weak. A missing value of −2 was neutral. The combined test required weak evidence and a ten-second contradiction in the same interval.
+
+| Group | Frames | Wrong of assigned, base / 6 s / 10 s | Correct solo, base → 10 s | Overlap exposed, base → 10 s | DER, base → 10 s | Added CPU RTF, 6 s / 10 s |
+|---|---:|---:|---:|---:|---:|---:|
+| AMI | 352 | 4.28 / 4.08 / 2.35% | 64.36 → 63.77% | 59.78 → 52.95% | 46.45 → 47.57% | 0.0064 / 0.0034 |
+| AMI | 704 | 3.52 / 3.38 / 2.35% | 72.72 → 72.58% | 47.76 → 39.60% | 36.48 → 37.59% | 0.0077 / 0.0046 |
+| Held AMI | 352 | 4.51 / 3.46 / 3.08% | 89.06 → 88.80% | 57.21 → 54.25% | 24.19 → 24.65% | 0.0073 / 0.0039 |
+| Held AMI | 704 | 2.92 / 1.86 / 1.65% | 89.18 → 88.96% | 50.61 → 47.69% | 24.77 → 25.19% | 0.0082 / 0.0049 |
+| Visitor | 352 | 12.05 / 10.08 / 11.84% | 63.92 → 63.69% | 43.19 → 43.19% | 41.15 → 41.37% | 0.0077 / 0.0041 |
+| Visitor | 704 | 7.65 / 6.60 / 7.68% | 63.67 → 63.44% | 35.76 → 35.76% | 41.01 → 41.23% | 0.0091 / 0.0053 |
+| Held visitor | 352 | 22.88 / 22.03 / 21.24% | 51.20 → 51.09% | 20.44 → 19.52% | 55.11 → 55.24% | 0.0095 / 0.0051 |
+| Held visitor | 704 | 22.27 / 22.21 / 22.09% | 56.42 → 55.74% | 22.62 → 22.62% | 49.88 → 50.53% | 0.0117 / 0.0068 |
+
+Added CPU uses each job's full media duration including skipped tails. Ten-second p95 additional elapsed time was 62–84 ms at 352 frames and 157–209 ms at 704 frames. This is Linux-only. Against fixed original owners, the ten-second method hid 18,247 ms foreign and 4,557 ms correct across the four AMI rows. It hid just 928 ms foreign and 678 ms correct across the four visitor rows, and removed only 320 ms of wrong labels on brief guests in one group. These include the same recordings replayed at two file sizes. All eight ten-second DER rates increased.
+
+The silhouette-only method hid 5,271 ms of correctly anchored speech on 704-frame held visitors without removing a foreign claim. Its only direct foreign reduction was 1,206 ms on original AMI, 704 frames. Requiring a contradiction as well reduced that to 1,172 ms and made no measurable improvement on the other seven rows. The conservative gate misses many errors.
+
+#### Verification diagnostics
+
+[Verification code](verification.py) compared a candidate embedding against every earlier clean sample in a different file of the **same** recording, before identity decisions. The inputs were the one-to-eight-second signal excerpts selected by the grouping algorithm. For the clean class at least 95% had to be one annotated solo speaker with zero time from another speaker. For the mixed class a single speaker had to own more than half, with at least 80 ms of another speaker or overlap. Other mixtures and long silences were excluded. Equal error rate (EER) interpolates between distinct cosine scores where false acceptance and false rejection rates coincide. Parentheses show genuine / impostor pair counts. Repeated probes against the same anchor are correlated.
+
+| Group | Frames | Clean cosine EER | Mixed cosine EER | Segment silhouette EER |
+|---|---:|---:|---:|---:|
+| AMI | 352 | 0% (4 / 8) | 11.11% (27 / 27) | 16.62% |
+| AMI | 704 | unavailable (3 / 0) | 0% (4 / 2) | 32.78% |
+| Held AMI | 352 | 0% (44 / 21) | 0% (18 / 30) | 25.06% |
+| Held AMI | 704 | 0% (9 / 10) | 0% (12 / 13) | 24.32% |
+| Visitor | 352 | 0% (15 / 32) | 0% (14 / 47) | 28.90% |
+| Visitor | 704 | 0% (6 / 5) | 0% (6 / 20) | 25.60% |
+| Held visitor | 352 | 0% (13 / 27) | 5.26% (16 / 38) | 18.95% |
+| Held visitor | 704 | unavailable (1 / 0) | 0% (8 / 17) | 37.04% |
+
+Silhouette EER is a different diagnostic. It compares assigned solo time that agrees with the registration owner to solo time assigned to a different owner, weighted by milliseconds where a score exists. At 352 frames the AMI groups excluded 172,060 and 269,844 ms of owner-known solo claims without a silhouette. A segment's confidence is a particularly incomplete source for this task. Clean-pair EER relies on tiny selected samples, annotation-based inclusion and a separate crossing per row. It establishes neither an operating threshold nor perfect attribution. The nonzero end-to-end errors remain decisive. None of these experiments changes the Android path.
