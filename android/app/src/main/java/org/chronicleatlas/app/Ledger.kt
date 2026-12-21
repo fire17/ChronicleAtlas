@@ -21,15 +21,20 @@ internal fun evidence(session:String, start:Long, end:Long, wall:Long, speaker:S
 }
 
 /** Derived rows have a stable media key. A single commit advances queue, evidence and voice state. */
-internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db",null,3) {
+internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db",null,4) {
     init { setWriteAheadLoggingEnabled(true) }
     override fun onConfigure(db: SQLiteDatabase) { db.rawQuery("PRAGMA secure_delete=ON",null).use { it.moveToFirst() } }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion:Int, newVersion:Int) {
         if (oldVersion<2) addHistory(db)
+        if (oldVersion<4) SpeakerReview.create(db)
         if (oldVersion<3) {
             addFacets(db)
             db.rawQuery("SELECT payload FROM evidence ORDER BY rowid",null).use {
                 while (it.moveToNext()) index(db,JSONObject(it.getString(0)))
+            }
+        } else if (oldVersion<4) {
+            db.rawQuery("SELECT payload FROM evidence ORDER BY rowid",null).use {
+                while (it.moveToNext()) SpeakerReview.index(db,JSONObject(it.getString(0)))
             }
         }
     }
@@ -44,6 +49,7 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
         db.execSQL("CREATE INDEX topic_index ON paths(path,s,pos)")
     }
     override fun onCreate(db:SQLiteDatabase) {
+        SpeakerReview.create(db)
         addFacets(db)
         addHistory(db)
         db.execSQL("CREATE TABLE segments(s TEXT, pos INTEGER, name TEXT, duration INTEGER, wall INTEGER, done INTEGER DEFAULT 0, PRIMARY KEY(s,pos))")
@@ -84,6 +90,7 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
         return index
     }
     private fun index(db:SQLiteDatabase, row:JSONObject) {
+        SpeakerReview.index(db,row)
         val id=row.getString("sessionId")
         val pos=row.getLong("start_ms")
         val stale=if (row.optString("classification").endsWith(":prior-text")) 1 else 0
@@ -119,9 +126,23 @@ internal class Ledger(private val app: Context): SQLiteOpenHelper(app,"atlas.db"
         }
     }
     fun delete(id:String) {
-        transaction { db -> for (table in listOf("facets","paths","versions","evidence","segments","centroid")) db.delete(table,"s=?",arrayOf(id)) }
+        transaction { db -> for (table in listOf("speaker_rows","facets","paths","versions","evidence","segments","centroid")) db.delete(table,"s=?",arrayOf(id)) }
     }
-    private fun current(db:SQLiteDatabase,r:JSONObject):JSONObject {
+    fun speakerReview(r:JSONObject):JSONObject {
+        val id=r.getString("sessionId")
+        var result:JSONObject?=null
+        transaction { db ->
+            require(id!=Capture.id && Archive.dir(app,id).isDirectory)
+            result=when (r.getString("action")) {
+                "sessionSpeakers" -> SpeakerReview.sessions(db,id)
+                "speakerRows" -> SpeakerReview.page(db,id,r)
+                "labelSpeaker" -> SpeakerReview.change(db,id,r,this)
+                else -> throw IllegalArgumentException()
+            }
+        }
+        return checkNotNull(result)
+    }
+    internal fun current(db:SQLiteDatabase,r:JSONObject):JSONObject {
         val sid = r.getString("sessionId")
         require(Archive.dir(app,sid).isDirectory)
         val id = r.getString("id")

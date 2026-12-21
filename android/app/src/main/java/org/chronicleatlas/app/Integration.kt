@@ -100,6 +100,7 @@ internal object Integration {
                 prefs.edit().remove("failure").apply()
                 io.execute { runCatching { queue(ctx,id) }.onFailure { Capture.error("Cannot process recording") } }
             }
+            "sessionSpeakers","speakerRows","labelSpeaker" -> return db(ctx).speakerReview(request)
             "rollup" -> return db(ctx).query(request,rollup=true)
             "query" -> return db(ctx).query(request)
             "review" -> return db(ctx).review(request)
@@ -163,6 +164,8 @@ internal object Integration {
                                         val chunk=chunks[if(j>=0) j else -j-2]
                                         val row=evidence(id,start,end,chunk.startedAt+start-chunk.offsetMs,
                                             src.optString("speaker","unknown").take(100),text,"import")
+                                        row.put("overlap",src.optBoolean("overlap"))
+                                            .put("attribution",if (src.optBoolean("overlap")) "overlap" else "insufficient")
                                         src.optJSONArray("words")?.let { row.put("words",it) }
                                         store.put(sql,row)
                                     }
