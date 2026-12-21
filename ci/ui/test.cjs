@@ -348,7 +348,7 @@ function fakeNative(){
       case 'chooseBackup':
         if(r.consent!==true||typeof r.includeExisting!=='boolean')throw Error('Expected backup consent');
         backup={state:'copying',includeExisting:r.includeExisting,pending:2,pendingBytes:3000000,pendingUnknown:r.includeExisting?1:0,verified:1,skipped:0};
-        setTimeout(()=>{backup={...backup,state:'unavailable',skipped:1};window.atlasEvent({type:'backup'})},30);
+        setTimeout(()=>{backup={...backup,state:'unavailable',reason:r.includeExisting?'capture_space':undefined,skipped:1};window.atlasEvent({type:'backup'})},30);
         break;
       case 'retryBackup':backup={...backup,state:'ready',verified:3,verifiedBytes:600000,lastVerifiedAt:start,skipped:0,pending:0};break;
       case 'disableBackup':backup={state:'off'};break;
@@ -506,6 +506,8 @@ async function nativeBridge(browser){
     assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.action==='chooseBackup').at(-1)),
       {action:'chooseBackup',consent:true,includeExisting});
     assert.equal((await page.locator('#backup').textContent()).includes('Queued AAC audio · 3.0 MB'),!includeExisting);
+    await page.waitForSelector('[data-act="retryBackup"]');
+    assert.equal((await page.locator('#backup').textContent()).includes('preserve recording space'),includeExisting);
     await click(page,'retryBackup');
     await assertText(page,'#backup',/Verified segments · 3/);
     await assertText(page,'#backup',includeExisting?/Includes earlier/:/Active and future/);

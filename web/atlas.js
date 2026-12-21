@@ -917,6 +917,9 @@ function backupPanel(){
     '<small>'+(info.includeExisting?t('כולל הקלטות קודמות','Includes earlier recordings'):t('הקלטה פעילה והקלטות עתידיות בלבד','Active and future recordings only'))+'</small>':'';
   return '<section class="panel" id="backup"><h2>'+icon('shield')+t('גיבוי שמע לתיקייה','Folder backup')+'</h2>'+
     '<p role="status">'+labels[info.state]+'</p>'+summary+
+    (info.state==='unavailable'&&info.reason==='capture_space'?'<p class="notice">'+
+      t('העתקת הגיבויים מושהית כדי להשאיר מקום להקלטה. אפשר לנסות שוב כשיתפנה מקום.',
+        'Backup copies are paused to preserve recording space. Retry when more space is available.')+'</p>':'')+
     '<p>'+t('הספק שתבחרו עשוי לסנכרן את השמע לענן. מחיקה מקומית וכיבוי הגיבוי משאירים עותקים בתיקייה.','Your folder provider may sync audio to the cloud. Local deletion and disabling backup leave existing copies in the folder.')+'</p>'+
     (enabled?'<small>'+t('כדי לבחור תיקייה אחרת יש לכבות את הגיבוי ולהגדירו שוב.','To select a new folder, disable backup and set it up again.')+'</small>':'')+
     '<div class="actions">'+(info.state==='off'?button('backupConsent',t('הגדרת גיבוי','Set up backup'),'soft'):'')+
