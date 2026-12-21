@@ -370,6 +370,10 @@ function fakeNative(){
   const versions=new Map();
   const notify=()=>setTimeout(()=>window.atlasEvent({type:'changed'}),25);
   window.calls=[];
+  window.useTieFixture=entries=>{
+    rows.splice(0,rows.length,...entries.reverse());
+    window.atlasEvent({type:'evidence',sessionId:id});
+  };
   window.largeReplayFixture=(n=1300)=>{
     const previous=new Date(start);previous.setDate(previous.getDate()-1);
     const synthetic=Array.from({length:n+24},(_,p)=>{
@@ -990,6 +994,8 @@ async function nativeBridge(browser){
       require('./growth.cjs')(browser,pageFor,dir),require('./recap.cjs')(browser,pageFor,dir)]).then(results=>{
       for(const r of results)if(r.status==='rejected')problems.push(r.reason.stack);
     });
+    await require('./catalog.cjs')(browser,pageFor,dir);
+    await require('./citations.cjs')(browser,pageFor,dir);
     await require('./portable.cjs')(browser);
     assert.deepEqual(problems,[]);
     console.log('All layout, interaction and simulated bridge checks passed.');

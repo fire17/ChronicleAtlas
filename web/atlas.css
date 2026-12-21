@@ -341,7 +341,17 @@ audio{max-width:100%}
 .capture-options .soft{flex:1;min-width:75px;padding:0 9px}
 .bars{touch-action:pan-y;user-select:none}
 .bars .seeking,.bars button:focus-visible{background:#8a6e46;outline:1px solid var(--gold)}
-.scrub{position:absolute;bottom:calc(100% + 5px);transform:translateX(-50%);background:#f4e7cd;color:#1b2e2f;border-radius:10px;padding:6px 10px;box-shadow:0 4px 15px #03090a55;font-size:13px;max-width:200px;text-align:center;white-space:nowrap;pointer-events:none}
+.bars .filled i{background:var(--ink,var(--mint))}
+.scrub{position:absolute;bottom:calc(100% + 6px);z-index:2;transform:translateX(-50%);background:#102326;color:#f5f4e9;border:1px solid #516767;border-radius:12px;padding:7px 12px;box-shadow:0 5px 16px #03090a88;font-size:13px;width:min(240px,100%);text-align:center;overflow-wrap:anywhere;pointer-events:none}
+.scrub span,.scrub strong{display:block}
+.scrub span{font-size:12px;color:#c2d9d8}
+.scrub strong{color:var(--ink,var(--mint))}
+#graph-cue{display:block;color:var(--gold);font-weight:600;overflow-wrap:anywhere}
+.node.cited .node-label{fill:var(--ink);font-weight:680}
+.history-row.cited{background:#e0fffb0a;box-shadow:inset 0 -1px var(--ink)}
+.history-row.cited .history-name i{background:currentColor;box-shadow:0 0 0 3px #b8d2c424}
+.replay-pair[hidden]{display:none}
+#citation-missing{font-size:14px;padding-block:8px}
 .reading-head .actions{gap:5px}
 .synthesis .notice{display:block;margin-top:6px}
 .daily-link{display:flex;width:100%;justify-content:flex-start;background:linear-gradient(97deg,#14292a,#192d2e);border:1px solid var(--line);padding:10px 15px;margin-top:14px;gap:10px;border-radius:13px;color:#e9f1ec}
