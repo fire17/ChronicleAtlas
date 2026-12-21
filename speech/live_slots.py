@@ -52,6 +52,7 @@ class LiveSlots:
         self.carry = carry
         self.history = None
         self.previous = UNKNOWN
+        self.previous_evidence = []
         self.reused = False
         self.calls = self.samples = self.reuses = self.blocks = self.elapsed = 0
         self.closed = False
@@ -95,6 +96,12 @@ class LiveSlots:
             labels = self.registry.assign(observations)
             self.reused = False
         rows = []
+        # One-block correction evidence. A local slot must continue across
+        # the join without interruption and supply a known new observation.
+        self.previous_evidence = [
+            (self.elapsed + a - prior, self.elapsed, labels[tracks[0]])
+            for a, b, tracks in timeline if len(tracks) == 1 and a < prior
+            and b >= prior+650 and labels.get(tracks[0], UNKNOWN) != UNKNOWN]
         self.previous = UNKNOWN
         for a, b, tracks in timeline:
             if b <= prior:
