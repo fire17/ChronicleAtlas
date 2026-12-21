@@ -70,6 +70,10 @@ const modal=$('#modal');
 const names=native&&window.createSessionNames?window.createSessionNames({
   call,modal,t,esc,icon,displayDate,clock,popup,close,toast,refresh
 }):null;
+const restore=native&&window.createTimelineRestore?window.createTimelineRestore({
+  call,modal,t,esc,icon,button,displayDate,clock,duration,size,popup,close,toast,refresh,
+  busy:()=>recording()||awaitingStart
+}):null;
 function toast(message){
   if(modal.open){
     let banner=modal.querySelector('.modal-status');
@@ -974,18 +978,25 @@ function startAudit(id,explicit=false){
   const result=call('auditRecording',{id},true);
   if(!result.ok)audits.set(id,{state:'unavailable'});
 }
+function retentionLabel(s){
+  const origin=s.origin==='timeline'?s.importedAt:s.startedAt;
+  if(!s.retentionDays||!Number.isFinite(origin))return '';
+  return '<small>'+t('תאריך מחיקה משוער','Approximate deletion')+' · '+
+    displayDate(origin+s.retentionDays*86400000)+'</small>';
+}
 function library(){
   const privateOnly=!native;
   const actions=button('record',icon('mic')+t('הקלטה חדשה','New recording'),'primary');
-  return heading(t('ארכיון','Library'),native?actions:'')+
+  return heading(t('ארכיון','Library'),native?actions:'')+(restore?.panel()||'')+
     (privateOnly?'<div class="panel"><h2>'+t('תצוגה בדפדפן','Browser preview')+'</h2><p>'+t('הקלטה זמינה באפליקציית Android. אפשר לפתוח קובץ JSONL זמנית בדפדפן.','Recording is available in the Android app. Open a JSONL file temporarily in this browser.')+'</p>'+
       button('import',icon('download')+t('פתיחת JSONL','Open JSONL'),'primary')+'</div>':'')+
     (!sessions.length&&native?'<p class="empty">'+t('כאן יופיעו ההקלטות שיישמרו במכשיר.','Your on-device recordings will appear here.')+'</p>':'')+
     sessions.map(s=>'<article class="panel session"><div class="row"><div><h2>'+displayDate(s.startedAt)+' · <bdi>'+clock(s.startedAt)+'</bdi></h2>'+
       '<small dir="ltr">'+duration(s.durationMs)+' · '+size(s.bytes)+' · '+s.segments+' '+t('מקטעים','segments')+'</small>'+
       (s.bitrateKbps&&s.segmentSeconds?'<small><bdi>'+Number(s.bitrateKbps)+' kbps · '+Number(s.segmentSeconds)+' s</bdi></small>':'')+
-      (s.retentionDays?'<small>'+t('תאריך מחיקה משוער','Approximate deletion')+' · '+displayDate(s.startedAt+s.retentionDays*86400000)+'</small>':'')+'</div>'+
+      retentionLabel(s)+'</div>'+
       (s.recovered||s.status==='interrupted'?'<span class="tag warn">'+t('נקטעה','Interrupted')+'</span>':'')+'</div>'+
+      (restore?.provenance(s)||'')+
       (s.stopReason&&s.stopReason!=='completed'?'<small>'+esc(stopLabel(s.stopReason))+'</small>':'')+
       (s.routeChanges||s.signalWarnings?'<small>'+t('שינויי קלט','Input changes')+' · '+Number(s.routeChanges||0)+' · '+t('התראות','Warnings')+' · '+Number(s.signalWarnings||0)+'</small>':'')+
       (s.id===state.id?button('record',t('חזרה להקלטה','Open recorder'),'primary'):'<div class="actions">'+
@@ -1396,7 +1407,8 @@ function manage(){
     ['importEvidence','download',t('צירוף תמליל JSONL','Attach JSONL transcript')],
     ['process','waveform',t('תמלול במכשיר','Process on phone')],['removeSession','trash',t('מחיקה','Delete')]];
   if(names&&!recording())opts.unshift(['nameVoice','voices',t('מתן שם לקול','Name a voice')]);
-  popup('tools',t('ניהול הקלטה','Manage recording'),auditPanel(selectedSession)+'<div class="actions">'+opts.map(([key,glyph,name])=>button(key,icon(glyph)+name,'soft'+(key==='removeSession'?' danger':''))).join('')+'</div>');
+  const imported=restore?.provenance(sessions.find(s=>s.id===selectedSession),true)||'';
+  popup('tools',t('ניהול הקלטה','Manage recording'),imported+auditPanel(selectedSession)+'<div class="actions">'+opts.map(([key,glyph,name])=>button(key,icon(glyph)+name,'soft'+(key==='removeSession'?' danger':''))).join('')+'</div>');
 }
 function player(id,offset=0,end=null){
   const s=sessions.find(v=>v.id===id);if(!s)return;
@@ -1459,6 +1471,7 @@ window.atlasEvent=(event)=>{
   if(!event)return;
   if(event.type==='evidence')names?.changed(event.sessionId);
   if(event.type==='backup'){refreshBackup();return}
+  if(event.type==='restore'){restore?.update();return}
   if(event.type==='integrity'&&event.report&&audits.has(event.id)){
     audits.set(event.id,event.report);
     for(const section of document.querySelectorAll('[data-audit]'))
@@ -1688,6 +1701,7 @@ function click(target){
       close();awaitingStart=call('start',{consent:true}).ok;refresh();return;
     case 'pause':case 'resume':case 'stop':
       if(call(action).ok){refresh();if(action==='stop')go('library')}return;
+    case 'restoreArchive':restore?.open();return;
     case 'sessionTools':selectedSession=id;manage();return;
     case 'nameVoice':names?.open(sessions.find(s=>s.id===selectedSession));return;
     case 'audit':startAudit(selectedSession,true);manage();return;
@@ -1914,7 +1928,7 @@ if(native){
     }
     if(!recording()&&!awaitingStart&&dialogMode!=='player')refresh();
   },5000);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden){refresh(true);render()}});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){refresh(true);render();restore?.update()}});
 }
 if(archive)window.addEventListener('hashchange',openAnchor);
 if(!archive||!openAnchor())render();

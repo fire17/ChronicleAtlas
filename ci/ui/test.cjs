@@ -288,6 +288,18 @@ function fakeNative(){
   let state={status:'idle',retentionDays:0,segmentSeconds:30,bitrateKbps:48,savedMs:0,freeBytes:1e9,level:.4};
   let engine={state:'absent',pending:0};
   let backup={state:'off'};
+  let restore={state:'idle'};
+  window.restoreTransition=(fields,emit=true)=>{
+    restore={...restore,...fields};
+    if(!emit)return;
+    window.atlasEvent({type:'restore',...restore});
+    if(restore.state==='completed'){
+      recordings.unshift({id:restore.id,origin:'timeline',importedAt:Date.UTC(2026,10,20,10),
+        sourceSessionId:'earlier-source',startedAt:restore.startedAt,endedAt:restore.endedAt,durationMs:restore.durationMs,
+        retentionDays:restore.retentionDays,segments:restore.totalSegments,bytes:restore.totalBytes,status:'completed'});
+      window.atlasEvent({type:'changed'});
+    }
+  };
   const namedRows=Array.from({length:57},(_,i)=>({
     id:id+'@'+i*1000,sessionId:id,speaker:i===4?'custom label':'S001',revision:i===4?1:0,
     startedAt:start+i*1000,endAt:start+i*1000+800,offsetMs:i*1000,
@@ -303,6 +315,18 @@ function fakeNative(){
     switch(r.action){
       case 'state':return JSON.stringify({...res,...state});
       case 'list':res.sessions=recordings;break;
+      case 'restoreStatus':Object.assign(res,restore);break;
+      case 'restoreTimeline':
+        if(!r.consent||restore.state!=='idle')return JSON.stringify({ok:false,errorCode:'consent'});
+        if(window.refuseRestore)return JSON.stringify({ok:false,errorCode:'recording',error:'Sensitive diagnostic'});
+        restore={state:'choosing'};break;
+      case 'confirmRestore':
+        if(!r.consent||restore.state!=='preview'||restore.previewId!==r.previewId||
+          restore.freeBytes<restore.requiredBytes||![0,1,7,30,90].includes(r.retentionDays))
+          return JSON.stringify({ok:false,errorCode:'changed'});
+        restore={...restore,state:'restoring',retentionDays:r.retentionDays};break;
+      case 'cancelRestore':restore={state:'cancelling'};break;
+      case 'dismissRestore':restore={state:'idle'};break;
       case 'query':case 'rollup':{
         const hits=rows.filter(i=>i.startedAt>=r.from&&i.startedAt<r.to&&(!r.q||i.text.includes(r.q))&&
           (!r.sessionId||r.sessionId===i.sessionId)&&(!r.project||r.project===i.project)&&
@@ -392,6 +416,84 @@ function fakeNative(){
     return JSON.stringify(res);
   }};
 }
+async function restoreBridge(browser){
+  const page=await pageFor(browser,360,800,true);
+  const select=key=>page.locator('dialog [data-restore="'+key+'"]');
+  const count=key=>page.evaluate(key=>window.calls.filter(c=>c.action===key).length,key);
+  const update=(fields,emit=true)=>page.evaluate(([fields,emit])=>window.restoreTransition(fields,emit),[fields,emit]);
+  const preview={state:'preview',previewId:'archive-one',startedAt:Date.UTC(2026,4,10,6),
+    endedAt:Date.UTC(2026,4,10,16,15),durationMs:36000000,totalSegments:1200,totalBytes:215000000,
+    requiredBytes:287000000,freeBytes:4000000000,retentionDays:30};
+  await nav(page,'library');
+  await click(page,'restoreArchive');
+  assert.equal(await count('restoreTimeline'),0);
+  await select('choose').click();
+  assert.equal(await count('restoreTimeline'),1);
+  await update({state:'checking'});
+  await update(preview);
+  await assertText(page,'dialog',/המקור והזמנים לא אומתו/);
+  assert.equal(await page.locator('#restore-days').inputValue(),'30');
+  assert.ok(await page.locator('dialog').evaluate(e=>e.scrollWidth===e.clientWidth));
+  await page.screenshot({path:dir+'/restore-preview.png'});
+  await dialogClick(page,'close');
+  assert.equal(await count('confirmRestore'),0);
+  await click(page,'language');
+  await click(page,'restoreArchive');
+  await assertText(page,'.restore-facts',/10:00:00.*1200.*215.0 MB.*287.0 MB/);
+  await assertText(page,'dialog',/Only the timeline/);
+  await page.selectOption('#restore-days','7');
+  await update({previewId:'archive-two'},false);
+  await select('confirm').click();
+  assert.equal(await count('confirmRestore'),0);
+  await assertText(page,'dialog .modal-status',/changed/);
+  await page.selectOption('#restore-days','7');
+  await update({freeBytes:280000000},false);
+  await select('confirm').click();
+  assert.equal(await count('confirmRestore'),0);
+  assert.ok(await select('confirm').isDisabled());
+  await assertText(page,'dialog [role=alert]',/Free some storage/);
+  await update({freeBytes:4000000000},false);
+  await select('recheck').click();
+  assert.equal(await page.locator('#restore-days').inputValue(),'7');
+  await select('confirm').press('Enter');
+  assert.deepEqual(await page.evaluate(()=>window.calls.find(c=>c.action==='confirmRestore')),
+    {action:'confirmRestore',consent:true,previewId:'archive-two',retentionDays:7});
+  await update({segments:523,writtenBytes:96000000});
+  await assertText(page,'#restore-progress',/523 \/ 1200/);
+  await dialogClick(page,'close');
+  await click(page,'sessionTools');
+  await update({state:'completed',id:'restored-local'});
+  await assertText(page,'dialog',/Manage recording/);
+  await dialogClick(page,'close');
+  await click(page,'restoreArchive');
+  await assertText(page,'dialog',/Recording restored/);
+  await select('dismiss').click();
+  await assertText(page,'.session',/Approximate deletion.*27 November 2026/);
+  await assertText(page,'.session .restore-origin',/Restored from ZIP.*20 November 2026.*unverified/);
+  await click(page,'sessionTools');
+  await assertText(page,'dialog .restore-origin',/excluded from automatic folder backup/);
+  await dialogClick(page,'close');
+  for(const key of ['process','chooseBackup','play','export','delete'])assert.equal(await count(key),0);
+  await click(page,'restoreArchive');
+  await page.evaluate(()=>{window.refuseRestore=true});
+  await select('choose').click();
+  await assertText(page,'dialog .modal-status',/^Recording takes priority/);
+  await page.evaluate(()=>{window.refuseRestore=false});
+  await select('choose').click();
+  await update({state:'failed',errorCode:'duplicate'});
+  await assertText(page,'dialog',/will not be overwritten/);
+  await select('dismiss').click();
+  await click(page,'restoreArchive');
+  await select('choose').click();
+  await update({state:'checking'});
+  await select('cancel').click();
+  await update({state:'cancelled'});
+  await select('dismiss').click();
+  assert.equal(await page.locator('.session').count(),2);
+  assert.equal(await count('cancelRestore'),1);
+  await page.close();
+}
+
 async function nativeBridge(browser){
   const page=await pageFor(browser,390,844,true);
   await click(page,'language');
@@ -548,7 +650,7 @@ async function nativeBridge(browser){
   fs.mkdirSync(dir,{recursive:true});
   const browser=await chromium.launch();
   try {
-    await Promise.allSettled([responsive(browser),demo(browser),nativeBridge(browser),
+    await Promise.allSettled([responsive(browser),demo(browser),nativeBridge(browser),restoreBridge(browser),
       require('./growth.cjs')(browser,pageFor,dir)]).then(results=>{
       for(const r of results)if(r.status==='rejected')problems.push(r.reason.stack);
     });

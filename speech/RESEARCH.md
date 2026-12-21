@@ -286,3 +286,32 @@ Additional segmentation history alone provided little benefit. The six-second cl
 | Native large buffer | 25.53% | 82.50% | 0.79% | 35.74% | 0.0624 |
 
 Agreement masks suppress solo claims only. DER and the original anonymous speaker mapping stay fixed. Native timing includes a fresh CLI and model load per excerpt. Thread use differs. The large buffer reduced wrong assignments to 0.29% on the difficult third excerpt, but reported one speaker during 62.39% of concurrent speech there. Its main aggregate error was missed speech, 94.56 seconds. Combining reliable native IDs with better overlap evidence warrants a separate trial. None of the measured timings came from a phone.
+
+### 24 · Native CPU cadence and delay
+
+[Native stream trial](https://github.com/fire17/ChronicleAtlas/actions/runs/50731304292) used a [C ABI](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/v0.3.1/include/nemo_speech/diar.h) stream per excerpt with 80 ms pushes and the first three AMI SDM sessions from the third test shard. Only the center chunk length changed within the larger-buffer preset. Durations are 180 seconds per excerpt. Raw lag counts the delay until the API first exposes each 10 ms frame. The serial simulation also adds measured inference time and queue delay on a single consumer. The final intervals were scored after flushing.
+
+| Nominal input buffer | DER | Solo coverage | Wrong among assigned | Exposed overlap | Wall RTF | CPU s / audio s | Raw lag p95 | Serial p95 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 21.20 s | 17.81% | 85.76% | 0.46% | 39.72% | 0.0505 | 0.1982 | 20.15 s | 21.17 s |
+| 8.08 s | 17.97% | 85.95% | 0.55% | 42.46% | 0.0832 | 0.3295 | 7.75 s | 8.39 s |
+| 4.08 s | 19.36% | 84.82% | 0.96% | 41.64% | 0.1432 | 0.5685 | 3.95 s | 4.53 s |
+
+The 8.08 s setting is a candidate for background review where the largest buffer would take too long. All three still reported one speaker during roughly two fifths of annotated overlap. These Linux numbers are independent of the Android JNI test.
+
+### 25 · Suppress risky single-speaker claims using the same probabilities
+
+[Overlap comparison](https://github.com/fire17/ChronicleAtlas/actions/runs/50731649457) applied two segmenters to a single native stream. The [v0.3.1 defaults](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/v0.3.1/src/asr/diar/diar_pipeline.h) use 0.641 onset and 0.561 offset. The second pass uses 0.441 and 0.361 with all duration settings unchanged. Using its labels directly doubled wrong assignments on two additional recordings. Instead, the secondary intervals can mark suspected concurrent speech and withhold a primary solo claim there. A separate comparison uses the 2 s rolling pyannote overlap detector as the mask.
+
+| Group | Solo policy | Coverage | Wrong among assigned | Exposed overlap | Overlap F1 |
+|---|---|---:|---:|---:|---:|
+| First three | Native | 81.85% | 0.80% | 33.65% | 0.5946 |
+| First three | Lower thresholds only | 84.49% | 1.93% | 30.06% | 0.6799 |
+| First three | Secondary native mask | 81.28% | 0.70% | 23.43% | 0.6799 |
+| First three | Pyannote mask | 80.88% | 0.81% | 21.65% | 0.7163 |
+| Two more | Native | 84.81% | 0.56% | 39.87% | 0.4879 |
+| Two more | Lower thresholds only | 86.21% | 1.12% | 38.77% | 0.5021 |
+| Two more | Secondary native mask | 84.62% | 0.56% | 31.58% | 0.5021 |
+| Two more | Pyannote mask | 84.44% | 0.56% | 33.18% | 0.4705 |
+
+The first three excerpts had 38.78 s annotated concurrency and the two additional excerpts only 3.74 s. The second native mask avoided 310 ms of exposed overlap in the additional group at a small coverage cost and without repeating inference. Overlap F1 uses the union of predicted concurrent speech and the mask. Raw speaker timelines stay available for review.
