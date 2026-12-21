@@ -299,6 +299,7 @@ class MicrophoneTest {
             until("finalize") { Capture.status == "idle" && !foreground() }
             val audit = AudioIntegrity.audit(ctx,id)
             check(audit.getString("state") == "verified")
+            report("input",JSONObject().put("inputSignal",audit.getJSONObject("inputSignal")))
             val segments = Archive.segments(ctx,id)
             val full = segments.filter { it.durationMs >= 6_000 }
             check(full.size >= 3)

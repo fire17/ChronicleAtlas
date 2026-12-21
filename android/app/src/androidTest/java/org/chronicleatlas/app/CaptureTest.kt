@@ -336,6 +336,7 @@ class CaptureTest {
         InputFactory.availableBytes = null
         val report = AudioIntegrity.audit(ctx, id)
         assertEquals("low_storage", report.getString("stopReason"))
+        assertTrue(report.getJSONObject("inputSignal").getBoolean("checkpointOnly"))
         assertTrue(report.getLong("durationMs") >= safe)
         assertEquals(0, report.getInt("gaps"))
         assertEquals(0, report.getInt("corruptSegments"))
@@ -369,9 +370,49 @@ class CaptureTest {
         assertTrue(report.getInt("routeChanges") >= 2)
         assertTrue(report.getInt("signalWarnings") >= 1)
         assertEquals(2, openings.get())
+        val observations = report.getJSONObject("inputSignal")
+        assertFalse(observations.getBoolean("checkpointOnly"))
+        assertEquals(2,observations.getInt("runs"))
+        assertEquals(0L,observations.getLong("policyObservedSamples"))
         val chunks = Archive.segments(ctx,id)
         assertEquals(2, chunks.size)
         assertEquals(chunks.first().durationMs, chunks.last().offsetMs)
+    }
+
+    @Test fun inputDiagnosticsSeparateShortDigitalZeroRunsFromPolicyReports() {
+        launch()
+        val tone = Tone()
+        InputFactory.synthetic = {
+            object : AudioInput by tone {
+                var packets = 0
+                var checks = 0
+                override fun isSilenced() = checks++ == 0
+                override fun read(buffer: ByteBuffer, length: Int): Int {
+                    if (packets++ % 24 >= 8) return tone.read(buffer,length)
+                    repeat(length) { buffer.put(it,0.toByte()) }
+                    Thread.sleep(4)
+                    return length
+                }
+            }
+        }
+        ok("start","consent" to true)
+        await("intermittent signal") { Capture.savedMs >= 4000 }
+        val id = checkNotNull(Capture.id)
+        created += id
+        ok("stop")
+        await("signal finalization") { Capture.status == "idle" }
+        val audit = AudioIntegrity.audit(ctx,id)
+        assertEquals("verified",audit.getString("state"))
+        assertTrue(audit.getInt("signalWarnings") >= 1)
+        val signal = audit.getJSONObject("inputSignal")
+        val samples = signal.getLong("inputSamples")
+        assertEquals(Adts.RATE,signal.getInt("sampleRate"))
+        assertEquals(1,signal.getInt("runs"))
+        assertFalse(signal.getBoolean("checkpointOnly"))
+        assertEquals(samples,signal.getLong("policyObservedSamples"))
+        assertTrue(signal.getLong("policySilencedSamples") in 1L until samples)
+        assertTrue(signal.getLong("zeroPacketSamples") in 1L until samples)
+        assertEquals(8L*Adts.SAMPLES,signal.getLong("longestZeroSamples"))
     }
 
     @Test fun persistentDeadRouteHasABoundedRetryBudget() {

@@ -9,7 +9,7 @@ import java.nio.ByteBuffer
 
 internal interface AudioInput {
     fun start()
-    fun isSilenced(): Boolean = false
+    fun isSilenced(): Boolean? = null
     fun routeId(): Int? = null
     fun read(buffer: ByteBuffer, length: Int): Int
     fun stop()
@@ -38,8 +38,8 @@ internal class Microphone : AudioInput {
     }
     override fun routeId(): Int? = runCatching { recorder.routedDevice?.id }.getOrNull()
 
-    override fun isSilenced(): Boolean = Build.VERSION.SDK_INT >= 29 &&
-        runCatching { recorder.activeRecordingConfiguration?.isClientSilenced == true }.getOrDefault(false)
+    override fun isSilenced(): Boolean? = if (Build.VERSION.SDK_INT < 29) null else
+        runCatching { recorder.activeRecordingConfiguration?.isClientSilenced }.getOrNull()
 
     override fun read(buffer: ByteBuffer, length: Int): Int {
         // A stalled input route must never prevent the user from stopping.

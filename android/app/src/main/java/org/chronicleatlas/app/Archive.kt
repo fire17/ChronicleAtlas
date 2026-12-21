@@ -196,6 +196,7 @@ internal object Archive {
 /** Single writer. Progress is measured in encoded frames rather than wall clock ticks. */
 internal class Journal(private val context: Context, private val json: JSONObject) {
     val id: String = json.getString("id")
+    val input = InputSignal()
     val profile = RecordingProfile.restored(json.optInt("segmentSeconds"), json.optInt("bitrateKbps"))
     private val folder = Archive.dir(context, id)
     private val digest = AudioIntegrity.digest()
@@ -240,6 +241,7 @@ internal class Journal(private val context: Context, private val json: JSONObjec
         json.put("bytes", json.getLong("bytes") + file.length())
             .put("segments", json.getInt("segments") + 1).put("durationMs", Capture.savedMs)
             .put("endedAt", wall + Adts.ms(frames) - Adts.ms(start))
+        input.snapshot(checkpointOnly=true)?.let { json.put("inputSignal",it) }
         Archive.write(folder, json)
         runCatching { AudioBackup.onSeal(context, json, file, start) }
             .onFailure { Capture.error("Audio saved. Retry folder backup in settings.") }
@@ -251,8 +253,10 @@ internal class Journal(private val context: Context, private val json: JSONObjec
 
     fun finish() {
         seal()
-        if (frames > 0L) Archive.write(folder, json.put("status", "completed").put("stopReason", "completed"))
-        else folder.deleteRecursively()
+        if (frames > 0L) {
+            input.snapshot(checkpointOnly=false)?.let { json.put("inputSignal",it) }
+            Archive.write(folder, json.put("status", "completed").put("stopReason", "completed"))
+        } else folder.deleteRecursively()
     }
 
     fun routeChanged() {
@@ -267,7 +271,10 @@ internal class Journal(private val context: Context, private val json: JSONObjec
         // Never promote a torn frame on I/O failure. Recovery validates the valid prefix.
         runCatching { stream?.close() }
         stream = null
-        runCatching { Archive.write(folder, json.put("stopReason", reason)) }
+        runCatching {
+            input.snapshot(checkpointOnly=true)?.let { json.put("inputSignal",it) }
+            Archive.write(folder, json.put("stopReason", reason))
+        }
     }
 }
 

@@ -108,6 +108,7 @@ internal object AudioIntegrity {
             .put("gaps", gaps).put("corruptSegments", corrupt).put("metadataMismatch", mismatch)
             .put("preservedFragments", fragments).put("routeChanges", stored.optInt("routeChanges"))
             .put("signalWarnings", stored.optInt("signalWarnings"))
+            .apply { stored.optJSONObject("inputSignal")?.let { put("inputSignal",it) } }
             .put("stopReason", stored.optString("stopReason",
                 if (stored.optBoolean("recovered")) "process_loss" else "completed"))
     }

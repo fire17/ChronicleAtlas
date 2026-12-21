@@ -1,0 +1,38 @@
+package org.chronicleatlas.app
+
+import org.json.JSONObject
+
+/** Aggregate microphone observations. No sample values, voice features or transcripts. */
+internal class InputSignal {
+    private var total = 0L
+    private var zero = 0L
+    private var consecutive = 0L
+    private var longest = 0L
+    private var observed = 0L
+    private var silenced = 0L
+    private var runs = 0
+
+    /** Count only accepted input, excluding encoder padding and unrecorded pause intervals. */
+    fun submit(count: Int, allZero: Boolean, policySilenced: Boolean?, newRun: Boolean) {
+        if (newRun) {
+            consecutive = 0
+            runs++
+        }
+        total += count
+        if (allZero) {
+            zero += count
+            consecutive += count
+            longest = maxOf(longest,consecutive)
+        } else consecutive = 0
+        if (policySilenced != null) observed += count
+        if (policySilenced == true) silenced += count
+    }
+
+    fun snapshot(checkpointOnly: Boolean): JSONObject? {
+        if (total == 0L) return null
+        return JSONObject().put("sampleRate",Adts.RATE).put("inputSamples",total)
+            .put("zeroPacketSamples",zero).put("longestZeroSamples",longest)
+            .put("policyObservedSamples",observed).put("policySilencedSamples",silenced)
+            .put("runs",runs).put("checkpointOnly",checkpointOnly)
+    }
+}

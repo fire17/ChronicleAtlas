@@ -256,7 +256,7 @@ class RecorderService : Service() {
         var samples = 0L
         var lastSignal = 0L
         var nextPolicyCheck = 0L
-        var policySilenced = false
+        var policySilenced: Boolean? = null
         var route: Int? = null
         var failure: String? = null
         val pcmBytes = Adts.SAMPLES * 2
@@ -314,7 +314,7 @@ class RecorderService : Service() {
                             policySilenced = recorder.isSilenced()
                             nextPolicyCheck = samples + Adts.RATE
                         }
-                        val muted = policySilenced || (samples - lastSignal) >= 10L * Adts.RATE
+                        val muted = policySilenced == true || (samples - lastSignal) >= 10L * Adts.RATE
                         if (muted != Capture.muted) {
                             Capture.muted = muted
                             if (muted) {
@@ -324,6 +324,7 @@ class RecorderService : Service() {
                             updateNotification()
                         }
                         codec.queueInputBuffer(input, 0, pcmBytes, pts, 0)
+                        journal.input.submit(count/2,peak == 0,policySilenced,samples == 0L)
                         samples += Adts.SAMPLES
                     }
                 }
