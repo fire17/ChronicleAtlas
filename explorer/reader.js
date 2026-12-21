@@ -33,7 +33,7 @@ function renderTop(){
   ib('plus','plus',t('Zoom in','התקרבות'))+ib('fit','fit',t('Fit everything','התאמה למסך'));
  $('#legend').innerHTML='<span><i class="spot" data-tone="#95c8fc"></i>'+t('Topic','נושא')+'</span><span><i class="spot squaremark" data-tone="#ffdfaa"></i>'+t('Insight','תובנה')+'</span><span>'+icon('link',14)+t('Linked evidence','קשר למקור')+'</span>';
  if(isVoice){
-  $('#legend').innerHTML='<b>'+t('Outer → inner','מבחוץ פנימה')+'</b>'+[...d.voices.values(),{name:t('Overlap risk','חשד לחפיפה'),color:'#efba70'},{name:t('Unassigned','ללא שיוך'),color:'#758397'}].map(v=>'<span>'+dot(v)+bdi(v.name)+'</span>').join('');
+  $('#legend').innerHTML='<b>'+t('Outer → inner','מבחוץ פנימה')+'</b>'+[...d.voices.values(),{name:t('Overlap risk','חשד לחפיפה'),color:'#ff857e'},{name:t('Unassigned','ללא שיוך'),color:'#758397'}].map(v=>'<span>'+dot(v)+bdi(v.name)+'</span>').join('');
   $('#tools [data-act=route]').hidden=true;
  }
  $('#legend').classList.toggle('voiceLegend',isVoice);
@@ -186,7 +186,7 @@ function voicesView(){
   for(const [who,why,c] of n.checks)if(who)map.set(who,(map.get(who)||0)+c);else if(why==='overlap')risk+=c;else untagged+=c;
  }
  const segs=opts.map((o,i)=>[o.name,map.get(o.name)||0,o.color]);
- segs.push([t('Overlap risk','סכנת חפיפה'),risk,'#efba70'],[t('Other unassigned','ללא שיוך'),untagged,'#758397']);
+ segs.push([t('Overlap risk','סכנת חפיפה'),risk,'#ff857e'],[t('Other unassigned','ללא שיוך'),untagged,'#758397']);
  const signal=segs.slice(0,-2).reduce((s,a)=>s+a[1],0);
  let body='<p class="disclaimer">'+t('A voice label is a hypothesis. Counts are transcript units. Some words span several units.','שיוכי הקול משוערים. הספירה ביחידות תמלול. מילה אחת עשויה לכלול כמה יחידות.')+'</p>';
  if(!sum)return [top,body+'<p class="empty">'+t('No reviewed voice evidence in this window.','אין ראיות קוליות בחלון זה.')+'</p>'];

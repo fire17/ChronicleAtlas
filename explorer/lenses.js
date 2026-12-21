@@ -83,7 +83,7 @@ function voiceClock(c,w,h){
  if(wheelData?.d!==d||wheelData.n!==n){
   const names=Array.from(d.voices.values());
   const rings=names.map(a=>({name:a.name,color:a.color}));
-  rings.push({name:'overlap',color:'#efba70'},{name:'unknown',color:'#758397'});
+  rings.push({name:'overlap',color:'#ff857e'},{name:'unknown',color:'#758397'});
   for(const ring of rings){ring.val=new Uint32Array(n);ring.rows=new Array(n)}
   const m=new Map(names.map((a,i)=>[a.name,i]));
   for(const s of d.sources){

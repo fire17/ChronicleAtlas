@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>From audio to atlas · Development replay</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#153337;--paper:#f7f5ed;--muted:#54676a;--line:#15333726;--a:#10786c;--dark:#133139;--accent:#ffdaa0;--serif:"Iowan Old Style",Georgia,serif;--mono:Menlo,Consolas,monospace}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+button,a,input,select{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+input[type=search]{cursor:text}
+a{text-underline-offset:4px}
+button{border:0;background:none;display:inline-flex;justify-content:center;align-items:center;gap:8px;padding:0}
+button:hover:not(:disabled),a:hover{color:var(--a)}
+button:disabled{opacity:.42;cursor:default}
+:focus-visible{outline:2px solid #d6812c;outline-offset:4px}
+h1,h2,h3,p{margin:0}
+article,section,aside{min-width:0}
+main{max-width:1600px;margin:0 auto;padding:0 clamp(20px,4.3vw,82px) 45px}
+.upper,time,.mono{font:12px/1.42 var(--mono);letter-spacing:.04em}
+.upper{text-transform:uppercase;letter-spacing:.095em}
+header,.row,#series,.ctl,.metric,.titleRow,.identity,.links,.selects,.split{display:flex;align-items:center;gap:15px}
+.grow{flex:1}
+header{min-height:72px;border-bottom:1px solid var(--line);justify-content:space-between}
+.identity{font:24px var(--serif);letter-spacing:-.02em;gap:11px}
+.identity svg{color:var(--a)}
+.links a{font-size:13px}
+header .upper{color:var(--muted)}
+.titleRow{padding:28px 0 27px;align-items:end;justify-content:space-between}
+h1{font:normal clamp(44px,4.8vw,81px)/1 var(--serif);letter-spacing:-.042em}
+.titleRow p{color:var(--muted);margin-top:10px;font-size:15px}
+.elapsed{text-align:end;line-height:1.12}
+.elapsed strong{font:normal 32px var(--serif);letter-spacing:-.03em}
+.elapsed div{color:var(--muted);margin-top:6px}
+#studio{display:grid;grid-template-columns:minmax(0,1fr) clamp(315px,29vw,440px);gap:0;background:var(--dark);color:#f2f4ee;border-radius:19px;box-shadow:0 6px 16px #092c340a;overflow:hidden}
+#plot{padding:26px clamp(19px,2.3vw,40px) 22px}
+#plot .upper,.sub{color:#bbd1d0}
+#plot .row{flex-wrap:wrap;gap:7px 20px}
+#plot .metric{align-items:baseline;gap:7px}
+.metric strong{font:normal 40px/1 var(--serif);font-variant-numeric:tabular-nums}
+.metric span{font-size:13px;color:#bad1cd}
+.sub{font-size:12px}
+#chart{width:100%;display:block;cursor:crosshair;touch-action:none;height:285px}
+#series{gap:4px 14px;flex-wrap:wrap;padding-top:6px;color:#cddada;font-size:12px;min-height:40px}
+#series button{gap:6px;min-height:31px;border-bottom:1.5px solid transparent}
+#series button[aria-pressed=true]{border-color:currentColor;color:white}
+#series button[aria-pressed=false]{color:#b3c4c8}
+#studio button:hover:not(:disabled),#studio a:hover{color:var(--accent)}
+i{width:9px;height:9px;display:inline-block;border-radius:2px;flex:none;background:var(--color)}
+#studio time{font-size:17px;color:var(--accent);letter-spacing:0}
+.ctl{gap:13px;border-top:1px solid #ffffff29;margin-top:11px;padding-top:17px}
+.ctl button,#arrows button{width:32px;height:34px;border:1px solid #ffffff2b;border-radius:50%}
+.ctl button#play{width:41px;height:41px;background:var(--accent);color:var(--ink)}
+.ctl button#play:hover{color:var(--a)}
+#range{flex:1;min-width:30px;accent-color:var(--accent);margin:0;direction:ltr}
+#studio aside{padding:27px clamp(20px,2.3vw,38px);background:linear-gradient(155deg,#22444a,#183b40);display:flex;flex-direction:column;gap:13px}
+#arrows{gap:8px;color:var(--accent)}
+#arrows .upper{font-size:11px}
+#arrows button{height:30px;width:30px;border-radius:7px}
+#now{font:30px/1.02 var(--serif);letter-spacing:-.03em}
+#phase{padding-top:9px;display:flex;gap:10px;align-items:center;color:var(--accent);font-size:13px}
+#blurb{color:#d6e5df;font-size:14px;line-height:1.56;min-height:83px}
+#code{border-top:1px solid #ffffff25;padding-top:15px}
+#code p{font-size:14px;line-height:1.52;margin-top:10px}
+#code a{color:var(--accent)}
+#code .upper{font-size:10.5px;letter-spacing:.05em}
+#workflows{border-top:1px solid #ffffff25;padding-top:12px}
+#track{display:flex;gap:1px;height:6px;border-radius:2px;overflow:hidden;margin:9px 0}
+#numbers{display:flex;gap:3px 12px;flex-wrap:wrap;font-size:11.5px;color:#dae3df}
+#numbers i{width:7px;height:7px;margin-inline-end:5px}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--line);margin:28px 0 32px;padding-bottom:28px}
+.summary button{display:block;text-align:start;padding:0 clamp(17px,2.4vw,39px);border-inline-start:1px solid var(--line)}
+.summary button:first-child{border:0;padding-inline-start:0}
+.summary button:last-child{padding-inline-end:0}
+.summary b{font:normal 31px var(--serif);letter-spacing:-.02em;display:block;margin-bottom:7px}
+.summary .upper{display:block;color:var(--a);margin-bottom:8px}
+.summary p{font-size:14px;color:var(--muted)}
+.heading{font:32px/1.2 var(--serif);letter-spacing:-.025em}
+.selects{justify-content:space-between;flex-wrap:wrap;margin:17px 0 10px}
+nav{display:flex;gap:18px}
+nav button{font-weight:500;color:var(--muted);border-bottom:2px solid transparent;padding:7px 0}
+nav button[aria-pressed=true]{color:var(--ink);border-color:var(--a)}
+input[type=search],select{color:var(--ink);background:transparent;border:1px solid #15333738;border-radius:8px;min-height:39px;padding:8px 12px;font-size:14px;min-width:0}
+#rows{border-top:1px solid var(--line)}
+#rows .record{border-bottom:1px solid var(--line);display:flex;align-items:center;gap:18px;padding:0 9px}
+.record button{flex:1;text-align:start;min-height:63px;justify-content:start;gap:19px;padding:10px 0}
+.record.active{background:#1777660e;box-shadow:inset 3px 0 0 var(--a)}
+.record small{display:block;margin-top:4px;font-size:13px;color:var(--muted)}
+.record time{color:var(--muted);font-size:13px}
+.record .cat{min-width:110px;display:flex;gap:9px;align-items:center;font-size:13px}
+.record a{font-size:12px}
+.record strong{font-weight:550}
+.record .text{overflow-wrap:anywhere;min-width:0}
+.note{margin:12px 0;color:var(--muted);font-size:13px;max-width:100ch}
+#more{display:block;background:var(--ink);color:#fff;border-radius:22px;margin:20px auto;padding:10px 22px}
+#more:hover{color:var(--accent)}
+footer{padding-top:20px;display:flex;gap:15px;align-items:baseline}
+footer p{flex:1}
+[hidden]{display:none!important}
+@media(max-width:1050px){
+ main{padding-inline:22px}
+ #studio{grid-template-columns:minmax(0,1fr) 305px}
+ .ctl{gap:9px}#series{gap:3px 10px}
+ .titleRow p{font-size:14px}
+ .summary b{font-size:26px}
+}
+@media(max-width:830px){
+ #studio{display:block}
+ #studio aside{gap:11px}
+ #blurb{min-height:0}
+ #chart{height:245px}
+ .elapsed{display:none}
+ .record .cat{min-width:83px;font-size:11px}
+ .titleRow{padding:23px 0}
+ header .upper{display:none}
+}
+@media(max-width:630px){
+ main{padding-inline:14px}header{min-height:59px}
+ .titleRow p{font-size:13px}
+ .identity{font-size:21px}
+ #plot{padding:17px 14px}
+ #arrows .upper{font-size:10px}
+ .metric strong{font-size:31px}
+ #series{display:grid;grid-template-columns:repeat(3,1fr);gap:1px 6px}
+ #series button{justify-content:start;font-size:11.5px}
+ .ctl{gap:7px}.ctl button{width:29px;height:29px}
+ #studio time{font-size:14px}
+ .summary{display:block;margin:18px 0;padding:0 0 6px}
+ .summary button{padding:14px 0;border-inline-start:0;width:100%}
+ .summary b{font-size:25px}
+ .summary .upper{font-size:11px;margin-bottom:4px}
+ .selects .row{width:100%}
+ input[type=search],select{font-size:16px;width:100%}
+ nav{width:100%;justify-content:space-between;gap:8px;font-size:14px}
+ .record button{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;align-items:baseline}
+ .record .text{grid-column:1/-1;font-size:14px}
+ .record .cat{font-size:12px}
+ #rows .record{align-items:baseline;gap:2px;padding:1px 5px}
+ .record .cat{min-width:0}
+ .record time{font-size:11px}
+ .record a{font-size:11px}
+ footer{display:block}
+}
+</style></head>
+<body><main>
+<header><div class="identity"><svg viewBox="0 0 40 40" width="33" height="33" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="20" cy="20" r="17"/><ellipse cx="20" cy="20" rx="8" ry="19" transform="rotate(35 20 20)"/><ellipse cx="20" cy="20" rx="18" ry="8" transform="rotate(26 20 20)"/><circle r="2.5" cx="20" cy="20" fill="currentColor"/></svg>Chronicle Atlas</div><span class="upper">Development replay &nbsp; / &nbsp; 01</span><div class="links"><a href="#ledger">Work log ↓</a><a href="Chronicle-Atlas-Progress.pdf">PDF ↗</a></div></header>
+<section class="titleRow">
+<div><h1>From audio to atlas</h1><p id="dateline"></p></div>
+<div class="elapsed"><strong id="duration"></strong><div class="upper">Elapsed time</div></div>
+</section>
+<section id="studio">
+<article id="plot">
+<div class="row"><div class="metric"><strong id="count"></strong><span id="label">commits</span></div><span class="grow"></span><span class="sub" id="period"></span></div>
+<svg id="chart" role="img" aria-label="Cumulative commits over time, with each 15 minute interval broken down by work area below"></svg>
+<div id="series"></div>
+<div class="ctl">
+<button id="play" aria-label="Replay session"></button><button id="prev" aria-label="Previous commit">‹</button><button id="next" aria-label="Next commit">›</button>
+<input type="range" min="0" step="1" id="range" aria-label="Session time"><time id="stamp"></time>
+</div>
+</article>
+<aside><div class="row" id="arrows"><span class="upper grow" id="position"></span><button id="before" aria-label="Previous milestone">←</button><button id="after" aria-label="Next milestone">→</button></div>
+<div id="phase"></div>
+<h2 id="now"></h2>
+<p id="blurb"></p>
+<div class="grow"></div>
+<div id="code"><div class="row"><div class="upper grow" id="curr"></div><a class="mono" id="sha" target="_blank" rel="noopener noreferrer"></a></div><p id="subject"></p></div>
+<div id="workflows"><div class="row"><span class="sub" id="runstat"></span></div><div id="track"></div><div id="numbers"></div></div>
+</aside></section>
+<div class="summary" id="proof"></div>
+<section id="ledger">
+<h2 class="heading">Work log</h2>
+<div class="selects"><nav id="tabs"></nav>
+<div class="row"><input id="query" autocomplete="off" type="search" placeholder="Find a change…" aria-label="Find a change"><select id="filter" aria-label="Filter records"></select></div></div>
+<p class="note" id="rowsNote"></p>
+<div id="rows"></div><button id="more">Show more</button>
+</section>
+<footer><p class="note">Times use the Jerusalem time zone. The report combines Git commit times, GitHub Actions runs and private recording checkpoints. Each commit has one primary area chosen from its subject. The workflow history uses the latest attempt per run and counts outcomes at the last recorded update. Activity measures work volume. Quality depends on the evidence for each result.</p><a href="#studio">Back to chart ↑</a></footer>
+</main>
+<script id="report" type="application/json">@@DATA@@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const {start,end,names,commits,runs,milestones,highlights}=JSON.parse($('report').textContent);
+const K=Object.keys(names),span=end-start;
+const colors=['#80dabe','#9fbaf7','#f5ac70','#e4a0d8','#bfbcad'];
+const light=['#15796f','#5774b8','#db8042','#965282','#9d9b8e'];
+const outcomes={success:'passed',failure:'failed',cancelled:'cancelled',pending:'pending'};
+const tones=['#83d5af','#ff9186','#adc0bf','#f2ce7d'];
+const git='https://github.com/fire17/ChronicleAtlas/';
+const fmt=n=>n.toLocaleString('en-US');
+const tz={timeZone:'Asia/Jerusalem'};
+const clockFmt=new Intl.DateTimeFormat('en-GB',{...tz,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+const clock=t=>clockFmt.format(t*1000),hm=t=>clock(t).slice(0,5);
+const esc=s=>String(s).replace(/[<>&"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const state={time:end,category:'',index:null,tab:0,limit:24,playing:false,ms:0,commit:null};
+const dot=c=>'<i style="--color:'+c+'"></i>';
+const cats=Object.keys(outcomes);
+const modes=['Milestones','Commits','Workflows'];
+const svg=$('chart');
+const limit=(x,l,h)=>Math.min(h,Math.max(l,x));
+const f=(t)=>limit((t-start)/span,0,1);
+const legend=()=>['',...K].map((k,i)=>'<button data-series="'+k+'" aria-pressed="'+(state.category===k)+'">'+(k?dot(colors[i-1])+esc(names[k])+' '+commits.filter(a=>a[1]===k).length:'All areas')+'</button>').join('');
+const chartText=(x,y,t,color='#b6cdca',anchor='start',sz=11)=>'<text x="'+x+'" y="'+y+'" text-anchor="'+anchor+'" fill="'+color+'" style="font: '+sz+'px Menlo,Consolas,monospace">'+esc(t)+'</text>';
+const rect=(x,y,w,h,c,o=1)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+c+'" opacity="'+o+'" rx="1.2"/>';
+const circle=(x,y,r,c)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"/>';
+let W,H,X,Y,width,col,current=[],bars=[],maxN,events=[];
+const tx=t=>X+width*f(t);
+function scene(){
+ W=svg.clientWidth;H=svg.clientHeight;X=31;Y=H*.435;width=W-X-17;
+ if(width<60)return;
+ const slim=W<520;
+ col=state.category?colors[K.indexOf(state.category)]:'#a2e6c1';
+ current=commits.map((r,i)=>[...r,i]).filter(r=>!state.category||r[1]===state.category);
+ bars=[];
+ for(let a=start;a<end;a+=900){
+  const b=Math.min(a+900,end);
+  const group=current.filter(r=>r[0]>=a&&r[0]<(b===end?end+1:b));
+  bars.push({a,b,group,x:tx(a),w:tx(b)-tx(a)});
+ }
+ const floor=H-28,unit=Y-22;
+ const max=current.length;
+ const py=n=>Y-n*unit/Math.max(1,max);
+ const peak=Math.max(1,...bars.map(i=>i.group.length));
+ const k=(floor-Y-46)/peak;
+ maxN=peak;
+ let s='';
+ for(const n of [0,Math.round(max/2),max]){
+  const y=py(n);
+  s+=rect(X,y,width,.8,'#789698',.34)+chartText(X-6,y+4,n,'#b6cdca','end');
+ }
+ let path='M'+X+' '+Y;
+ current.forEach(([a],i)=>{path+='H'+tx(a).toFixed(1)+'V'+py(i+1).toFixed(1)});
+ path+='H'+(X+width);
+ s+='<defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="'+col+'" stop-opacity=".24"/><stop stop-color="'+col+'" offset="1" stop-opacity=".03"/></linearGradient></defs>';
+ s+='<path d="'+path+'V'+Y+'H'+X+'Z" fill="url(#area)"/><path fill="none" d="'+path+'" stroke="'+col+'" stroke-width="2.4" stroke-linejoin="round"/>';
+ s+=chartText(X+4,15,'CUMULATIVE',col);
+ events=[];
+ for(const [i,[tm,a,flag,title]] of milestones.entries()){
+  const x=tx(tm),y=py(current.filter(c=>c[0]<=tm).length);
+  const danger=['Failure','Blocked'].includes(flag);
+  s+=circle(x,y,danger?4.5:2.65,danger?'#ff9787':'#eaf5eb');
+  events.push({x,y,i,tm});
+ }
+ s+=chartText(X+3,Y+24,'PER 15 MIN','#c9dad6');
+ s+=chartText(X+width-4,Y+24,'PEAK  '+peak,'#ffdaa0','end');
+ for(const v of [0,peak]){
+  s+=rect(X,floor-k*v,width,.7,'#789698',.42)+chartText(X-7,floor-k*v+4,v,'#b6cdca','end');
+ }
+ for(const {group,x,w} of bars){
+  let y=floor;
+  for(const [j,a] of K.entries()){
+   const v=group.filter(q=>q[1]===a).length;if(!v)continue;
+   y-=v*k;s+=rect(x+w*.095,y,w*.81,Math.max(.9,v*k-.8),colors[j]);
+  }
+ }
+ for(let a=start;a<end-1800;a+=3600*(slim?2:1)){
+  if(a!==start&&tx(end)-tx(a)<60)continue;
+  s+=chartText(tx(a),H-6,hm(a),'#b6cdca','middle');
+ }
+ s+=chartText(W-1,H-6,hm(end),'#b6cdca','end');
+ svg.innerHTML=s+'<g id="cursor"></g>';
+ $('series').innerHTML=legend();paint();
+}
+const icon=k=>'<svg width="17" height="17" viewBox="0 0 20 20" fill="currentColor"><path d="'+(k?'M4 3h4v14H4zM12 3h4v14h-4z':'M4 2L18 10 4 18Z')+'"/></svg>';
+function paint(){
+ const tm=state.time;
+ const i=milestones.findLastIndex(r=>r[0]<=tm);
+ const [t,a,flag,title,detail]=milestones[i];
+ state.ms=i;
+ const j=state.index==null?current.findLastIndex(r=>r[0]<=tm):state.index;
+ const commit=current[j];
+ state.commit=j;
+ $('prev').disabled=j<0||j===0&&tm===current[0][0];
+ $('next').disabled=j>=current.length-1;
+ $('before').disabled=i<=0&&tm===start;
+ $('after').disabled=i>=milestones.length-1;
+ $('count').textContent=fmt(j+1);
+ $('label').textContent=(state.category?names[state.category].toLowerCase()+' ':'')+((j+1)===1?'commit':'commits');
+ $('stamp').textContent=clock(tm);
+ $('range').value=tm-start;$('range').setAttribute('aria-valuetext',clock(tm));
+ $('position').textContent='Milestone '+(i+1)+' / '+milestones.length;
+ $('phase').innerHTML=dot(['Failure','Blocked'].includes(flag)?'#ff9186':colors[K.indexOf(a)])+clock(t)+'  ·  '+esc(flag);
+ $('now').textContent=title;
+ $('blurb').textContent=detail;
+ $('curr').textContent=commit?names[commit[1]]+' · '+clock(commit[0]):'First commit pending';
+ $('sha').hidden=!commit;
+ if(commit){$('sha').textContent=commit[2]+' ↗';$('sha').href=git+'commit/'+commit[2]}
+ $('subject').textContent=commit?commit[3]:'';
+ const counts=[0,0,0,0];
+ for(const r of runs)if(r[0]<=tm)counts[tm<r[1]?3:cats.indexOf(r[2])]++;
+ $('runstat').textContent=fmt(counts.reduce((s,x)=>s+x,0))+' workflow runs by '+hm(tm);
+ $('track').innerHTML=counts.map((n,i)=>n?'<div style="flex:'+n+';background:'+tones[i]+'"></div>':'').join('');
+ $('numbers').innerHTML=counts.map((n,i)=>'<span>'+dot(tones[i])+n+' '+outcomes[cats[i]]+'</span>').join('');
+ if($('cursor')){
+  const x=tx(tm),q=bars[Math.min(bars.length-1,Math.floor((tm-start)/900))];
+  $('period').textContent=hm(q.a)+'–'+hm(q.b)+'  ·  '+q.group.length+' in interval';
+  const y=Y-(Y-22)*(j+1)/Math.max(1,current.length);
+  $('cursor').innerHTML=rect(q.x,Y+36,q.w,H-61-Y,'#ffdc9e',.083)+rect(x,17,Math.max(0,X+width-x),H-43,'#0d242d',.54)+rect(x-1,13,1.5,H-38,'#ffdaa0')+circle(x,y,6,'#123237')+circle(x,y,4.2,'#ffdaa0');
+ }
+ document.querySelectorAll('.record.active').forEach(n=>n.classList.remove('active'));
+ const value=state.tab===0?i:state.tab===1?commit?.[4]:null;
+ if(value!=null)$('r'+value)?.classList.add('active');
+}
+function playKey(){
+ $('play').innerHTML=icon(state.playing);$('play').setAttribute('aria-label',state.playing?'Pause':'Replay session');
+}
+function stop(){state.playing=false;playKey()}
+function seek(t,index=null){stop();state.index=index;state.time=limit(Math.round(t),start,end);paint()}
+function jump(j){seek(milestones[limit(j,0,milestones.length-1)][0])}
+function step(j){j=limit(j,0,current.length-1);seek(current[j][0],j)}
+$('prev').onclick=()=>step(state.commit-(current[state.commit]?.[0]===state.time?1:0));
+$('next').onclick=()=>step(state.commit+1);
+$('before').onclick=()=>jump(state.ms-(milestones[state.ms][0]===state.time?1:0));
+$('after').onclick=()=>jump(state.ms+1);
+$('range').max=span;
+$('range').oninput=e=>seek(start+Number(e.target.value));
+$('play').onclick=()=>{
+ if(state.playing){stop();return}
+ if(state.time>=end)seek(start);
+ state.playing=true;state.index=null;playKey();
+ const then=performance.now(),offset=state.time;
+ let last=0;
+ function frame(now){
+  if(!state.playing)return;
+  if(now-last>90){state.time=Math.min(end,offset+Math.floor((now-then)*span/65000));paint();last=now}
+  if(state.time<end)requestAnimationFrame(frame);else stop();
+ }
+ requestAnimationFrame(frame);
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+function cursor(e){
+ const b=svg.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top;
+ const picked=events.map(v=>[Math.hypot(v.x-x,v.y-y),v]).sort((a,b)=>a[0]-b[0])[0];
+ if(picked?.[0]<10)jump(picked[1].i);
+ else seek(start+span*(x-X)/width);
+}
+svg.onpointerdown=e=>{svg.setPointerCapture(e.pointerId);cursor(e)};
+svg.onpointermove=e=>{if(svg.hasPointerCapture(e.pointerId))cursor(e)};
+$('series').onclick=e=>{
+ const cell=e.target.closest('[data-series]');if(!cell)return;
+ state.category=state.category===cell.dataset.series?'':cell.dataset.series;state.index=null;scene();
+};
+
+function records(){
+ const a=state.tab,q=$('query').value.toLowerCase().trim(),k=$('filter').value;
+ const rows=[milestones,commits,runs][a].map((r,i)=>[i,r]).filter(([,r])=>
+  (!k||k===r[a===2?2:1])&&(!q||[clock(r[0]),a===2?outcomes[r[2]]:names[r[1]],...r].join(' ').toLowerCase().includes(q)));
+ $('rowsNote').textContent=rows.length+' results. '+['Select a milestone to jump to that time.','Select a change for its place in the session. Use its hash to open the public commit.','Times show when each run started. Outcomes reflect the latest attempt at cutoff.'][a];
+ $('rows').innerHTML=rows.slice(0,state.limit).map(([i,r])=>{
+  const det=a===0?r[4]:a===2?(r[5]>1?'Attempt '+r[5]+' · ':'')+(r[1]>end?'In progress at cutoff':'Updated '+clock(r[1])):'';
+  const title=a===2?r[4]:r[3],name=a===2?outcomes[r[2]]:names[r[1]];
+  const url=a===1?git+'commit/'+r[2]:a===2?git+'actions/runs/'+r[3]:'';
+  const link=url?'<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+(a===1?r[2]:'Run')+' ↗</a>':'';
+  const shade=a===2?['#23795d','#bc483e','#797972','#b28929'][cats.indexOf(r[2])]:light[K.indexOf(r[1])];
+  return '<div id="r'+i+'" class="record"><button data-row="'+i+'"><time>'+clock(r[0])+'</time><span class="cat">'+dot(shade)+esc(name)+'</span>'+
+   '<span class="text"><strong>'+esc(title)+'</strong>'+(det?'<small>'+esc(det)+'</small>':'')+'</span></button>'+link+'</div>';
+ }).join('');
+ $('more').hidden=state.limit>=rows.length;paint();
+}
+function switchTab(i){
+ state.tab=i;state.limit=24;$('query').value='';
+ $('filter').innerHTML='<option value="">'+(i===2?'All outcomes':'All areas')+'</option>'+Object.entries(i===2?outcomes:names).map(([k,n])=>'<option value="'+k+'">'+esc(n)+'</option>').join('');
+ $('tabs').innerHTML=modes.map((v,j)=>'<button data-tab="'+j+'" aria-pressed="'+(j===i)+'">'+v+'</button>').join('');
+ records();
+}
+$('filter').onchange=$('query').oninput=()=>{state.limit=24;records()};
+$('tabs').onclick=e=>{if(e.target.dataset.tab)switchTab(+e.target.dataset.tab)};
+$('more').onclick=()=>{state.limit+=60;records()};
+function show(){$('studio').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})}
+$('rows').onclick=e=>{
+ const el=e.target.closest('button[data-row]');if(!el)return;
+ const i=Number(el.dataset.row);
+ if(state.tab===1){state.index=null;state.category='';scene();step(i)}
+ else seek((state.tab===0?milestones:runs)[i][0]);
+ show();
+};
+$('proof').innerHTML=highlights.map(([t,k,n,detail])=>'<button data-at="'+t+'"><span class="upper">'+esc(k)+' ↗</span><b>'+esc(n)+'</b><p>'+esc(detail)+'</p></button>').join('');
+$('proof').onclick=e=>{const a=e.target.closest('button');if(a){seek(+a.dataset.at);show()}};
+$('dateline').textContent=new Intl.DateTimeFormat('en-GB',{...tz,day:'numeric',month:'long',year:'numeric'}).format(start*1000)+'    ·    '+clock(start)+' – '+clock(end)+'    ·    Jerusalem';
+$('duration').textContent=Math.floor(span/3600)+'h '+Math.floor(span%3600/60)+'m '+span%60+'s';
+playKey();scene();switchTab(0);
+new ResizeObserver(scene).observe(svg);
+</script></body></html>
