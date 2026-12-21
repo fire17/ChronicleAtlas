@@ -70,6 +70,8 @@ class Atlas:
         if version != 2:
             from .wiki import initialize
             initialize(self)
+        from .recall import install
+        install(self)
 
     def close(self):
         self.db.close()
@@ -240,6 +242,8 @@ class Atlas:
             self.db.executemany("INSERT INTO citations VALUES(?,?,?)", [(uid, *ref) for ref in refs])
             for path in topics:
                 self._path(uid, path, seq)
+            from .recall import index
+            index(self,seq,uid)
             for relation, dst in edges:
                 target = self.db.execute("SELECT * FROM entries WHERE id=?", (dst,)).fetchone()
                 if not target or relation not in LINKS:
@@ -421,6 +425,7 @@ class Atlas:
                     break
         # Compact FTS segments so removed terms are no longer in old FTS pages.
         self.db.execute("INSERT INTO search(search) VALUES('optimize')")
+        self.db.execute("INSERT INTO recall_entries(recall_entries) VALUES('optimize')")
         self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return True
 

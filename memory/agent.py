@@ -10,6 +10,9 @@ TOOLS = {
     "search": ("Find transcript evidence by words or date. Each item has a media position and review state.",
                {"query":"","session":"","speaker":"","verified_only":False,"day":"","zone":"","start":0,"end":0,
                 "known":0,"after":[],"limit":25,"budget":24000}, []),
+    "recall": ("Rank current lexical matches in evidence or cards. Evidence represents distinct moments. Card results are interpretations. No historical retrieval or exhaustive paging.",
+               {"query":"","scope":"evidence","session":"","day":"","zone":"","start":0,"end":0,
+                "known":0,"limit":10,"budget":12000}, ["query"]),
     "browse": ("List interpretations linked to evidence. Specify valid time to hide superseded proposals.",
                {"topic":[],"project":"","kind":"","session":"","start":0,"end":0,"day":"","zone":"",
                 "known":0,"valid":0,"after":0,"limit":25,"minimum":0.0,"include_stale":False,
@@ -69,6 +72,9 @@ def query(g, operation, args):
         if "start" in args or "end" in args or "zone" not in args:
             raise ValueError("Provide an IANA time zone with a local date")
         args["start"],args["end"]=local_day(args.pop("day"),args.pop("zone"))
+    if operation=="recall":
+        from .recall import current
+        return current(g,**args)
     if operation=="wiki":
         from .wiki import page
         return page(g,**args)
