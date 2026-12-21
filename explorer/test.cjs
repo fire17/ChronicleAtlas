@@ -32,15 +32,19 @@ fs.mkdirSync(out,{recursive:true});
   await shot('focus');
   await act('route');await act('find');await tab.fill('#query','Wetlands');await tab.press('#query','Enter');
   await tab.locator('.routepath').waitFor();await shot('path');
-  await act('home');await act('mode','library');await tab.locator('#cardfilter').selectOption('k:action');
+  await act('home');await act('mode','library');await tab.locator('#folio .pageNote').first().waitFor();
+  await act('arrange','topic');await shot('journal');
+  await tab.locator('#folio .entryBody').first().click();await act('back');
+  await tab.locator('#cardfilter').selectOption('k:action');
   await tab.locator('#content .entry').first().click();await tab.locator('blockquote').first().waitFor();
   await shot('wiki');await act('mode','voices');await act('voice','0');await shot('voices');await act('home');
   await act('find');await tab.fill('#query','מים');await tab.press('#query','Enter');
   assert.match(await tab.locator('figure.selected blockquote').textContent(),/<script>throw 1/);
   await act('home');await act('date');await act('first');
+  await tab.locator('.spokenLine').waitFor();await shot('caption');
   await tab.locator('#window').selectOption('60000');await act('play');
   await tab.getByRole('button',{name:'Pause replay'}).click();await act('end');
-  await tab.locator('#window').selectOption('0');
+  await tab.locator('#window').selectOption('0');await act('home');
   for(const w of [1280,390,320]){
    await tab.setViewportSize({width:w,height:w>800?720:812});
    await tab.mouse.move(2,2);await shot('overview-'+w);
@@ -49,6 +53,7 @@ fs.mkdirSync(out,{recursive:true});
    assert(await tab.locator('header').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    assert(await tab.locator('.choices').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    await act('language');if(w<780)await act('sheet');
+   if(w===390){await act('mode','library');await shot('phone-journal');await act('mode','map')}
   }
   await tab.setViewportSize({width:1280,height:800});
   await tab.goto(url);

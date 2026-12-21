@@ -70,7 +70,7 @@ function visibleEdge(a,b,w,h){
 }
 function draw(now){
  view.frame=0;
- if(!d||!view.w)return;
+ if(!d||!view.w||S.mode==='library')return;
  if(view.tween){
   const to=view.tween,p=clamp((now-to.start)/to.duration,0,1),r=p*p*(3-2*p);
   cam.x=to.from.x+(to.x-to.from.x)*r;cam.y=to.from.y+(to.y-to.from.y)*r;

@@ -10,6 +10,7 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const fold=v=>String(v??'').normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replace(/\s+/g,' ').trim();
 const shorten=(s,l=60)=>Array.from(s).length<=l?s:Array.from(s).slice(0,l-1).join('').trimEnd()+'…';
 const iconPaths={
+  subtitles:'M2 4h20v16H2zM10 10H6v4h4M18 10h-4v4h4',
   map:'M9 5a3 3 0 1 0 0 .01M21 10a3 3 0 1 0 0 .01M12 19a3 3 0 1 0 0 .01M8.8 6.1l6.4 2.7M6.5 8l2 8m2.5 1 5-5',
   book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14',
   voices:'M3 11v2m3-6v10m3-14v18m3-13v8m3-11v14m3-10v6m3-4v2',
@@ -111,8 +112,9 @@ function graph(raw){
  for(const a of sources)if(a.parent)a.parent.primary.push(a);
  for(const a of topics){
   a.refs=Array.from(a.sets).sort((x,y)=>x.time-y.time);a.cards=[...new Set(a.cards)];
-  delete a.sets;a.kids.sort((x,y)=>y.refs.length-x.refs.length||x.index-y.index);
+  delete a.sets;
  }
+ for(const a of topics)a.kids.sort((x,y)=>y.refs.length-x.refs.length||x.index-y.index);
  const records=[];
  for(const [i,r,j] of raw.edges){
   const a=entries[i],b=entries[j];if(!a||!b)continue;

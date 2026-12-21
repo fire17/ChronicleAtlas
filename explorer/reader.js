@@ -27,7 +27,8 @@ function renderTop(){
  $('#lang').setAttribute('aria-label',t('עברית','English'));
  $('#help').innerHTML=icon('help',19);
  $('#help').setAttribute('aria-label',t('Guide','מדריך'));
- $('#tools').innerHTML=ib('route','path',t('Trace a connection','מציאת מסלול'),'',pressed(S.trace||S.route))+
+ $('#tools').innerHTML=(isVoice?'':ib('subtitles','subtitles',t('Transcript at current time','תמלול ברגע הנבחר'),'',pressed(S.subtitles)))+
+  ib('route','path',t('Trace a connection','מציאת מסלול'),'',pressed(S.trace||S.route))+
   ib('side','side',t('Toggle reader','הצגת חלונית מידע'));
  $('#zoom').innerHTML=ib('minus','minus',t('Zoom out','התרחקות'))+btn('fit',Math.round(cam.z*100)+'%','','level',hint(t('Show the whole map','כל המפה')))+
   ib('plus','plus',t('Zoom in','התקרבות'))+ib('fit','fit',t('Fit everything','התאמה למסך'));
@@ -116,7 +117,7 @@ function filterCards(list){
 }
 function directory(subject){
  const root=!subject;
- const children=(subject?subject.kids:d.roots).filter(n=>n.active);
+ const children=(subject?subject.kids:d.roots).filter(n=>n.active).sort((a,b)=>b.hits-a.hits);
  const list=(subject?subject.cards:d.insights).filter(n=>n.active);
  const actions=list.filter(n=>n.kind==='action');
  const rows=(subject?subject.refs:d.sources).filter(n=>n.active);
@@ -147,7 +148,7 @@ function evidence(n){
   '<div class="minor">'+dot(n,'squaremark')+kind(n)+' · '+(n.status==='accepted'?t('Accepted','התקבל'):t('For review','לבדיקה'))+'</div>';
  let body='';
  if(!src&&!n.nav){
-  const literal=n.proof.some(r=>r[2]===n.summary);
+  const literal=literalQuote(n);
   if(!full)body+='<p class="disclaimer">'+t('This interpretation uses evidence outside the selected time range.','הפרשנות נשענת גם על ראיות מחוץ לחלון הזמן הנבחר.')+'</p>';
   body+='<div class="kicker">'+(literal?t('Machine transcript excerpt','מובאה מתמלול מכונה'):t('Interpretation','פרשנות'))+'</div>'+
     (literal?'<blockquote dir="auto">'+esc(n.summary)+'</blockquote>':'<p class="lead" dir="auto">'+esc(n.summary)+'</p>');
@@ -216,6 +217,7 @@ function reader(keep=false){
  for(const node of panel.querySelectorAll('[data-portion]')){node.style.flexGrow=node.dataset.portion;node.style.background='var(--tone)'}
  panel.scrollTop=keep?old:0;
  $('#tools [data-act=route]')?.setAttribute('aria-pressed',String(!!(S.route||S.trace)));
+ folio();
 }
 let toastTimer;
 function say(text){

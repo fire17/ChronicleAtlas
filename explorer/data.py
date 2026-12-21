@@ -98,7 +98,7 @@ def snapshot(path, zone):
 def page(payload=None):
     live = payload is None
     css = (HERE/'map.css').read_text('utf8')
-    js = '\n'.join((HERE/name).read_text('utf8') for name in ('model.js','layout.js','plot.js','reader.js','time.js','lenses.js','app.js'))
+    js = '\n'.join((HERE/name).read_text('utf8') for name in ('model.js','layout.js','plot.js','reader.js','time.js','lenses.js','folio.js','app.js'))
     if '</script' in js.lower() or '</style' in css.lower():
         raise ValueError('Invalid asset')
     policy = ("default-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; "

@@ -26,6 +26,7 @@ function readClock(){
  const n=S.span||d.end-d.start;
  $('#needle').style.transform='rotate('+((S.point-d.start)/n*360)+'deg)';
  paintTimeline();
+ subtitles();
 }
 function paintTimeline(){
  const el=$('#chart'),[w,h]=scaleCanvas(el);
@@ -68,6 +69,7 @@ function paintTimeline(){
  c.globalAlpha=1;
 }
 function scrub(value,immediate=true){
+ if(S.mode==='map'&&S.subtitles==null){S.subtitles=true;renderTop()}
  const n=clamp(value,d.start,d.end);
  S.point=n;active();
  if(S.route?.some(s=>!s.n.active))S.route=null;
