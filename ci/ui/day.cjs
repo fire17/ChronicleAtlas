@@ -101,9 +101,9 @@ module.exports=async(browser,pageFor,dir)=>{
     assert.equal(await el('.crumbs .last').getAttribute('aria-label'),branch.at(-1));
     assert.equal(await el('.crumbs [aria-current=location]').count(),1);
     await click('older');
-    assert.equal(await el('.paging bdi').textContent(),'101–105');
+    assert.deepEqual(await el('.paging bdi').allTextContents(),['101–105','101–105']);
     await cancelDial(105);
-    assert.equal(await el('.paging bdi').textContent(),'101–105');
+    assert.deepEqual(await el('.paging bdi').allTextContents(),['101–105','101–105']);
     await inside('.crumbs .last');
     await page.screenshot({path:dir+'/deep-branch-'+lang+'.png'});
   }
