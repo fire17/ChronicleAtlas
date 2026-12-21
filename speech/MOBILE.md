@@ -23,3 +23,9 @@ The executable reference for this design is [the local PCM probe](live.py). It d
 ## Limits
 
 The raw segmenter has only three local slots and no three-speaker overlap class. A recording can contain more distinct voices than any one window can represent. Different devices, shared microphones, quiet interruptions, background playback and genuine acoustic similarity all threaten identity precision. In the [first room test](https://github.com/fire17/ChronicleAtlas/actions/runs/50729006142), even the relatively strong 2 s policy mislabeled a majority of assigned solo speech in one excerpt. Keep explicit review and never promote a machine label into a verified quotation automatically.
+
+## Native larger-buffer review pass
+
+The optional [NVIDIA C interface](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/v0.3.1/include/nemo_speech/diar.h) provides frame probabilities and segments without ASR. Its eight output channels and 10 ms model cadence need 3,200 bytes per second at four bytes per probability. [The v0.3.1 implementation](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/v0.3.1/src/asr/diar/diar_pipeline.cpp) attempts compaction after 20 minutes. It keeps at least ten minutes for ongoing processing and only cuts where all speaker scores are low for roughly 1.1 seconds. Earlier segments remain available. With no eligible gap, probabilities alone could grow by 11.52 MB per hour.
+
+Treat the native state as one bounded recording epoch. Before long-running deployment, validate a time cap and an explicit handoff with overlapping context, support for speakers who were silent at the boundary and a safe unknown result when identity alignment is ambiguous. Repeatedly requesting every interval since session start would also grow more expensive with time. The native trials here use 180-second excerpts and report final intervals after flushing. They cannot validate those handoffs.

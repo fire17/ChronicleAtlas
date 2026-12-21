@@ -26,6 +26,21 @@ class Segment(ct.Structure):
     _fields_ = [("start", ct.c_double), ("end", ct.c_double), ("speaker", ct.c_int32)]
 
 
+class Segmentation(ct.Structure):
+    _fields_ = [
+        ("size", ct.c_size_t), ("onset", ct.c_float), ("offset", ct.c_float),
+        ("pad_start", ct.c_double), ("pad_end", ct.c_double),
+        ("min_gap", ct.c_double), ("min_duration", ct.c_double),
+    ]
+
+
+def thresholds(lower_by):
+    """v0.3.1 defaults. Keep the hysteresis width and all duration settings fixed."""
+    if not 0 <= lower_by <= .5:
+        raise ValueError("Invalid segmentation threshold shift")
+    return Segmentation(ct.sizeof(Segmentation), .641-lower_by, .561-lower_by, 0, 0, 0, 0)
+
+
 def require(status):
     if status != 0:
         raise RuntimeError(f"Native diarization failed with status {status}")
@@ -90,11 +105,12 @@ class Library:
         require(self.stream_finish(stream))
         return self.frame_count(stream)
 
-    def intervals(self, stream):
+    def intervals(self, stream, *, lower_by=0.):
+        cfg = ct.byref(thresholds(lower_by)) if lower_by else None
         count = ct.c_size_t()
-        require(self.segments(stream, None, None, 0, ct.byref(count)))
+        require(self.segments(stream, cfg, None, 0, ct.byref(count)))
         result = (Segment*count.value)()
-        require(self.segments(stream, None, result, len(result), ct.byref(count)))
+        require(self.segments(stream, cfg, result, len(result), ct.byref(count)))
         if count.value != len(result):
             raise ValueError("Unexpected native interval count")
         rows = []
