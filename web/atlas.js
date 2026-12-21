@@ -333,7 +333,9 @@ function replayPanel(){
     '<div class="row"><strong>'+icon('time')+t('שחזור לפי זמן הדיבור','Speech-time replay')+'</strong>'+
     button('endReplay',t('לטווח המלא','Full window')+icon('close'),'link')+'</div>'+
     '<div class="replay-seek"><bdi id="replay-at"></bdi><input id="replay-range" type="range" aria-label="'+t('זמן השחזור','Replay time')+
-    '" dir="ltr" step="1" min="'+replay.first+'" max="'+replay.last+'" value="'+replay.at+'"></div>'+
+    '" aria-describedby="replay-help" aria-keyshortcuts="ArrowLeft ArrowRight Home End Space + -" dir="ltr" step="1" min="'+replay.first+'" max="'+replay.last+'" value="'+replay.at+'"></div>'+
+    '<small id="replay-help" class="key-hint">'+t('חצים למעבר בין קטעים, רווח להפעלה או השהיה, פלוס ומינוס לשינוי הטווח.',
+      'Use arrows for excerpts, Space to play or pause, and plus or minus to zoom.')+'</small>'+
     '<div class="row replay-controls"><div dir="ltr">'+tool('previousEvent','back',t('קטע קודם','Previous excerpt'))+
     tool('playReplay','play',t('הפעלת שחזור','Play replay'),'','id="play-replay"')+
     tool('nextEvent','next',t('קטע הבא','Next excerpt'))+'</div>'+
@@ -384,7 +386,11 @@ function syncReplay(){
   $('#preview-origin').textContent=source==='demo'?t('דוגמה בדיונית','Fictional source'):
     row?.verified?(source==='file'?t('סומן כמאומת בקובץ','Marked verified in file'):t('תמליל מאומת','Verified transcript')):
     row?.revision?t('ערוך · לא מאומת','Edited · unverified'):t('תמליל משוער','ASR draft');
-  $('#replay [data-act="preview"]').disabled=!row;
+  const preview=$('#replay [data-act="preview"]');
+  preview.disabled=!row;
+  preview.title=t('פרטי מקור ותמלול','Inspect source transcript');
+  preview.setAttribute('aria-label',preview.title+' · '+$('#preview-origin').textContent+(row?' · '+voiceName(row):''));
+  preview.setAttribute('aria-describedby','preview-text');
   $('#preview-voice').textContent=row?voiceName(row):'';
   $('#preview-text').textContent=row?.text||t('ללא תמלול','No transcript');
   const derived=row?.summary||row?.topics?.[0]?.join(' / ');
@@ -394,6 +400,8 @@ function syncReplay(){
     $('#summary-state').textContent=(row.summary?t('סיכום נגזר','Derived summary'):t('שיוך לנושא','Topic label'))+' · '+summaryStatus(row);
     $('#summary-text').textContent=derived;
     summary.title=source==='file'?t('הצגת המקור','View source'):t('בדיקת הצעה','Review proposal');
+    summary.setAttribute('aria-label',summary.title+' · '+$('#summary-state').textContent);
+    summary.setAttribute('aria-describedby','summary-text');
   }
 }
 function stepReplay(forward){
@@ -450,6 +458,7 @@ function restoreReplay(){
   ({focus,scale,whole,cumulative,topic,related,pickedKind,project,query,speaker,relevance,onlySession,decision,treeView,showAll}=saved);
   offset=0;assignmentOffset=0;
   loadItems();replay=makeReplay(saved.at,saved.pace);render();window.scrollTo(0,saved.scroll);
+  $('#replay-range')?.focus({preventScroll:true});
 }
 // The transcript is paged in descending native order. A count of strictly
 // later timestamps alone is ambiguous when a page cuts through a tie.
@@ -489,7 +498,7 @@ function jumpToSource(row){
   render();window.scrollTo(0,0);
   const el=$('.source-target');
   if(!el)toast(t('הקטע הנבחר לא נמצא בדקה זו.','The selected excerpt could not be located in this minute.'));
-  if(el&&el.getBoundingClientRect().top>window.innerHeight*.8)el.scrollIntoView({block:'center'});
+  if(el){el.focus({preventScroll:true});el.scrollIntoView({block:'center'})}
 }
 function changeSource(next){
   discardReplay();returnPoint=null;pinnedExcerpt=null;
@@ -506,9 +515,15 @@ function chrome(){
   const menu=[['map',t('מפה','Map')],['transcript',t('תמליל','Transcript')],...(archive?
     [...(window.AtlasVoices?[['voices',t('קולות','Voices')]]:[]),['library',t('ימים','Days')],['prefs',t('פרויקטים','Projects')]]:
     [['record',''],['library',t('ארכיון','Library')],['prefs',t('הגדרות','Settings')]])];
-  $('#header').innerHTML='<div class="wrap">'+button('home',icon('atlas')+'<span dir="ltr">ATLAS</span>','brand','aria-label="Chronicle Atlas"')+
+  const skip=(target,label)=>'<a href="#'+target+'" class="skip" data-act="skip" data-value="'+target+'">'+label+'</a>';
+  const shortcuts=skip('nav',t('דילוג לניווט','Skip to navigation'))+
+    (page==='map'?skip(replay?'replay-range':'dial',t('דילוג לבקרי הזמן','Skip to time controls')):'')+
+    (['map','transcript','daily'].includes(page)?skip('readings',t('דילוג לקטעי המקור','Skip to source excerpts')):
+      page==='voices'?skip('v-current',t('דילוג לתור הבדיקה','Skip to voice queue')):'');
+  $('#header').innerHTML=shortcuts+'<div class="wrap">'+button('home',icon('atlas')+'<span dir="ltr">ATLAS</span>','brand','aria-label="Chronicle Atlas"')+
     button('source','<i></i>'+src,'source '+source)+'<span class="spacer"></span>'+
-    tool('search','search',t('חיפוש','Search'))+button('language',english?'עב':'EN','language')+
+    tool('search','search',t('חיפוש','Search'))+button('language',english?'עב':'EN','language',
+      english?'lang="he" aria-label="מעבר לעברית"':'lang="en" aria-label="Switch to English"')+
     (archive?'':button('record',recordLabel(),'toprecord'+active(recording())))+'</div>';
   $('#nav').innerHTML=menu.map(([key,name])=>key==='record'?
     tool('record',recording()?'waveform':'mic',t('הקלטה','Record'),'mobile-mic'+active(recording())):
@@ -542,7 +557,28 @@ function dayProject(){
     '<datalist id="projects">'+names.map(name=>'<option value="'+esc(name)+'"></option>').join('')+'</datalist>'+
     '<div class="actions"><button class="primary">'+t('החלה','Apply')+'</button>'+button('clearProject',t('כל הפרויקטים','All projects'),'soft')+'</div></form>');
 }
+function focusSection(target){
+  if(!target)return;
+  if(!target.matches('a,button,input,select,[tabindex]'))target.tabIndex=-1;
+  target.focus({preventScroll:true});
+  if(!target.closest('#header,#nav'))target.scrollIntoView({block:'nearest'});
+}
+function afterKeyboardRender(previous){
+  if(!previous||previous.isConnected||modal.open)return;
+  const action=previous.dataset.act;
+  let target;
+  if(previous.classList.contains('navlink')||action==='home')target=$('#main h1');
+  else if(previous.id)target=document.getElementById(previous.id);
+  else if(action==='branch'||action==='relation')target=$('.crumbs .last');
+  else if(action){
+    target=[...document.querySelectorAll('[data-act]')].find(el=>
+      el.dataset.act===action&&el.dataset.value===previous.dataset.value&&
+      el.dataset.id===previous.dataset.id&&el.dataset.index===previous.dataset.index&&!el.disabled);
+  }
+  focusSection(target||$('#main h1'));
+}
 function render(){
+  const focused=modal.open?null:document.querySelector(':focus-visible');
   deferredData=false;
   if(page!=='map')discardReplay();
   chrome();
@@ -567,6 +603,7 @@ function render(){
   }
   syncReplay();
   refreshRealtime();
+  afterKeyboardRender(focused);
 }
 function archiveCounters(){
   if(!archive)return '';
@@ -701,7 +738,7 @@ function sharedEdges(branches,positions){
     // Keep the accessible hit target on the badge. The center of the curve's
     // bounding box can fall on the unrelated source hub.
     return '<path aria-hidden="true" pointer-events="none" d="M'+x+' '+y+' Q'+cx+' '+cy+' '+u+' '+v+'" fill="none" stroke="#9bcfc3" stroke-dasharray="4 6" stroke-width="1.5" opacity=".7"/>'+
-      '<g class="node relation" transform="translate('+((mx+cx)/2)+' '+((my+cy)/2)+')" role="button" tabindex="0" aria-label="'+esc(label)+'" data-act="relation" data-path="'+esc(JSON.stringify(pair))+'"><title>'+esc(label)+'</title>'+
+      '<g class="node relation" transform="translate('+((mx+cx)/2)+' '+((my+cy)/2)+')" role="button" tabindex="-1" aria-label="'+esc(label)+'" data-act="relation" data-path="'+esc(JSON.stringify(pair))+'"><title>'+esc(label)+'</title>'+
       '<circle r="23" fill="transparent"/><circle r="'+(count>99?15:11)+'" class="orb"/><text y="4" class="count" style="font-size:'+Math.min(12,43/String(count).length)+'px">'+count+'</text></g>';
   }).join('');
 }
@@ -734,12 +771,12 @@ function chart(){
       const point=[Math.max(19,Math.min(a,481)),Math.max(16,Math.min(b,304))];
       if(index<4){
         paths+='<path stroke="'+shade+'" stroke-opacity=".45" d="M'+x+' '+y+'L'+point.join(' ')+'"/>';
-        satellites+='<g class="node" tabindex="0" role="button" aria-label="'+esc(leaf)+'" data-act="branch" '+attrPath([...path,leaf])+' transform="translate('+point.join(' ')+')"><title>'+esc(leaf)+' · '+count+'</title><circle r="16" fill="transparent"/><circle r="'+(3+Math.min(count,4))+'" fill="#102528" stroke="'+shade+'" stroke-width="1.7"/><circle r="1.6" fill="'+shade+'"/></g>';
+        satellites+='<g class="node satellite" tabindex="-1" role="button" aria-label="'+esc(leaf+' · '+label+' · '+count)+'" data-act="branch" '+attrPath([...path,leaf])+' transform="translate('+point.join(' ')+')"><title>'+esc(leaf)+' · '+count+'</title><circle r="16" fill="transparent"/><circle r="'+(3+Math.min(count,4))+'" fill="#102528" stroke="'+shade+'" stroke-width="1.7"/><circle r="1.6" fill="'+shade+'"/></g>';
       }
     });
     paths+='<path stroke="'+shade+'" stroke-width="'+(1+Math.min(1,n/Math.max(1,capacity))*2)+'" stroke-opacity=".6" d="M250 160 Q'+(250+(x-250)*.63)+' '+(160+(y-160)*.24)+' '+x+' '+y+'"/>';
     const labelY=y>160?-r-10:r+22;
-    nodes+=satellites+'<g class="node" role="button" tabindex="0" aria-label="'+esc(label)+' · '+n+'" data-act="branch" '+attrPath(path)+' transform="translate('+x+' '+y+')" style="--ink:'+shade+'"><title>'+esc(label)+'</title><circle r="'+(r+13)+'" fill="url(#aura'+index+')"/><circle class="orb" r="'+r+'"/><text class="count" y="5" style="font-size:'+Math.min(15,2.8*r/String(n).length)+'px">'+n+'</text><text y="'+labelY+'" class="node-label">'+esc(short(label,10))+'</text></g>';
+    nodes+=satellites+'<g class="node root-node" role="button" tabindex="-1" aria-label="'+esc(label)+' · '+n+'" data-act="branch" '+attrPath(path)+' transform="translate('+x+' '+y+')" style="--ink:'+shade+'"><title>'+esc(label)+'</title><circle r="'+(r+13)+'" fill="url(#aura'+index+')"/><circle class="orb" r="'+r+'"/><text class="count" y="5" style="font-size:'+Math.min(15,2.8*r/String(n).length)+'px">'+n+'</text><text y="'+labelY+'" class="node-label">'+esc(short(label,10))+'</text></g>';
   });
   const center=topic.length&&!assignments?topic.at(-1):t('קטעים','excerpts');
   return '<svg viewBox="0 0 500 320" class="constellation" role="group" aria-label="'+t('נושאים וקשרים','Topics and links')+'">'+
@@ -747,9 +784,11 @@ function chart(){
     '<g fill="#c7ebe9">'+stars+'</g><g stroke="#6c9da3" stroke-opacity=".24" fill="none">'+
     [65,113,151,201].map((r,i)=>'<circle cx="250" cy="160" r="'+r+'" stroke-dasharray="'+(i%2?'1 5':'0')+'"/>').join('')+
     '<path d="M250 4v312M10 160h480" stroke-dasharray="8 6"/>'+paths+'</g>'+sharedEdges(branches.slice(0,6),positions)+nodes+
-    '<g class="node hub" role="button" tabindex="0" data-act="evidence" aria-label="'+t('קריאת קטעי המקור','Read source excerpts')+'" transform="translate(250 160)">'+
+    '<g class="node hub" role="button" tabindex="0" data-act="evidence" aria-describedby="graph-help" aria-label="'+t('קריאת קטעי המקור','Read source excerpts')+' · '+matchedCount+'" transform="translate(250 160)">'+
     '<circle r="54" fill="url(#aura0)"/><circle r="46" fill="none" stroke="#eabb70" stroke-width="3" stroke-dasharray="1 5"/><circle class="orb" r="39"/>'+
     '<text y="3" class="total" style="font-size:'+Math.min(29,110/String(matchedCount).length)+'px">'+matchedCount+'</text><text y="21" class="unit">'+esc(short(center,8))+'</text></g></svg>'+
+    '<span class="key-hint" id="graph-help">'+t('חצים למעבר בין נושאים וקשרים, Home למרכז ו־Enter לפתיחה.',
+      'Use arrows to explore topics and links, Home for the center, and Enter to open.')+'</span>'+
     (topicTotal()>Math.min(6,branches.length)?button('tree','+'+(topicTotal()-Math.min(6,branches.length))+' '+t('נושאים','topics'),'link extra'):'');
 }
 function graphPanel(){
@@ -801,7 +840,7 @@ function dial(){
     const [x,y]=radial(150,150,81,(i-index)/divisions*Math.PI*2);
     nums+='<text x="'+x+'" y="'+(y+3.2)+'">'+two(i+([2,3,4].includes(scale)?1:0))+'</text>';
   }
-  return '<div id="dial" role="slider" aria-valuetext="'+esc(frameName())+'" aria-label="'+t('מחוג הזמן','Time dial')+'" aria-valuemin="0" aria-valuemax="'+(divisions-1)+'" aria-valuenow="'+index+'" tabindex="0">'+
+  return '<div id="dial" role="slider" aria-describedby="dial-help" aria-keyshortcuts="ArrowLeft ArrowRight Home End + -" aria-valuetext="'+esc(frameName())+'" aria-label="'+t('מחוג הזמן','Time dial')+'" aria-valuemin="0" aria-valuemax="'+(divisions-1)+'" aria-valuenow="'+index+'" tabindex="0">'+
     '<svg viewBox="0 0 300 300" aria-hidden="true"><defs>'+
     '<linearGradient id="metal" x1="0" y1="0" x2="0.73" y2="1"><stop stop-color="#ffe0a9"/><stop offset=".32" stop-color="#b58c58"/><stop offset=".6" stop-color="#594533"/><stop offset=".82" stop-color="#d4a96b"/><stop offset="1" stop-color="#654728"/></linearGradient>'+
     '<linearGradient id="rim" x1="0" y1="0" x2=".5" y2="1"><stop stop-color="#657478"/><stop offset=".25" stop-color="#142729"/><stop offset=".65" stop-color="#091113"/><stop offset="1" stop-color="#495459"/></linearGradient>'+
@@ -823,7 +862,9 @@ function scaleControls(){
 function dialPanel(){
   if(replay?.history)return topicHistory();
   return '<section class="time-machine">'+(page==='map'?'<div class="dial-box">'+dial()+
-    '<div class="rotor-hint">'+icon('reset')+t('סיבוב בזמן','Turn to travel')+'</div></div>':'')+scaleControls()+'</section>';
+    '<div class="rotor-hint">'+icon('reset')+t('סיבוב בזמן','Turn to travel')+'</div>'+
+    '<small class="key-hint" id="dial-help">'+t('חצים לסיבוב, Home ו־End לקצוות, פלוס ומינוס לשינוי הטווח.',
+      'Use arrows to turn, Home and End for the limits, and plus or minus to zoom.')+'</small></div>':'')+scaleControls()+'</section>';
 }
 function topicHistory(){
   const history=replay.history;
@@ -937,8 +978,9 @@ function sourceLine(row){
   const label=row.verified===true?
     (source==='file'?t('מסומן כמאומת בקובץ','Marked verified by file'):t('תמליל מאומת','Verified transcript')):
     (revision?t('גרסה ערוכה · לא מאומתת','Edited version · unverified'):t('תמלול משוער · לא מאומת','Transcript hypothesis · unverified'));
-  return '<div class="original"><span class="source-label">'+(source==='demo'?t('דוגמה בדיונית · ','Fictional · '):'')+label+'</span>'+
-    (row.text.trim()?'<blockquote dir="auto">'+esc(row.text)+'</blockquote>':
+  const language=/^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/.test(row.language||'')?' lang="'+row.language+'"':'';
+  return '<div class="original" role="group" aria-label="'+t('נוסח התמליל','Transcript wording')+'"><span class="source-label">'+(source==='demo'?t('דוגמה בדיונית · ','Fictional · '):'')+label+'</span>'+
+    (row.text.trim()?'<blockquote dir="auto"'+language+'>'+esc(row.text)+'</blockquote>':
     '<p class="subtle">'+t('זוהה קול ללא תמלול','Speech detected without a transcript')+'</p>')+'</div>';
 }
 function decisionTag(row){
@@ -960,7 +1002,7 @@ function evidence(row,index){
   const stale=staleRow(row);
   const session=sessions.find(s=>s.id===row.sessionId);
   const pinned=pinnedExcerpt?.id===row.id&&pinnedExcerpt?.sessionId===row.sessionId;
-  return '<article class="excerpt'+(pinned?' source-target':'')+'" '+(archive?'id="e-'+row.anchor+'"':'')+'><div class="meta"><time dir="ltr">'+
+  return '<article class="excerpt'+(pinned?' source-target':'')+'" tabindex="-1" aria-label="'+esc(voiceName(row)+' · '+replayClock(row.startedAt))+'" '+(archive?'id="e-'+row.anchor+'"':'')+'><div class="meta"><time dir="ltr">'+
     (whole||scale>2||cumulative?esc(displayDate(row.startedAt,{day:'numeric',month:'short',year:'2-digit'}))+' · ':'')+clock(row.startedAt)+':'+two(new Date(row.startedAt).getSeconds())+'</time>'+
     '<strong><bdi>'+esc(voiceName(row))+'</bdi></strong>'+
     (row.attribution==='user_label'?'<span class="tag">'+t('כינוי ידני','User label')+'</span>':uncertain?'<span class="tag warn">'+t('שיוך משוער','Voice hypothesis')+'</span>':'')+
@@ -970,7 +1012,7 @@ function evidence(row,index){
     (typeof row.originalText==='string'&&row.originalText!==row.text?
       '<details class="raw compare"><summary>'+t('השוואה לתמלול הראשוני','Compare original transcript')+'</summary>'+
         sourceLine({...row,text:row.originalText,verified:false,revision:0})+'</details>':'')+
-    (row.summary||row.kind?'<div class="synthesis"><span>'+icon('layers')+
+    (row.summary||row.kind?'<div class="synthesis" role="group" aria-label="'+t('פרשנות וסיווג','Interpretation and category')+'"><span>'+icon('layers')+
      (row.summary?t('סיכום נגזר','Derived summary'):row.classification==='human'?t('סיווג ידני','User category'):t('סיווג מוצע','Suggested category'))+
      ' · '+(row.kind==='action'&&row.decision!=='accepted'?t('משימה מוצעת','Proposed action'):esc(kinds()[row.kind]||kinds().note))+
      (Number.isFinite(row.relevance)?' · '+t('רלוונטיות','Relevance')+' '+Math.round(row.relevance*100)+'%':'')+'</span>'+
@@ -978,7 +1020,8 @@ function evidence(row,index){
      (stale?'<small class="notice">'+t('התמליל השתנה. הסיווג מתייחס לגרסה קודמת.','Transcript changed. Classification is based on an earlier version.')+'</small>':'')+'</div>':'')+
     '<div class="tags">'+(row.project?button('project',esc(row.project),'tag gold','data-value="'+esc(row.project)+'"'):'')+
     row.topics.slice(0,5).map(p=>button('branch',esc(p.join(' / ')),'tag',attrPath(p))).join('')+
-    button('inspect',t('פרטי מקור','Source details'),'link','data-index="'+index+'"')+'</div>'+reviewButtons(row,index)+'</article>';
+    button('inspect',t('פרטי מקור','Source details'),'link','data-index="'+index+'" aria-label="'+
+      esc(t('פרטי מקור','Source details')+' · '+voiceName(row)+' · '+replayClock(row.startedAt))+'"')+'</div>'+reviewButtons(row,index)+'</article>';
 }
 function readings(){
   const title=page==='map'?t('קטעי מקור','Source excerpts'):t('לפי סדר השיחה','Conversation order');
@@ -1680,7 +1723,10 @@ function openAnchor(){
   if(i<0)return false;
   offset=Math.floor((items.length-i-1)/pageSize)*pageSize;
   render();
-  requestAnimationFrame(()=>document.getElementById('e-'+row.anchor)?.scrollIntoView({block:'center'}));
+  requestAnimationFrame(()=>{
+    const target=document.getElementById('e-'+row.anchor);
+    target?.focus({preventScroll:true});target?.scrollIntoView({block:'center'});
+  });
   return true;
 }
 function click(target){
@@ -1688,6 +1734,10 @@ function click(target){
   if(replay&&action!=='playReplay')pauseReplay();
   if(['prev','next','scale','today','interval','focusMinute','older','newer','sessionTranscript','cumulative'].includes(action))liveFollow=false;
   switch(action){
+    case 'skip':
+      focusSection(value==='nav'?$('#nav .active.navlink')||$('#nav .navlink'):value==='readings'?$('#readings h2'):
+        value==='v-current'?$('.v-queue'):$('#replay-range')||$('#dial'));
+      return;
     case 'replay':startReplay();return;
     case 'endReplay':discardReplay();offset=0;render();return;
     case 'previousEvent':case 'nextEvent':stepReplay(action==='nextEvent');return;
@@ -1773,7 +1823,9 @@ function click(target){
       close();const input=document.createElement('input');input.type='file';
       input.addEventListener('change',()=>importFile(input.files[0]));input.click();return;
     }
-    case 'evidence':$('#readings').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});return;
+    case 'evidence':
+      focusSection($('#readings h2'));
+      $('#readings').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});return;
     case 'close':close();return;
     case 'record':refresh(true);recordPopup();return;
     case 'openLive':case 'followLive':
@@ -1885,6 +1937,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseReplay()});
 document.addEventListener('keydown',e=>{
+  if(e.defaultPrevented||e.altKey||e.metaKey||e.ctrlKey)return;
   if(!modal.open&&e.key==='Escape'&&(returnPoint||replay)){e.preventDefault();window.atlasBack();return}
   if(replay?.history&&e.target.matches('.history-track')){
     const seek={ArrowLeft:'prev',ArrowRight:'next',Home:'first',End:'last'}[e.key];
@@ -1910,9 +1963,25 @@ document.addEventListener('keydown',e=>{
     for(const item of cells)item.tabIndex=item===cell?0:-1;
     cell.focus({preventScroll:true});return;
   }
-  if(['Enter',' '].includes(e.key)&&e.target.matches('.node')){e.preventDefault();click(e.target)}
-  if(e.target.id==='dial'&&['ArrowRight','ArrowLeft','ArrowUp','ArrowDown'].includes(e.key)){
-    e.preventDefault();move(['ArrowRight','ArrowUp'].includes(e.key)?1:-1);$('#dial').focus({preventScroll:true});
+  if(e.target.matches('.node')){
+    if(['Enter',' '].includes(e.key)){e.preventDefault();click(e.target);return}
+    const nodes=['.hub','.root-node','.relation','.satellite'].flatMap(s=>[...document.querySelectorAll('.constellation '+s)]);
+    const i=nodes.indexOf(e.target);
+    const at={ArrowRight:i+1,ArrowDown:i+1,ArrowLeft:i-1,ArrowUp:i-1,Home:0,End:nodes.length-1}[e.key];
+    if(!Number.isInteger(at))return;
+    e.preventDefault();
+    const target=nodes[(at+nodes.length)%nodes.length];
+    for(const node of nodes)node.tabIndex=node===target?0:-1;
+    target.focus({preventScroll:true});return;
+  }
+  if(e.target.id==='dial'){
+    const [,,count,index]=dialInfo();
+    const step={ArrowRight:1,ArrowLeft:-1,ArrowUp:1,ArrowDown:-1,Home:-index,End:count-index-1}[e.key];
+    if(Number.isInteger(step)){e.preventDefault();if(step)move(step)}
+    else if(['+','=','-'].includes(e.key)){
+      e.preventDefault();jump(focus,Math.max(0,Math.min(scales.length-1,scale+(e.key==='-'?1:-1))));
+    }else return;
+    ($('#dial')||$('#replay-range'))?.focus({preventScroll:true});
   }
 });
 let drag=null;

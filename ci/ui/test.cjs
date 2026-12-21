@@ -272,6 +272,59 @@ async function demo(browser){
   await page.close();
 }
 
+async function keyboardUI(browser){
+  const page=await pageFor(browser,390,844);
+  const focus=async selector=>assert.ok(await page.evaluate(s=>document.activeElement.matches(s),selector),'focus on '+selector);
+  const press=key=>page.keyboard.press(key);
+  const enter=selector=>page.locator(selector).first().press('Enter');
+  await press('Tab');await focus('.skip[href="#nav"]');
+  await press('Enter');await focus('#nav .active');
+  for(const lang of ['he','en']){
+    assert.equal(await page.locator('html').getAttribute('lang'),lang);
+    await enter('.skip[href="#dial"]');await focus('#dial');
+    await press('Home');await assertText(page,'.dial-value',/^01$/);
+    await press('End');await assertText(page,'.dial-value',/^30$/);
+    await press('-');await focus('#dial');
+    assert.equal(await page.locator('.scale.active').getAttribute('data-value'),'3');
+    await enter('[data-act=today]');await focus('[data-act=today]');
+    assert.equal(await page.locator('.node[tabindex="0"]').count(),1);
+    await page.locator('.hub').focus();
+    await press('ArrowRight');await focus('.root-node');
+    await press('End');await focus('.satellite');
+    await press('Home');await focus('.hub');
+    await press('ArrowRight');await press('Enter');await focus('.crumbs .last');
+    await enter('[data-act=rootTopic]');
+    await enter('.skip[href="#readings"]');await focus('#readings h2');
+    const source=page.locator('.excerpt').first();
+    await assertText(page,'.excerpt .source-label',lang==='he'?/בדיונית/:/Fictional/);
+    assert.equal(await source.getByRole('group',{name:lang==='he'?'נוסח התמליל':'Transcript wording'}).count(),1);
+    assert.equal(await source.getByRole('group',{name:lang==='he'?'פרשנות וסיווג':'Interpretation and category'}).count(),1);
+    await enter('.excerpt [data-act=inspect]');await press('Escape');
+    await page.waitForSelector('dialog',{state:'hidden'});await focus('[data-act=inspect]');
+    await enter('[data-act=replay]');await focus('#replay-range');
+    await press('ArrowRight');
+    await page.evaluate(()=>scrollTo(0,0));
+    await page.screenshot({path:dir+'/keys-mobile-'+lang+'.png'});
+    for(const width of [390,320,760]){
+      await page.setViewportSize({width,height:844});
+      const clips=await page.evaluate(()=>['#preview-origin','#summary-state','#replay-help'].filter(s=>{
+        const node=document.querySelector(s);
+        return node.scrollWidth>node.clientWidth+1||node.scrollHeight>node.clientHeight+1;
+      }));
+      assert.deepEqual(clips,[],'readable source and proposal labels at '+width+' '+lang);
+    }
+    await page.setViewportSize({width:390,height:844});
+    const open=page.getByRole('button',{name:lang==='he'?/פרטי מקור ותמלול/:/Inspect source transcript/});
+    await open.press('Enter');
+    await page.waitForSelector('dialog blockquote');await press('Escape');
+    await page.waitForSelector('dialog',{state:'hidden'});await focus('[data-act=preview]');
+    await press('Escape');await page.waitForSelector('#dial');
+    if(lang==='he'){await enter('#header .language');await focus('#header .language')}
+  }
+  await page.close();
+  console.log('Hebrew and English keyboard checks passed for skip links, graph, time controls, source and proposal reading order.');
+}
+
 function fakeNative(){
   const now=new Date();now.setHours(9,0,0,0);
   const id='native-test',start=+now;
@@ -849,7 +902,7 @@ async function nativeBridge(browser){
   fs.mkdirSync(dir,{recursive:true});
   const browser=await chromium.launch();
   try {
-    await Promise.allSettled([responsive(browser),demo(browser),nativeBridge(browser),restoreBridge(browser),replayBridge(browser),
+    await Promise.allSettled([responsive(browser),demo(browser),keyboardUI(browser),nativeBridge(browser),restoreBridge(browser),replayBridge(browser),
       require('./growth.cjs')(browser,pageFor,dir)]).then(results=>{
       for(const r of results)if(r.status==='rejected')problems.push(r.reason.stack);
     });

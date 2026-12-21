@@ -562,3 +562,18 @@ audio{max-width:100%}
 .restore-origin{padding:10px 13px;margin-block:13px;border-inline-start:2px solid #ffb392;background:#302824;border-radius:6px;font-size:14px;line-height:1.5}
 .restore-origin small{display:block;margin-top:4px;color:#ffceb9}
 .restore-origin p{margin:8px 0 0;font-size:14px}
+
+/* Keyboard shortcuts are visible while their controls have keyboard focus. */
+.skip,.key-hint{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.skip:focus-visible{clip-path:none;inset-block-start:12px;inset-inline-start:10px;width:auto;height:auto;padding:9px 15px;border-radius:10px;background:#112225;color:var(--gold);z-index:1}
+#dial:focus-visible~.rotor-hint{display:none}
+#dial:focus-visible~#dial-help,.sky:has(.node:focus-visible) #graph-help,.replay-seek:has(:focus-visible)~#replay-help{
+  clip-path:none;width:auto;height:auto;white-space:normal;line-height:1.4;color:#d3e6e0;background:#0c191c;
+  border:1px solid #30484a;border-radius:9px;text-align:center;font-size:13px;padding:5px 9px;z-index:2
+}
+#dial:focus-visible~#dial-help,.sky:has(.node:focus-visible) #graph-help,.replay-seek:has(:focus-visible)~#replay-help{position:static;display:block}
+.sky:has(.node:focus-visible) #graph-help{margin-inline:10px}
+.node:focus-visible .orb,.node.satellite:focus-visible circle:nth-of-type(2){stroke:#fff;stroke-width:3px}
+#main [tabindex="-1"]:focus-visible{outline-offset:2px}
+#main .node[tabindex="-1"]:focus-visible{outline:none}
+@media(max-width:900px){html{scroll-padding-bottom:calc(88px + env(safe-area-inset-bottom))}}
