@@ -46,7 +46,7 @@ function folio(){
  const toolbar='<div class="bookbar"><button data-act="home">'+icon('map',16)+t('Map','מפה')+'</button>'+
   '<div class="booktabs">'+[['time',t('By time','לפי זמן')],['topic',t('By topic','לפי נושא')]].map(([id,v])=>btn('arrange',v,id,'',pressed(bookState===id))).join('')+'</div></div>';
  let html='<div class="bookbody"><div class="eyebrow">'+(d.sources.length?esc(period(...bounds()))+' &nbsp; / &nbsp; ':'')+
-        notes.length+' '+t('entries','רשומות')+'</div><h1>'+t('Conversation journal','יומן השיחה')+'</h1>';
+        amount(notes.length,'entry','entries','רשומה אחת','רשומות')+'</div><h1>'+t('Conversation journal','יומן השיחה')+'</h1>';
  let section=null,last=null;
  for(const {n,first,root} of notes.slice(0,bookLimit)){
   const chapter=bookState==='topic'?root.title:stamp(first.time)+' · '+when(first.time).slice(0,2)+':00';
@@ -57,10 +57,10 @@ function folio(){
   const literal=literalQuote(n),edited=n.archive?.[first.si];
   const phrase=edited?edited[1]:first.title;
   const draft=edited?t('Earlier transcript','תמלול קודם'):first.verified?t('Reviewed wording','נוסח מאושר'):t('Machine transcript','תמלול מכונה');
-  const summary=n.headline||n.parent?.title||kind(n);
+  const summary=n.headline||n.parent?.parent?.title||n.parent?.title||kind(n);
   const interpret=literal?'':'<div class="journalText" dir="auto">'+esc(n.summary)+'</div>';
-  const quoteText=literal?n.summary:phrase;
-  const source=literal?t('Cited transcript','מובאה מהתמלול'):draft;
+  const quoteText=literal&&n.proof.some(([idx,,text])=>idx===first.si&&text===n.summary)?n.summary:phrase;
+  const source=draft;
   const prev=last&&n.related.some(a=>a[0]===last);
   html+='<article class="pageNote" data-tone="'+tone(n)+'"><div class="marginTime">'+
    btn('seek',clockLabel(first.time),first.id,'',hint(t('Show this moment','הצגת רגע זה')))+
@@ -69,8 +69,8 @@ function folio(){
     '<span>·</span>'+kind(n)+(prev?icon('link',14):'')+'</div>'+
    '<button class="entryBody" '+nav(n)+'><strong dir="auto">'+esc(summary)+'</strong>'+interpret+
    '<span class="fragment"><small>'+source+'</small><span dir="auto">'+esc(quoteText)+'</span></span></button>'+
-   '<div class="booklinks">'+btn('open',icon('map',15)+t('Explore','פתיחה')+' · '+num(n.hits)+' '+t('sources','מקורות'),n.id)+
-    (n.related.length?'<span>'+num(n.related.filter(x=>x[0].active).length)+' '+t('linked entries','רשומות קשורות')+'</span>':'')+
+   '<div class="booklinks">'+btn('open',icon('map',15)+t('Explore','פתיחה')+' · '+amount(n.hits,'source','sources','מקור אחד','מקורות'),n.id)+
+    (n.related.length?'<span>'+amount(n.related.filter(x=>x[0].active).length,'linked entry','linked entries','רשומה קשורה אחת','רשומות קשורות')+'</span>':'')+
     (n.hits<n.refs.length?'<span>'+t('Partial evidence','ראיות חלקיות')+'</span>':'')+'</div></div></article>';
   last=n;
  }

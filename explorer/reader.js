@@ -45,7 +45,7 @@ function caption(){
  const levels=s?ancestors(s).filter(x=>x.type==='topic'):[];
  const roots=levels.slice(phone()?-1:-2);
  $('#crumbs').innerHTML='<div class="trail">'+btn('home',icon('compass',16)+(roots.length&&phone()?'':t('All topics','כל הנושאים')),'','',hint(t('All topics','כל הנושאים')))+roots.map(n=>icon('next',13)+btn('open',bdi(n.title),n.id)).join('')+'</div>'+
-  '<div class="subline">'+num(d.count.ns)+' '+t('excerpts','קטעים')+' · '+num(d.count.nc)+' '+t('insights','תובנות')+'</div>';
+  '<div class="subline">'+excerpts(d.count.ns)+' · '+insights(d.count.nc)+'</div>';
  $('#guide').textContent=S.trace?(S.selection?t('Select the second node','בחרו את הצומת השני'):t('Select a starting node','בחרו צומת התחלתי')):
   S.around?t('Dashed curves show text similarity','קווים מקווקווים מציינים דמיון בין טקסטים'):S.voice?t('Voice filter active','סינון לפי קול פעיל'):'';
  if(S.mode==='voices')$('#crumbs').innerHTML='<div class="trail">'+btn('home',icon('back')+t('Map','מפה'))+t('Voice estimates','השערות קול')+'</div><div class="subline">'+t('Select a ring to read the source','בחירת טבעת תציג את המקור')+'</div>';
@@ -70,7 +70,7 @@ function item(n,prefix=''){
  const tag=prefix||kind(n);
  return '<button class="entry" '+nav(n)+'><span class="name"><span class="tag" data-tone="'+tone(n)+'">'+dot(n,n.type==='entry'&&!n.nav?'squaremark':'')+esc(tag)+'</span><br>'+
   bdi(nameOf(n,115))+'<small>'+(first?clockLabel(first.time)+' · ':'')+
-  (n.type==='source'?t('Source wording','נוסח המקור'):num(n.hits)+' '+t('excerpts','קטעים'))+'</small></span>'+icon('next',15)+'</button>';
+  (n.type==='source'?t('Source wording','נוסח המקור'):excerpts(n.hits))+'</small></span>'+icon('next',15)+'</button>';
 }
 function voiceInfo(r){
  let z='';
@@ -113,7 +113,7 @@ function filterCards(list){
  if(!opts.some(x=>x[0]===S.filter))S.filter='';
  const rows=list.filter(n=>!S.filter||S.filter==='k:'+n.kind||S.filter==='p:'+n.project);
  return '<div class="switch"><select id="cardfilter" aria-label="'+t('Type or project','סוג או פרויקט')+'">'+
-  opts.map(([v,label])=>opt(v,label,S.filter)).join('')+'</select><span class="caption">'+num(rows.length)+' '+t('results','תוצאות')+'</span></div>'+pager(rows,item);
+  opts.map(([v,label])=>opt(v,label,S.filter)).join('')+'</select><span class="caption">'+amount(rows.length,'result','results','תוצאה אחת','תוצאות')+'</span></div>'+pager(rows,item);
 }
 function directory(subject){
  const root=!subject;
@@ -122,7 +122,7 @@ function directory(subject){
  const actions=list.filter(n=>n.kind==='action');
  const rows=(subject?subject.refs:d.sources).filter(n=>n.active);
  const title=subject?'<h2 dir="auto">'+esc(subject.title)+'</h2>':'<h2 class="hero">'+(d.sources.length?esc(period(d.start,d.end)):t('Your graph','הגרף שלך'))+'</h2>';
- const sub=subject?num(rows.length)+' '+t('excerpts','קטעים')+' · '+num(list.length)+' '+t('insights','תובנות'):
+ const sub=subject?excerpts(rows.length)+' · '+insights(list.length):
   (d.sessionSet.size===1?t('One conversation','שיחה אחת'):num(d.sessionSet.size)+' '+t('recordings','הקלטות'))+' · '+elapsed(d.end-d.start);
  let top=title+'<div class="minor">'+(subject?dot(subject):icon('clock',14))+sub+'</div>';
  const opts=[];
@@ -205,7 +205,7 @@ function reader(keep=false){
  const n=S.selection;
  const panel=$('#content'),old=panel.scrollTop;
  let [top,body]=S.route?[
-   '<h2>'+t('Connection path','מסלול קשר')+'</h2><div class="minor">'+(S.route.length-1)+' '+t('stored links','קשרים שמורים')+'</div>',
+   '<h2>'+t('Connection path','מסלול קשר')+'</h2><div class="minor">'+amount(S.route.length-1,'stored link','stored links','קשר שמור אחד','קשרים שמורים')+'</div>',
    '<div class="routepath">'+S.route.map(({n,r})=>item(n)+(r?'<div class="caption">'+esc(({hierarchy:t('Subtopic','תת־נושא'),topic:t('Filed under','סיווג'),citation:t('Citation','הפניה'),related:t('Related','קשור')})[r]||r)+'</div>':'')).join('')+'</div>']:
   n&&n.type!=='topic'?evidence(n):S.mode==='voices'?voicesView():directory(n);
  const title=S.route?t('Trace','מסלול'):S.mode==='voices'?t('Voice review','סקירת קולות'):n?kind(n):S.mode==='library'?t('Wiki index','אינדקס ויקי'):t('Conversation','שיחה');
@@ -234,7 +234,7 @@ function help(status=false){
   t('The reader checks the local SQLite graph every 3 seconds while visible. It reads new records and corrections. It does not turn on a microphone.','הגרף נבדק מקומית כל 3 שניות כשהחלון גלוי. רשומות ותיקונים יופיעו אוטומטית. המיקרופון אינו מופעל.');
  modal('<h3>'+t('Inside Atlas','בתוך אטלס')+'</h3>',
  '<h4>'+t('Your private graph','הגרף הפרטי')+'</h4><p>'+mode+'</p>'+
- '<p>'+[num(d.sources.length)+' '+t('excerpts','קטעים'),num(d.topics.length)+' '+t('topic paths','נתיבי נושא'),num(d.insights.length)+' '+t('insights','תובנות'),num(d.records.length)+' '+t('entry links','קישורים בין רשומות')].join(' · ')+'</p>'+
+ '<p>'+[excerpts(d.sources.length),num(d.topics.length)+' '+t('topic paths','נתיבי נושא'),insights(d.insights.length),num(d.records.length)+' '+t('entry links','קישורים בין רשומות')].join(' · ')+'</p>'+
  '<h4>'+t('Follow a thought','מעקב אחר רעיון')+'</h4><p>'+t('Select a bright circle to open a topic. Diamonds are interpretations. Zoom in for individual excerpts. Drag empty space to move, drag a topic to rearrange it. Double-click empty space to fit the graph.','עיגולים מובילים לנושאים, מעוינים לפרשנויות. התקרבו כדי להגיע לקטע. גררו רקע להזזת המפה או נושא כדי לסדר אותו. לחיצה כפולה על הרקע מאפסת את התצוגה.')+'</p>'+
  '<p>'+t('Trace a path between two nodes to see their shortest chain of recorded links in either direction. Dashed lines are suggestions based on text similarity.','בחרו שני צמתים לקבלת מסלול קצר של קשרים מתועדים בשני הכיוונים. קווים מקווקווים מציעים קטעים דומים.')+'</p>'+
  '<h4>'+t('Revisit the day','חזרה בזמן')+'</h4><p>'+t('Turn the dial, drag through the activity chart, or choose a clock time. Bar heights count excerpts by start time. Playback reveals the map as speech occurs. The current summaries can include later interpretations.','סובבו את המחוגה, גררו את פס הפעילות או בחרו שעה. גובה העמודה מציין כמה קטעים התחילו. השחזור חושף את המפה לפי זמן הדיבור. הסיכומים עשויים לכלול פרשנות מאוחרת.')+'</p>'+
@@ -261,7 +261,7 @@ function matches(){
  }
  result.sort((a,b)=>b[1]-a[1]);
  options=result.slice(0,60).map(([n])=>n);choice=0;
- const label=q?num(result.length)+' '+t('matches','התאמות'):t('Browse the index','עיון באינדקס');
+ const label=q?amount(result.length,'match','matches','התאמה אחת','התאמות'):t('Browse the index','עיון באינדקס');
  $('#results').innerHTML='<div class="kicker">'+label+'</div>'+options.map((n,i)=>{
   const meta=n.type==='source'?clockLabel(n.time):bdi(shorten(pathName(n),41));
   return '<button class="sresult '+(i?'':'active')+'" '+nav(n)+'>'+dot(n)+'<span class="name"><span class="tag">'+kind(n)+' · '+meta+(n.active?'':' · '+t('outside range','מחוץ לטווח'))+'</span><br>'+bdi(nameOf(n,94))+'</span>'+icon('next')+'</button>';
