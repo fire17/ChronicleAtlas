@@ -7,6 +7,9 @@ import kotlin.math.abs
 class RecordingProfileTest {
     @Test fun existingArchiveSettingsRemainCompatible() {
         assertEquals(RecordingProfile(), RecordingProfile.restored(null, null))
+        assertEquals(RecordingProfile(10,32,true), RecordingProfile.restored(10,32,true))
+        assertEquals(RecordingProfile(30,48,true), RecordingProfile.restored(null,null,true))
+        assertFalse(RecordingProfile.restored(10,32).quietCuts)
         assertEquals(RecordingProfile(), RecordingProfile.restored(-1, 0))
         assertEquals(RecordingProfile(15,48), RecordingProfile.restored(15, 47))
         assertEquals(RecordingProfile(30,32), RecordingProfile.restored(null, 32))

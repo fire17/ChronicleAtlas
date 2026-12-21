@@ -23,7 +23,8 @@ internal data class RecordingProfile(
         /** Older sessions only recorded at 48 kbit/s with the original 704-frame rollover. */
         fun restored(seconds: Int?, bitrate: Int?, quietCuts: Boolean = false) = RecordingProfile(
             seconds?.takeIf { it in setOf(10, 15, 30) } ?: 30,
-            bitrate?.takeIf { it in setOf(32, 48, 64) } ?: Adts.BITRATE / 1000
+            bitrate?.takeIf { it in setOf(32, 48, 64) } ?: Adts.BITRATE / 1000,
+            quietCuts
         )
     }
 }
