@@ -83,3 +83,7 @@ footer{margin-top:1.3rem}
   dl{font-size:.86rem}
   .token{min-height:30px}
 }
+.listen{display:flex;gap:.45rem;flex-wrap:wrap;margin-top:1rem}
+.listen button{border-color:var(--green);color:var(--green);font-weight:600;font-size:.9rem}
+#playback:not(:empty){margin-top:.85rem;font-size:.9rem}
+#playback audio{display:block;width:100%;min-width:0}

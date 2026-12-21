@@ -38,7 +38,7 @@ module.exports=async function review(browser,dir,wav){
   const row={sessionId:'test',part:1,id:'short',partOffsetMs:2200,offsetMs:5200,startedAt:begin,endAt:begin+900,
     text:'synthetic clip',topics:[['Trail']],words:[{text:'synthetic',start_ms:5500,end_ms:5600}]};
   row.words.push(...Array.from({length:31},()=>({text:''})),{text:' clip',start_ms:5630,end_ms:5830});
-  const long={...row,id:'long',endAt:begin+28000,words:[]};
+  const long={...row,id:'long',endAt:begin+28000,words:[{text:row.text}]};
   fs.writeFileSync(src,[row,long].map(r=>JSON.stringify(r)).join('\n'));
   const build=(...args)=>execFileSync('python3',['-B','portable/atlas_html.py',src,snapshot,'--media-manifest',manifest,'--include-words',...args],{stdio:'pipe'});
   const serverArgs=['-B','portable/review_server.py',snapshot,manifest,dir];
@@ -49,6 +49,18 @@ module.exports=async function review(browser,dir,wav){
   assert.throws(()=>execFileSync('python3',serverArgs,{stdio:'pipe',timeout:2500}),e=>e.status===1);
   fs.writeFileSync(manifest,JSON.stringify([part]));
   fs.appendFileSync(snapshot,'<script>window.untrustedSnapshotMarker=true</script>\n');
+  const checks=path.join(dir,'voices.jsonl.gz');
+  execFileSync('python3',['-B','-c',`
+from portable.voice_map import signature
+import sys,json,gzip
+with gzip.open(sys.argv[2],'wt') as stream:
+    print(json.dumps(dict(schema='atlas-voice-map/1',voices=['A'],sessionId='test')),file=stream)
+    for line in open(sys.argv[1]):
+        item=json.loads(line)
+        stamps=[[-1,'timing',0,0,0,[]] for w in item['words']]
+        print(json.dumps(dict(signature=signature(item),checks=stamps)),file=stream)
+`,src,checks]);
+  serverArgs.push('--voice-checks',checks);
   const server=spawn('python3',serverArgs,{stdio:['ignore','pipe','pipe']});
   const done=once(server,'exit');
   const lines=readline.createInterface({input:server.stdout});
@@ -73,6 +85,7 @@ module.exports=async function review(browser,dir,wav){
     const post=(value,headers={})=>request(url,{method:'POST',route:'clip',
       headers:{Origin:origin,'Content-Type':'application/json',...headers},data:JSON.stringify(value)});
     for(const result of [
+      await request(url,{route:'voices',headers:{'Sec-Fetch-Site':'cross-site'}}),
       await request(origin+'/'),await request(origin+'/invalid/'),await request(url,{route:'parts.json'}),
       await request(url,{headers:{Host:'example.invalid'}}),await request(url,{headers:{Origin:'null'}}),
       await request(url,{headers:{'Sec-Fetch-Site':'cross-site'}}),await request(url,{route:'clip'}),
@@ -120,6 +133,16 @@ module.exports=async function review(browser,dir,wav){
     assert.equal(await page.locator('.selected-word .token-text').textContent(),' clip');
     assert.equal(await page.locator('.word-list').getAttribute('start'),'33');
     await page.locator('dialog [data-act="close"]').click();
+    await page.goto(url+'voices');
+    assert.equal(await page.evaluate(()=>window.untrustedSnapshotMarker),undefined);
+    await page.locator('#single').click();
+    await page.waitForFunction(()=>document.querySelector('audio')?.duration===.5);
+    await page.locator('#excerpt').click();
+    await page.waitForFunction(()=>document.querySelector('audio')?.duration===.9);
+    await page.locator('#next').click();
+    assert.equal(await page.locator('#single,audio').count(),0);
+    await page.locator('.source').click();
+    await page.waitForSelector('#e-1');
     const copy=path.join(dir,'copy.wav');
     fs.renameSync(audio,copy);
     fs.symlinkSync(copy,audio);

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import gzip
 import json
 import os
 from pathlib import Path
@@ -39,7 +40,8 @@ def assemble(snapshot,checks):
     need(0<checks.stat().st_size<=48_000_000)
     samples=[]
     total=0
-    with checks.open("rb") as rows:
+    remaining=48_000_000
+    with (gzip.open(checks,"rb") if checks.suffix==".gz" else checks.open("rb")) as rows:
         meta=json.loads(rows.readline(20001))
         need(meta["schema"]=="atlas-voice-map/1")
         voices=atlas.speaker_list(meta["voices"])
@@ -51,7 +53,10 @@ def assemble(snapshot,checks):
             for raw in block:
                 item=atlas.validate(raw,include_words=True)
                 need(item["sessionId"]==meta["sessionId"] and len(samples)<atlas.MAX_ROWS)
-                row=json.loads(rows.readline(524289))
+                line=rows.readline(524289)
+                remaining-=len(line)
+                need(remaining>=0)
+                row=json.loads(line)
                 need(len(row["checks"])==len(item["words"]) and signature(item)==row["signature"])
                 need("".join(w["text"] for w in item["words"])==item["text"])
                 line=[]
@@ -76,19 +81,17 @@ def assemble(snapshot,checks):
     return dict(atlas=quote(snapshot.name,safe="._-"),voices=voices,rows=samples)
 
 
-def build(snapshot,checks,dest,*,force=False):
-    src,checks,out=map(Path,(snapshot,checks,dest))
-    need(src.parent.resolve()==out.parent.resolve() and src.suffix.lower()==out.suffix.lower()==".html"
-         and out.resolve() not in (src.resolve(),checks.resolve()))
-    if out.exists() and not force:
-        raise FileExistsError
+def render(payload,*,clips=False):
     here=Path(__file__).resolve().parent
     css=(here/"voice_map.css").read_text("utf8")
     js=(here/"voice_map.js").read_text("utf8")
+    if clips:
+        js=(here/"clip_client.js").read_text("utf8")+"\n"+js
     need("</script" not in js.casefold() and "</style" not in css.casefold())
-    encoded=atlas.safe_json(assemble(src,checks))
+    encoded=atlas.safe_json(payload)
     need(len(encoded.encode())<=48_000_000)
-    csp=("default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; "
+    csp=("default-src 'none'; base-uri 'none'; form-action 'none'; "
+         +("connect-src 'self'; media-src blob:; " if clips else "connect-src 'none'; ")+
          "style-src "+atlas.hash_source(css)+"; script-src "+atlas.hash_source(js))
     head=f"""<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -98,11 +101,30 @@ def build(snapshot,checks,dest,*,force=False):
 <div id="review"><section id="context"></section><aside id="details"></aside></div>
 <footer></footer></main><noscript>JavaScript is required.</noscript>
 <script type="application/json" id="source">"""
+    return (head,encoded,"</script><script>",js,"</script></body></html>"),csp
+
+
+def listening_page(snapshot,checks,eligible):
+    payload=assemble(snapshot,checks)
+    payload["atlas"]="./"
+    # Clip IDs are issued from validated host rows. No caller controls a pathname or seek range.
+    payload["clips"]={str(k):sorted(v[2]) for k,v in eligible.items()}
+    chunks,policy=render(payload,clips=True)
+    return [x.encode() for x in chunks],policy+"; frame-ancestors 'none'"
+
+
+def build(snapshot,checks,dest,*,force=False):
+    src,checks,out=map(Path,(snapshot,checks,dest))
+    need(src.parent.resolve()==out.parent.resolve() and src.suffix.lower()==out.suffix.lower()==".html"
+         and out.resolve() not in (src.resolve(),checks.resolve()))
+    if out.exists() and not force:
+        raise FileExistsError
+    chunks,_=render(assemble(src,checks))
     temp=None
     try:
         with tempfile.NamedTemporaryFile("w",dir=out.parent,encoding="utf8",delete=False) as f:
             temp=Path(f.name)
-            f.writelines([head,encoded,"</script><script>",js,"</script></body></html>"])
+            f.writelines(chunks)
             f.flush()
             os.fsync(f.fileno())
         if force:

@@ -20,7 +20,7 @@
       indices.push(words.length);
       const lane=now>=0?now:data.voices.length+(now===-2?0:1);
       lanes[lane].push(words.length);
-      words.push({row,value,start,left,right,old,now,code,agree,risk,bins,other,lane,part});
+      words.push({row,ordinal:indices.length-1,value,start,left,right,old,now,code,agree,risk,bins,other,lane,part});
       totals[code]++;
     }
     byRow.push(indices);
@@ -106,7 +106,46 @@
     }
     $('.axis').innerHTML=clock(anchor)+clock(anchor+duration);
   }
+  let clipAbort=null,clipUrl=null;
+  function stop(){
+    clipAbort?.abort();
+    clipAbort=null;
+    const player=$('#playback audio');
+    if(player){player.pause();player.removeAttribute('src');player.load()}
+    if(clipUrl){URL.revokeObjectURL(clipUrl);clipUrl=null}
+    $('#playback')?.replaceChildren();
+  }
+  window.addEventListener('pagehide',stop);
+  async function listen(word){
+    const w=words[hits[cursor]],slot=$('#playback');
+    if(!slot||!w)return;
+    stop();
+    const request=new AbortController();
+    clipAbort=request;
+    slot.textContent=t('טוען מהקובץ המקורי…','Reading original file…');
+    try{
+      const blob=await window.AtlasClip(w.row+1,word?w.ordinal:undefined,request.signal);
+      if(request.signal.aborted)return;
+      clipUrl=URL.createObjectURL(blob);
+      const a=document.createElement('audio');
+      a.controls=true;
+      a.src=clipUrl;
+      a.setAttribute('aria-label',t('השמעת הקטע','Playback'));
+      slot.replaceChildren(a);
+      a.play().catch(()=>{});
+    }catch{
+      if(!request.signal.aborted)slot.textContent=t('הקובץ חסר או שאינו תואם למקור.','Missing or mismatched audio source.');
+    }
+  }
+  function tools(w){
+    if(!data.clips||typeof window.AtlasClip!=='function')return '';
+    const valid=data.clips[String(w.row+1)];
+    if(!valid)return '';
+    return '<div class="listen">'+(valid.includes(w.ordinal)?'<button id="single">'+t('השמעת מילה','Play word')+'</button>':'')+
+      '<button id="excerpt">'+t('השמעת קטע','Play excerpt')+'</button></div><div id="playback" role="status"></div>';
+  }
   function show(pos){
+    stop();
     cursor=Math.max(0,Math.min(hits.length-1,pos));
     const id=hits[cursor],w=words[id];
     draw(w);
@@ -133,7 +172,7 @@
     const check=names[w.code],ms=v=>count(v*10)+' ms';
     details.innerHTML='<small>'+t('פרטי המילה','Word evidence')+(w.part!=null?' · '+t('חלק ','Part ')+esc(w.part):'')+'</small>'+
       '<h2 dir="auto">'+esc(w.value)+'</h2><strong class="reason c'+w.code+'">'+check+'</strong>'+
-      '<dl>'+detail(t('זמן','Time'),w.left!=null&&w.right!=null?clock(w.left,true)+' – '+clock(w.right,true):names[6])+
+      tools(w)+'<dl>'+detail(t('זמן','Time'),w.left!=null&&w.right!=null?clock(w.left,true)+' – '+clock(w.right,true):names[6])+
       detail(t('שיוך ראשון','Initial proposal'),voice(w.old))+detail(t('בדיקה נוספת','Second check'),voice(w.now))+
       detail(t('תמיכה משותפת','Shared support'),ms(w.agree))+
       detail(t('סיכון לחפיפה','Overlap risk'),ms(w.risk))+
@@ -150,6 +189,7 @@
   }
   document.addEventListener('click',e=>{
     const b=e.target.closest('button,canvas');if(!b)return;
+    if(b.id==='single'||b.id==='excerpt'){listen(b.id==='single');return}
     if(b.id==='prev'||b.id==='next'){advance(b.id==='next'?1:-1);return}
     if(b.id==='language'){english=!english;frame();show(cursor);return}
     if(b.id==='reset'){track=filter=-1;term='';span=0;frame();refresh(0);return}

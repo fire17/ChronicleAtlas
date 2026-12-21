@@ -77,7 +77,7 @@ def records(path):
 
 
 class Review:
-    def __init__(self, snapshot, parts):
+    def __init__(self, snapshot, parts, voice_checks=None):
         self.parts = {media_key(p): p for p in atlas.read_manifest(parts)}
         if not self.parts:
             raise ValueError
@@ -122,6 +122,13 @@ class Review:
         for script in scripts:
             self.page.append(b"<script>" + script.encode() + b"</script>\n")
         self.page.append(b"</body></html>\n")
+        self.voices=None
+        if voice_checks is not None:
+            if __package__:
+                from .voice_map import listening_page
+            else:
+                from voice_map import listening_page
+            self.voices=listening_page(snapshot,voice_checks,self.clips)
 
     def select(self, body):
         value = json.loads(body.decode())
@@ -218,12 +225,12 @@ class Handler(BaseHTTPRequestHandler):
     def send_error(self, code, *args):
         self.reply(404)
 
-    def reply(self, code, kind="text/plain", chunks=()):
+    def reply(self, code, kind="text/plain", chunks=(), policy=None):
         self.close_connection = True
         self.send_response_only(code)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(sum(map(len, chunks))))
-        self.send_header("Content-Security-Policy", self.server.review.policy)
+        self.send_header("Content-Security-Policy", policy or self.server.review.policy)
         self.send_header("Cache-Control", "private, no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -236,8 +243,8 @@ class Handler(BaseHTTPRequestHandler):
         for chunk in chunks:
             self.wfile.write(chunk)
 
-    def allowed(self, clip):
-        expected = self.server.capability + ("clip" if clip else "")
+    def allowed(self, clip, route=""):
+        expected = self.server.capability + ("clip" if clip else route)
         origin = self.headers.get_all("Origin", [])
         site = self.headers.get_all("Sec-Fetch-Site", [])
         return (self.client_address[0] == "127.0.0.1" and self.path == expected
@@ -247,6 +254,9 @@ class Handler(BaseHTTPRequestHandler):
                 and (not site or site == ["same-origin"] or (not clip and site == ["none"])))
 
     def do_GET(self):
+        if self.server.review.voices and self.allowed(False,"voices"):
+            page,policy=self.server.review.voices
+            return self.reply(200,"text/html; charset=utf-8",page,policy)
         if not self.allowed(False):
             return self.reply(404)
         self.reply(200, "text/html; charset=utf-8", self.server.review.page)
@@ -276,11 +286,13 @@ def launch(url):
     print(url, flush=True)
 
 
-def serve(snapshot, manifest, folder, open_browser=False):
+def serve(snapshot, manifest, folder, open_browser=False, voice_checks=None, start_voices=False):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise ValueError
-    review = Review(snapshot, manifest)
+    if start_voices and not voice_checks:
+        raise ValueError
+    review = Review(snapshot, manifest, voice_checks)
     directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         with Loopback(("127.0.0.1", 0), Handler) as server:
@@ -288,7 +300,7 @@ def serve(snapshot, manifest, folder, open_browser=False):
             server.audio = Audio(directory, ffmpeg)
             server.host = f"127.0.0.1:{server.server_address[1]}"
             server.capability = "/" + secrets.token_urlsafe(32) + "/"
-            url = "http://" + server.host + server.capability
+            url = "http://" + server.host + server.capability + ("voices" if start_voices else "")
             if open_browser:
                 threading.Thread(target=launch, args=(url,), daemon=True).start()
             else:
@@ -305,12 +317,14 @@ def main():
     parser.add_argument("audio_directory", type=Path)
     parser.add_argument("--open-browser", action="store_true",
                         help="Open once in the default browser. Print the private URL only if launch fails.")
+    parser.add_argument("--voice-checks",type=Path,help="Enable /voices with matching review JSONL or JSONL.gz.")
+    parser.add_argument("--start-voices",action="store_true",help="Start on the attached voice map.")
     args = parser.parse_args()
     try:
-        serve(args.snapshot, args.manifest, args.audio_directory, args.open_browser)
+        serve(args.snapshot, args.manifest, args.audio_directory, args.open_browser, args.voice_checks, args.start_voices)
     except KeyboardInterrupt:
         return 0
-    except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+    except (OSError, EOFError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
         print("Cannot start review. Check ffmpeg, the snapshot, manifest and audio directory.", file=sys.stderr)
         return 1
     return 0
