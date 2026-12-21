@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
-adb install -r -t android/app/build/outputs/apk/debug/app-debug.apk
-adb install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+timeout -k 3 60 adb install -r -t android/app/build/outputs/apk/debug/app-debug.apk
+timeout -k 3 60 adb install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 bash android/device-metrics.sh > device-metrics.jsonl &
 metrics=$!
+adb logcat -s AtlasWatch ActivityManager AndroidRuntime chromium AtlasSpeech TestRunner > "$RUNNER_TEMP/signals" &
+watcher=$!
 finish() {
   rc=$?
-  kill "$metrics" || true
+  kill "$watcher" "$metrics" || true
   wait "$metrics" || true
   if ((rc!=0)); then
-    adb logcat -d -s AtlasWatch ActivityManager AndroidRuntime chromium AtlasSpeech TestRunner | tail -450
+    tail -450 "$RUNNER_TEMP/signals" || true
+    timeout -k 3 10 adb logcat -d -s AtlasWatch ActivityManager AndroidRuntime chromium AtlasSpeech TestRunner | tail -90 || true
   fi
 }
 trap finish EXIT

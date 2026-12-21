@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
-  group: phone-voice-${{ github.ref }}
+  group: phone-api33-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   device:
@@ -36,14 +36,14 @@ jobs:
           free -h
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
-          api-level: 35
+          api-level: 33
           arch: x86_64
           target: google_apis
           ram-size: 2048M
           disk-size: 3072M
           cores: 2
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu software -feature -Vulkan -noaudio -no-boot-anim -no-snapshot
           script: bash ci/device.sh voice
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
