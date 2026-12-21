@@ -20,7 +20,13 @@ Open the resulting file directly in a modern browser. The source transcript is *
 
 ## Replaying the timeline
 
-Select Replay beneath the topic map. The cursor opens paused at the first matching speech timestamp. Each step includes every excerpt beginning at the same timestamp. The map accumulates sources in the selected interval. Enabling Cumulative retains earlier sources too. Replay displays the current revisions of these excerpts. It does not reconstruct what a transcript looked like before a later correction.
+Select Replay beneath the topic map. The cursor opens paused at the first matching speech timestamp. Each step includes every excerpt beginning at the same timestamp. The map accumulates sources in the selected interval. Enabling Include earlier periods retains earlier sources too. Replay displays the current revisions of these excerpts. It does not reconstruct what a transcript looked like before a later correction.
+
+In replay, Topics over time replaces the dial. A topic keeps the same color and position while you scrub in either direction. The six visible topics favor frequent labels and include the opening topic. Names appear at the first relevant excerpt. Each strip spans the same first and last speech timestamps as the slider. Faint bars show later activity. With earlier periods included, each count breaks down into earlier excerpts plus excerpts from the current window. A shared excerpt contributes once to each of its topics. The hierarchy button exposes the remaining topics.
+
+Choose a topic name for its subtopics. Select a bar to seek a nearby mention. With the strip focused, Left and Right cycle through the topic's mentions, while Home and End reach its first and last mention in the selected window. The source preview and the derived interpretation stay in separate controls. A topic label appears if the excerpt has no summary.
+
+Time scales cover a minute, hour, day, ISO week, month or year. ISO weeks run from Monday through Sunday using local calendar days. A week crossing New Year can belong to the preceding ISO year. Full window returns to the rotary dial.
 
 Choose By excerpt for exact timestamp steps. Overview skips silence and condenses long recordings into at most 90 forward steps. The previous and next controls always move by a single distinct speech timestamp. Select the quoted preview for source details. Go to minute shows the surrounding transcript. Back to replay restores the prior cursor and filters.
 
