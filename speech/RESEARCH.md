@@ -401,3 +401,47 @@ This repeated the first three AMI SDM test shard 0 sessions over a new range of 
 The faster native-only path missed 137.81 speaker-seconds versus 88.20 under combined review. On the second recording only one anonymous profile appeared for three actual speakers under either native policy. Avoid treating low wrong rates among assignments as evidence that all speakers were identified.
 
 Review fragmented the diarization timeline. Reusing its boundaries for a decoder requiring 300 ms would drop 152 short regions containing 23.70 annotated speaker-seconds, versus 21 regions containing 6.485 speaker-seconds under baseline. Simultaneous speakers count separately. The estimated number of longer decoder calls rose from 126 to 284. Keep decoder context and activity boundaries separate when the transcript provider supports word timestamps. These are scheduling diagnostics. No words were decoded in this study.
+
+### 33 · Continuous acoustic state and anonymous identity
+
+[Bounded replay](https://github.com/fire17/ChronicleAtlas/actions/runs/50737125324) reused trial 32's three AAC recordings across all three Android rollover lengths. Each row uses one profile mapping for each 180 s recording. Independent review repeats the app approximation. Continuous review keeps the native acoustic state across consecutive files for up to 95 s, with the original per-file WeSpeaker linker. Pinned slots keep the first eligible WeSpeaker assignment for the rest of the same epoch. The backlog variant waits for the epoch to end, then collects up to 8 s of the longest clean solo regions per slot for WeSpeaker. Each variant starts with an empty profile index at the beginning of a recording.
+
+| AAC frames | Policy | DER | Profiles / reference | Correct of solo | Wrong of assigned | Exposed overlap | Wall RTF |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 234 | Independent | 49.40% | 12 / 11 | 72.57% | 0.98% | 11.23% | 0.0921 |
+| 234 | Continuous | 50.02% | 10 / 11 | 72.71% | 0.07% | 10.08% | 0.1389 |
+| 234 | Pinned | 33.12% | 9 / 11 | 83.72% | 0.62% | 19.87% | 0.1135 |
+| 234 | Backlog | 31.70% | 7 / 11 | 81.82% | 0.35% | 20.16% | 0.1177 |
+| 352 | Independent | 49.23% | 9 / 11 | 71.34% | 0.22% | 11.48% | 0.2680 |
+| 352 | Continuous | 42.26% | 9 / 11 | 79.02% | 0.37% | 14.48% | 0.3229 |
+| 352 | Pinned | 33.00% | 9 / 11 | 84.19% | 0.45% | 17.75% | 0.3047 |
+| 352 | Backlog | 32.20% | 7 / 11 | 81.89% | 0.18% | 19.04% | 0.3080 |
+| 704 | Independent | 39.09% | 9 / 11 | 79.09% | 0.62% | 17.80% | 0.3993 |
+| 704 | Continuous | 37.10% | 11 / 11 | 80.31% | 0.87% | 18.16% | 0.4256 |
+| 704 | Pinned | 32.83% | 9 / 11 | 83.81% | 0.81% | 19.67% | 0.4145 |
+| 704 | Backlog | 32.58% | 7 / 11 | 81.67% | 0.19% | 19.07% | 0.4178 |
+
+Continuous context alone did little for coverage at 234 frames. Reusing bindings made a larger difference there. Pinning also propagated errors. On the first recording at 352 frames the wrong fraction rose from 0.77% to 2.05%. All three backlog variants emitted two profiles for four reference speakers in the third recording. The same native slot number in a later epoch is insufficient evidence to connect two speakers. No strategy passed every quality and consistency concern.
+
+The [study](room_epochs.py) retained at most one unresolved file between submissions. All 111 file timelines across 18 epochs agreed with their final replay at both native thresholds. The maximum additional media before release was 9.984 s, 15.019 s and 30.037 s for the respective sealed-file sizes. With one-second input packets the maxima were 9 s, 10 s and 5 s. These bounds describe activity release. They exclude computation and the backlog wait for identity pooling.
+
+### 34 · Native Android epoch replay
+
+[The emulator run](https://github.com/fire17/ChronicleAtlas/actions/runs/50737814296) fed a generated repeated voice using the decimated lengths of 234, 352 and 704 AAC frames. The three file results shared one epoch and exactly matched a separate replay of the joined 880,639 samples. The largest pending queue was one file. The score payload peaked at 176,128 bytes. The 55.04 s signal took 24.836 s of processing on API 33 x86-64. The test also confirmed a fresh epoch after a pause, terminal flush and refusal of a mismatched session token. This [standalone experiment](android-native/EPOCHS.md) is separate from production code and omits codec, recognition, storage, IPC and phone battery costs.
+
+### 35 · Short interruptions in existing activity scores
+
+[Short-overlap study](https://github.com/fire17/ChronicleAtlas/actions/runs/50738204043) measured 240–420 s in the first three recordings of AMI SDM test shard 1, then validation shard 1. These time ranges were new to these experiments. Each 90 s epoch started a fresh 100 / 1 / 264 stream. All variants retained the same candidate tracks, mapping and DER, adding a mask only to suppress a solo claim. The original mask includes overlap at the primary and secondary native thresholds. Three policies check the second-highest probability over 60 consecutive milliseconds, then extend confirmed events by 120 ms before and 40 ms after. The paired variant also requires a top-two sum of at least 1.10. The predeclared screen required a relative exposure reduction of 25%, a loss of no more than one point in both solo coverage and correct solo duration, and no higher fraction of wrong assignments.
+
+| Group | Minimum second score | Solo coverage | Wrong of assigned | Exposed overlap | Exposed under 511 ms | Overlap F1 |
+|---|---|---:|---:|---:|---:|---:|
+| Screen | Original | 89.58% | 0.55% | 23.64% | 1,612 / 6,860 ms | 0.6930 |
+| Screen | 0.441 | 89.57% | 0.55% | 22.96% | 1,342 / 6,860 ms | 0.6971 |
+| Screen | 0.24 paired | 89.43% | 0.51% | 21.64% | 1,222 / 6,860 ms | 0.7033 |
+| Screen | 0.24 | 88.86% | 0.50% | 18.69% | 1,062 / 6,860 ms | 0.7138 |
+| Replication | Original | 84.70% | 1.34% | 32.17% | 131 / 4,310 ms | 0.5886 |
+| Replication | 0.441 | 84.69% | 1.32% | 31.50% | 131 / 4,310 ms | 0.5925 |
+| Replication | 0.24 paired | 84.54% | 1.34% | 31.95% | 131 / 4,310 ms | 0.5845 |
+| Replication | 0.24 | 84.05% | 1.33% | 28.32% | 131 / 4,310 ms | 0.5745 |
+
+All three policies failed the screen. The 0.24 variant reduced overall exposure by 21% and 12% relative, but lost precision on the replication group and recovered none of its remaining short exposures. It remains a research tool. The variant read 1,728,000 bytes of float32 payload per 540 s group. The Linux C ABI copied 1,728,192 bytes per group including extra final frames. On Linux its Python scan took 0.743 and 0.794 ms at the 95th percentile per packet of up to 8 s. The lookback is 180 ms of model scores. Device timing, cache traffic and total working memory remain unmeasured.

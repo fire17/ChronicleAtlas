@@ -1,14 +1,14 @@
 name: Room ID second pass
 on:
   push:
-    paths: ['speech/room_*.py', 'speech/app_trial.py', 'speech/handoff.py', 'speech/stream_abi.py', '.github/workflows/speech-room-native.yml', '!speech/room_probe.py', '!speech/room_context.py']
+    paths: ['speech/room_*.py', 'speech/epoch_policy.py', 'speech/entry_fixtures.py', 'speech/app_trial.py', 'speech/handoff.py', 'speech/stream_abi.py', '.github/workflows/speech-room-native.yml', '!speech/room_probe.py', '!speech/room_context.py']
   workflow_dispatch:
     inputs:
       study:
         description: Study to run
         type: choice
-        default: brief
-        options: [brief, epochs, integrated, handoff, packets, budget, overlap, streaming, baseline]
+        default: entries
+        options: [entries, brief, epochs, integrated, handoff, packets, budget, overlap, streaming, baseline]
 permissions: {contents: read}
 jobs:
   identity:
@@ -41,8 +41,10 @@ jobs:
           else
             abi="$(find "$dir" -type f -name 'libnemo_speech_asr_c.so*' -print -quit)"
             test -f "$abi"
-            module="speech.room_brief"
-            if [[ "$STUDY" == "epochs" ]]; then
+            module="speech.room_entries"
+            if [[ "$STUDY" == "brief" ]]; then
+              module="speech.room_brief"
+            elif [[ "$STUDY" == "epochs" ]]; then
               module="speech.room_epochs"
             elif [[ "$STUDY" == "integrated" ]]; then
               module="speech.app_trial"
@@ -57,7 +59,7 @@ jobs:
             elif [[ "$STUDY" == "streaming" ]]; then
               module="speech.room_stream"
             fi
-            if [[ "$module" == "speech.app_trial" || "$module" == "speech.room_epochs" ]]; then
+            if [[ "$module" == "speech.app_trial" || "$module" == "speech.room_epochs" || "$module" == "speech.room_entries" ]]; then
               command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
               # Diagnose accidental interposition from the native runtime before
               # the public fixture encoder launches in its clean environment.
