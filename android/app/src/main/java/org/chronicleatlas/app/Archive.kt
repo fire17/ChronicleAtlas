@@ -119,7 +119,10 @@ internal object Archive {
         val source = dir(context, id)
         check(id != Capture.id && source.isDirectory)
         val trash = File(root(context), ".$id.deleting")
-        BackupGate.exclusive { check(source.renameTo(trash)) }
+        BackupGate.exclusive {
+            check(source.renameTo(trash))
+            BackupGate.cancel(id)
+        }
         root(context).syncDirectory()
         finishDelete(context, id, trash)
     }

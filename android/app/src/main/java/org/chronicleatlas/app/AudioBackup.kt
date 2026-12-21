@@ -109,9 +109,13 @@ internal object AudioBackup {
                     check(DocumentTree(ctx,uri.toString()).allowed())
                     db(ctx).clear()
                     val key = UUID.randomUUID().toString()
-                    check(prefs(ctx).edit().clear().putString("tree",uri.toString())
+                    val saved = prefs(ctx).edit().clear().putString("tree",uri.toString())
                         .putString("generation",key).putString("current",Capture.id)
-                        .putBoolean("includeExisting",include).commit())
+                        .putBoolean("includeExisting",include).commit()
+                    if (!saved) {
+                        prefs(ctx).edit().clear().apply()
+                        error("Backup preference write failed")
+                    }
                 }
                 onStartup(ctx)
             } catch (_: Exception) {
@@ -135,20 +139,26 @@ internal object AudioBackup {
             runCatching { WorkManager.getInstance(ctx).cancelUniqueWork(WORK) }
             scheduled.set(false)
             BackupGate.exclusive {
+                BackupGate.cancel()
                 // Only local bookkeeping is cleared. No external document is ever deleted.
-                check(prefs(ctx).edit().clear().commit())
-                release(ctx,Uri.parse(old.tree))
-                db(ctx).clear()
+                val saved = prefs(ctx).edit().clear().commit()
                 lastScan = null
+                db(ctx).clear()
+                check(saved)
             }
         } finally {
+            // Drop platform access even when a full disk prevented local bookkeeping.
+            release(ctx,Uri.parse(old.tree))
             disabling = false
             changed()
         }
     }
 
     fun forget(ctx: Context, id: String) {
-        if (scope(ctx) != null) BackupGate.exclusive { db(ctx).remove(id) }
+        if (scope(ctx) != null) {
+            BackupGate.exclusive { db(ctx).remove(id) }
+            changed()
+        }
     }
 
     /** One indexed insertion on seal. No directory or session scan on the audio thread. */
@@ -264,6 +274,10 @@ internal object AudioBackup {
 }
 
 class AudioBackupWorker(ctx: Context, params: WorkerParameters) : Worker(ctx,params) {
+    override fun onStopped() {
+        super.onStopped()
+        BackupGate.cancelStopped()
+    }
     override fun doWork(): Result = if (AudioBackup.drain(applicationContext) { isStopped })
         Result.success() else Result.retry()
 }

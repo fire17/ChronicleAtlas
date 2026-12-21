@@ -2,11 +2,16 @@ package org.chronicleatlas.app
 
 import android.content.Context
 import android.net.Uri
+import android.os.CancellationSignal
 import android.provider.DocumentsContract
 import org.json.JSONObject
+import java.io.Closeable
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.RandomAccessFile
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -14,11 +19,11 @@ import kotlin.concurrent.withLock
 internal interface BackupTarget {
     val root: String
     fun allowed(): Boolean
-    fun directory(parent: String, name: String): String
-    fun create(parent: String, name: String, type: String): String
-    fun displayName(doc: String): String
-    fun writeNew(doc: String, bytes: ByteArray)
-    fun matches(doc: String, bytes: ByteArray): Boolean
+    fun directory(parent: String, name: String, lease: BackupLease): String
+    fun create(parent: String, name: String, type: String, lease: BackupLease): String
+    fun displayName(doc: String, lease: BackupLease): String
+    fun writeNew(doc: String, bytes: ByteArray, lease: BackupLease)
+    fun matches(doc: String, bytes: ByteArray, lease: BackupLease): Boolean
 }
 
 internal class DocumentTree(ctx: Context, override val root: String) : BackupTarget {
@@ -35,34 +40,48 @@ internal class DocumentTree(ctx: Context, override val root: String) : BackupTar
     override fun allowed() = resolver.persistedUriPermissions.any {
         it.uri == tree && it.isReadPermission && it.isWritePermission
     }
-    override fun directory(parent: String, name: String) =
-        create(parent, name, DocumentsContract.Document.MIME_TYPE_DIR)
-    override fun create(parent: String, name: String, type: String): String {
+    override fun directory(parent: String, name: String, lease: BackupLease) =
+        create(parent, name, DocumentsContract.Document.MIME_TYPE_DIR, lease)
+    override fun create(parent: String, name: String, type: String, lease: BackupLease): String {
+        lease.checkActive()
         val uri = checkNotNull(DocumentsContract.createDocument(resolver, scoped(parent), type, name))
         return scoped(uri.toString()).toString()
     }
-    override fun displayName(doc: String): String = checkNotNull(resolver.query(scoped(doc),
-        arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),null,null,null)).use {
+    override fun displayName(doc: String, lease: BackupLease): String = checkNotNull(resolver.query(scoped(doc),
+        arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),null,null,null,lease.signal)).use {
         check(it.moveToFirst())
         it.getString(0)
     }
-    override fun writeNew(doc: String, bytes: ByteArray) {
-        checkNotNull(resolver.openOutputStream(scoped(doc),"w")).use { it.write(bytes) }
-    }
-    override fun matches(doc: String, bytes: ByteArray): Boolean {
-        try {
-            checkNotNull(resolver.openInputStream(scoped(doc))).use { input ->
-                val scratch = ByteArray(32 * 1024)
-                val digest = AudioIntegrity.digest()
-                var size = 0
-                while (true) {
-                    val n = input.read(scratch)
-                    if (n < 0) break
-                    if (n == 0 || size + n > bytes.size) return false
-                    digest.update(scratch, 0, n)
-                    size += n
+    override fun writeNew(doc: String, bytes: ByteArray, lease: BackupLease) {
+        lease.checkActive()
+        checkNotNull(resolver.openAssetFileDescriptor(scoped(doc),"w",lease.signal)).use { descriptor ->
+            lease.useStream(descriptor.createOutputStream()) { output ->
+                for (offset in bytes.indices step 32_768) {
+                    if (!allowed()) throw SecurityException()
+                    lease.checkActive()
+                    output.write(bytes,offset,minOf(32_768,bytes.size-offset))
                 }
-                return size == bytes.size && digest.digest().contentEquals(AudioIntegrity.digest().digest(bytes))
+            }
+        }
+    }
+    override fun matches(doc: String, bytes: ByteArray, lease: BackupLease): Boolean {
+        try {
+            lease.checkActive()
+            return checkNotNull(resolver.openAssetFileDescriptor(scoped(doc),"r",lease.signal)).use { descriptor ->
+                lease.useStream(descriptor.createInputStream()) { input ->
+                    val scratch = ByteArray(32 * 1024)
+                    val digest = AudioIntegrity.digest()
+                    var size = 0
+                    while (true) {
+                        lease.checkActive()
+                        val n = input.read(scratch)
+                        if (n < 0) break
+                        if (n == 0 || size + n > bytes.size) return@useStream false
+                        digest.update(scratch, 0, n)
+                        size += n
+                    }
+                    size == bytes.size && digest.digest().contentEquals(AudioIntegrity.digest().digest(bytes))
+                }
             }
         } catch (_: FileNotFoundException) { return false }
     }
@@ -70,10 +89,62 @@ internal class DocumentTree(ctx: Context, override val root: String) : BackupTar
 
 internal class ObsoleteCopy : Exception()
 
-/** Disable and removal share this lock with each external mutation, never with background reads. */
+/** A lease covers one provider operation. The caller checks it again before publishing results. */
+internal class BackupLease(val session: String, private val active: () -> Boolean) {
+    companion object {
+        private val cancelTasks = Executors.newFixedThreadPool(2)
+    }
+    val signal = CancellationSignal()
+    private val cancelled = AtomicBoolean()
+    private val stream = AtomicReference<Closeable?>()
+    fun valid() = !cancelled.get() && active()
+    fun checkActive() {
+        if (!valid()) throw ObsoleteCopy()
+    }
+    fun <T : Closeable, R> useStream(opened: T, operation: (T) -> R): R {
+        stream.set(opened)
+        try {
+            return opened.use { checkActive(); operation(it) }
+        } finally {
+            stream.compareAndSet(opened,null)
+        }
+    }
+    fun cancel() {
+        if (cancelled.compareAndSet(false,true)) {
+            // Provider cancellation itself may block. Keep it off the UI, writer and archive locks.
+            cancelTasks.execute { runCatching { stream.get()?.close() } }
+            cancelTasks.execute { runCatching { signal.cancel() } }
+        }
+    }
+}
+
+/** The gate protects only local state, never a provider lookup, stream or readback. */
 internal object BackupGate {
     private val gate = ReentrantLock(true)
+    private val leases = mutableSetOf<BackupLease>()
     fun <T> exclusive(action: () -> T) = gate.withLock(action)
+
+    fun cancel(session: String? = null) = exclusive {
+        leases.filter { session == null || it.session == session }.forEach { it.cancel() }
+    }
+    fun cancelStopped() = exclusive {
+        leases.filterNot { it.valid() }.forEach { it.cancel() }
+    }
+    fun <T> external(session: String, active: () -> Boolean, action: (BackupLease) -> T): T {
+        val lease = exclusive {
+            if (!active()) throw ObsoleteCopy()
+            BackupLease(session,active).also { leases.add(it) }
+        }
+        try {
+            lease.checkActive()
+            return action(lease).also { lease.checkActive() }
+        } catch (error: Exception) {
+            lease.checkActive()
+            throw error
+        } finally {
+            exclusive { leases.remove(lease) }
+        }
+    }
 }
 
 internal class BackupTransfer(
@@ -82,28 +153,34 @@ internal class BackupTransfer(
     private val destination: BackupTarget,
     private val active: () -> Boolean
 ) {
+    private fun valid(item: BackupItem) = active() && Archive.dir(context,item.session).isDirectory
+
     private fun <T> guarded(item: BackupItem, action: () -> T): T = BackupGate.exclusive {
-        if (!active() || !Archive.dir(context, item.session).isDirectory) throw ObsoleteCopy()
-        if (!destination.allowed()) throw SecurityException()
+        if (!valid(item)) throw ObsoleteCopy()
         action()
     }
 
-    private fun dir(item: BackupItem, key: String, parent: String, name: String): String =
-        queue.folder(key) ?: guarded(item) {
-            queue.folder(key) ?: destination.directory(parent, name).also { queue.folder(key,it) }
+    private fun <T> provider(item: BackupItem, action: (BackupLease) -> T): T =
+        BackupGate.external(item.session,{ valid(item) }) { lease ->
+            if (!destination.allowed()) throw SecurityException()
+            lease.checkActive()
+            action(lease)
         }
+
+    private fun dir(item: BackupItem, key: String, parent: String, name: String): String {
+        queue.folder(key)?.let { return it }
+        val uri = provider(item) { destination.directory(parent,name,it) }
+        return guarded(item) { queue.folder(key) ?: uri.also { queue.folder(key,it) } }
+    }
 
     private fun publish(item: BackupItem, parent: String, old: String?, name: String,
                         type: String, bytes: ByteArray, audio: Boolean): String {
         // Existing documents are read-only. A failed partial copy never authorizes overwriting it.
-        if (old != null && destination.matches(old, bytes)) return old
-        val doc = guarded(item) {
-            val uri = destination.create(parent, name, type)
-            queue.attach(item, audio, uri)
-            uri
-        }
-        guarded(item) { destination.writeNew(doc, bytes) }
-        check(destination.matches(doc, bytes))
+        if (old != null && provider(item) { destination.matches(old,bytes,it) }) return old
+        val doc = provider(item) { destination.create(parent,name,type,it) }
+        guarded(item) { queue.attach(item,audio,doc) }
+        provider(item) { destination.writeNew(doc,bytes,it) }
+        check(provider(item) { destination.matches(doc,bytes,it) })
         return doc
     }
 
@@ -136,9 +213,9 @@ internal class BackupTransfer(
         val app = dir(item,"root",destination.root,"ChronicleAtlas-v1")
         val session = dir(item,item.session,app,item.session)
         val audio = publish(item,session,item.audio,item.name,"audio/aac",bytes,true)
-        val name = destination.displayName(audio)
+        val name = provider(item) { destination.displayName(audio,it) }
         check(name.length in 1..255 && name != "." && name != ".." &&
-            name.none { it == '/' || it == '\\' || it.code < 32 })
+            name.none { it == ':' || it == '/' || it == '\\' || it.code < 32 })
         val wall = source.nameWithoutExtension.substringAfter('_').toLong()
         val manifest = JSONObject().put("schema","chronicle.backup.segment.v1")
             .put("sessionId",item.session).put("startFrame",item.start).put("frames",scan.frames)
@@ -150,6 +227,7 @@ internal class BackupTransfer(
             .toString().toByteArray()
         publish(item,session,item.receipt,source.nameWithoutExtension + ".receipt.json",
             "application/json",manifest,false)
+        if (!destination.allowed()) throw SecurityException()
         guarded(item) { queue.finish(item,bytes.size.toLong()) }
     }
 }

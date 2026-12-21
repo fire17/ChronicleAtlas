@@ -12,6 +12,9 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Synthetic packets and a write-once provider. No folders are picked or external files created. */
 @RunWith(AndroidJUnit4::class)
@@ -33,22 +36,25 @@ class BackupTest {
         val names = mutableMapOf<String,String>()
         val files = mutableMapOf<String,ByteArray>()
         var onRead: (String) -> Unit = {}
+        var onOpen: (BackupLease) -> Unit = {}
         override fun allowed() = grant
-        override fun directory(parent: String, name: String): String {
+        override fun directory(parent: String, name: String, lease: BackupLease): String {
             directories++
             return "$parent/$name"
         }
-        override fun create(parent: String, name: String, type: String): String {
+        override fun create(parent: String, name: String, type: String, lease: BackupLease): String {
             val key = names.size.toString()
             names[key] = "provider-$key-$name"
             return key
         }
-        override fun displayName(doc: String) = names.getValue(doc)
-        override fun writeNew(doc: String, bytes: ByteArray) {
+        override fun displayName(doc: String, lease: BackupLease) = names.getValue(doc)
+        override fun writeNew(doc: String, bytes: ByteArray, lease: BackupLease) {
+            onOpen(lease)
+            lease.checkActive()
             check(!files.containsKey(doc))
             files[doc] = bytes.copyOf()
         }
-        override fun matches(doc: String, bytes: ByteArray): Boolean {
+        override fun matches(doc: String, bytes: ByteArray, lease: BackupLease): Boolean {
             onRead(doc)
             return files[doc]?.contentEquals(bytes) == true
         }
@@ -106,7 +112,7 @@ class BackupTest {
         assertEquals(id,first.getString("sessionId"))
         assertEquals(0L,first.getLong("startFrame"))
         assertEquals(1L,first.getLong("frames"))
-        assertEquals(target.displayName("0"),first.getString("audio"))
+        assertEquals(target.names.getValue("0"),first.getString("audio"))
         assertEquals(packet.size,first.getInt("bytes"))
         assertEquals(AudioIntegrity.digest().digest(packet).joinToString("") {
             "%02x".format(it.toInt() and 255)
@@ -179,6 +185,52 @@ class BackupTest {
         assertEquals(1,target.names.size)
         assertEquals(0,store.summary().getInt("verified"))
         assertArrayEquals(packet,target.files["0"])
+    }
+
+    @Test fun stalledProviderOpenDoesNotBlockDeletionOrASeparateCapture() {
+        store.insert(items,2)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        target.onOpen = {
+            entered.countDown()
+            check(release.await(12,TimeUnit.SECONDS))
+        }
+        val transfer = executor.submit<Throwable?> { runCatching { copy() }.exceptionOrNull() }
+        try {
+            check(entered.await(5,TimeUnit.SECONDS))
+            val local = executor.submit {
+                val other = Journal(ctx,Archive.new(ctx))
+                try {
+                    Capture.transition("recording")
+                    other.append(packet,packet.size,1_750_000_001_000L)
+                    check(Capture.command("pause"))
+                    other.seal()
+                    Capture.transition("paused")
+                    Archive.delete(ctx,id)
+                    check(Capture.command("resume"))
+                    Capture.transition("recording")
+                    other.append(packet,packet.size,1_750_000_002_000L)
+                    check(Capture.command("stop"))
+                    other.finish()
+                    Capture.reset()
+                    check(AudioIntegrity.audit(ctx,other.id).getString("state") == "verified")
+                } finally {
+                    Capture.reset()
+                    if (Archive.dir(ctx,other.id).exists()) Archive.delete(ctx,other.id)
+                }
+            }
+            local.get(6,TimeUnit.SECONDS)
+            assertFalse(transfer.isDone)
+            release.countDown()
+            assertTrue(transfer.get(3,TimeUnit.SECONDS) is ObsoleteCopy)
+            assertTrue(target.files.isEmpty())
+            assertEquals(0,store.summary().getInt("verified"))
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+            executor.awaitTermination(3,TimeUnit.SECONDS)
+        }
     }
 
     @Test fun unsealedTailAndTamperedPayloadAreSkippedBeforeAnyProviderMutation() {

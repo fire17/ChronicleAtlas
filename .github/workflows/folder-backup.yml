@@ -23,7 +23,16 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Build debug and test APKs before starting the emulator
         run: |
-          gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest --parallel --build-cache --console=plain --no-daemon -Dorg.gradle.jvmargs=-Xmx2g
+          set -eo pipefail
+          for delay in 0 20 45; do
+            sleep "$delay"
+            if gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest --parallel --build-cache --console=plain --no-daemon -Dorg.gradle.jvmargs=-Xmx2g 2>&1 | tee "$RUNNER_TEMP/folder-build.log"; then
+              break
+            fi
+            if [[ "$delay" = 45 ]] || ! grep -Eq 'Received status code (429|502|503|504)' "$RUNNER_TEMP/folder-build.log"; then
+              exit 1
+            fi
+          done
           df -h /
           free -h
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
