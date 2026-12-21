@@ -772,3 +772,55 @@ A three-second witness needed a dominant solo pyannote slot, a best WeSpeaker co
 A true pair required both profiles' original assignments to come entirely from the same speaker. AMI review occupied 0.024 CPU seconds per second of reviewed audio. The weaker overlap veto reduced exposure but preserved false suggestions. Keep this out of automatic use.
 
 The [research projection](alias_review.py) illustrates how manual review could be reversible. The immutable proposal points to a specific recording, index generation, two original local IDs and two supporting intervals. Only an explicit acceptance creates a display alias. Revocation and historical replay leave the original claims intact. A single witness, conflicting pair, stale generation, transitive chain or repeated acceptance cannot produce a valid new decision. This code is isolated from the app.
+
+### 53 · Separate AAC rollovers and actual Kotlin profile decisions
+
+[Six matched runner jobs](https://github.com/fire17/ChronicleAtlas/actions/runs/50752981770) compiled the frozen [Android index and interval partition](https://github.com/fire17/ChronicleAtlas/blob/f5871f53d9bf17c79e91dd984939b6c366420228/android/app/src/main/java/org/chronicleatlas/app/Hypothesis.kt) and [Kotlin signal check](signal-guard/src/VoiceSupport.kt). The [runner adapter](registration/Replay.kt) compared every disjoint interval, local slot, group order and selected waveform CRC32 with the external encoder's input. The JVM applied the same signal guard, exclusions, centroid updates and group cap. Raw embeddings came from the pinned one-thread sherpa Linux runtime. There was no ASR or optional second pass.
+
+Two inputs shared the Android-style low-pass filter, 24 kHz sample clock and file boundaries. One carried linear PCM. The other used mono AAC-LC at 48 kbps with an independent decoder reset per file. FFmpeg adds 1,024 leading samples here. A fixed 43 ms shift applied to both references gave matched signal correlations between 0.9948 and 0.9991. This is specific to the runner codec. The [API 33 device test](https://github.com/fire17/ChronicleAtlas/actions/runs/50752206855) measured a different 2,048-sample lag. The trial makes no Android alignment or battery claim.
+
+The three room sessions use AMI SDM test shard 2 at seconds 240–420. The three visitor sessions use twelve LibriSpeech validation-other readers and the [fixed interleaving pattern](entry_fixtures.py). Each speaker sequence changes from three to two active participants, adds a guest and then brings back the departed speaker. The guest has short, filtered, lower-level appearances before unfiltered speech. Percentages below are correctly assigned solo time after one-to-one identity mapping across the whole session. The reference path supplies annotated activity and local groups, but still requires the actual anonymous index to connect groups across files.
+
+| Material | Frames | Reference PCM | Reference AAC | Detected PCM | Detected AAC | Detected AAC DER | Wrong of assigned | Exposed overlap |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| AMI | 234 | 68.26% | 70.56% | 68.06% | 71.73% | 41.04% | 2.16% | 36.32% |
+| AMI | 352 | 80.49% | 80.49% | 77.39% | 64.36% | 46.45% | 4.28% | 59.78% |
+| AMI | 704 | 78.54% | 78.54% | 77.69% | 72.72% | 36.48% | 3.52% | 47.76% |
+| Visitor | 234 | 88.11% | 85.85% | 54.52% | 51.48% | 52.67% | 11.40% | 36.20% |
+| Visitor | 352 | 92.38% | 92.55% | 61.35% | 63.92% | 41.15% | 12.05% | 43.19% |
+| Visitor | 704 | 99.67% | 99.67% | 63.86% | 63.67% | 41.01% | 7.65% | 35.76% |
+
+An additional audit froze the scoring owner at the time of each new registration. At least 80% of sampled duration had to be one reference person's solo speech. Less pure samples counted as ambiguous. A second new ID for the same owner counted as a duplicate. Time to first ID runs from first annotated speech until the recording file containing the first qualifying registration is sealed, including any gap waiting for an eligible observation. Speakers without an anchor are counted separately. RTF includes active model, guard and index work on each Linux runner. It excludes audio decode, JVM startup, transfer, confidence evaluation and transcription.
+
+| Detected AAC | Frames | New IDs | Ambiguous | Duplicate | Speakers lacking anchor | First ID p95 | RTF |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| AMI | 234 | 15 | 5 | 1 | 2 / 11 | 131.2 s | 0.0175 |
+| AMI | 352 | 12 | 4 | 0 | 3 / 11 | 129.3 s | 0.1988 |
+| AMI | 704 | 12 | 3 | 0 | 2 / 11 | 137.6 s | 0.3016 |
+| Visitor | 234 | 9 | 2 | 0 | 5 / 12 | 42.6 s | 0.0464 |
+| Visitor | 352 | 10 | 3 | 0 | 5 / 12 | 30.5 s | 0.1215 |
+| Visitor | 704 | 9 | 2 | 0 | 5 / 12 | 41.0 s | 0.1933 |
+
+None of the short detected AAC registrations created a duplicate. In contrast, five of twelve visitor-session speakers lacked a qualifying anchor at every file size. All twelve acquired one under annotation-defined grouping. Across 4,260 ms of brief solo phone-like speech (320 and 1,100 ms per recording), 3,903, 2,060 and 1,420 ms were attributed to an ID anchored to another speaker at 234, 352 and 704 frames respectively. The 640 ms interruption is entirely concurrent and excluded from this solo calculation. Improving local speaker grouping and withholding conflicting claims are stronger targets here than a broad registration veto.
+
+### 54 · Recheck each file against local speaker slots
+
+[Direct slot review](https://github.com/fire17/ChronicleAtlas/actions/runs/50754099630) replayed trial 53 under its frozen code. One initial model request was rate limited and the job succeeded on retry. The matched counts reproduced exactly. Two additional sets were held apart for this comparison. They use AMI SDM test shard 1 at 420–600s and twelve LibriSpeech validation-clean readers under the same visitor schedule. Earlier investigations have used these public corpora.
+
+The [reviewer](slot_disagreement.py) examined 10 ms ticks with a solo posterior of at least 0.65 using independent views up to ten seconds long. A reference to a local slot required one second of support and twice the runner-up count. At least 160 ms of contrary evidence with no supporting view triggered a mask. The display experiment hid identity through that interval. The profile experiment also omitted the interval from the identity sample. Both kept the audio. Neither used annotation information to pick a mask.
+
+| 352 frames | Method | Correct of solo | Wrong of assigned | Exposed overlap | DER | RTF |
+|---|---|---:|---:|---:|---:|---:|
+| AMI | Existing | 64.36% | 4.28% | 59.78% | 46.45% | 0.1606 |
+| AMI | Display | 63.85% | 2.65% | 58.13% | 47.03% | 0.1675 |
+| AMI | Profile | 73.77% | 2.67% | 61.62% | 38.86% | 0.1674 |
+| Held AMI | Existing | 89.06% | 4.51% | 57.21% | 24.19% | 0.1001 |
+| Held AMI | Display / profile | 89.05% | 3.55% | 55.09% | 24.37% | 0.1053 / 0.1052 |
+| Visitor | Existing | 63.92% | 12.05% | 43.19% | 41.15% | 0.1062 |
+| Visitor | Display / profile | 63.92% | 11.80% | 43.19% | 41.15% | 0.1113 / 0.1113 |
+| Held visitor | Existing | 51.20% | 22.88% | 20.44% | 55.11% | 0.1141 |
+| Held visitor | Display / profile | 51.20% | 21.63% | 20.44% | 55.11% | 0.1195 / 0.1195 |
+
+At 234 frames neither method masked any time in any set. The measured incremental Linux RTF of the display rule was 0.0026–0.0035. At 352 frames both rules left the brief guest's foreign attribution unchanged at 2,060 / 4,260 ms on the original visitors and 1,420 / 4,260 ms on the held visitors. The profile gain on the original AMI set also increased overlap exposure and did not replicate. Keep both methods experimental.
+
+The 234-frame result has an architectural explanation. In sherpa-onnx v2.0.4 the [segmentation path](https://github.com/k2-fsa/sherpa-onnx/blob/4d40f91e0ddedf4bc7937aee5a2ca5862785a745/sherpa-onnx/csrc/offline-speaker-diarization-pyannote-impl.h#L392-L404) pads inputs of at most one model window and [returns immediately](https://github.com/k2-fsa/sherpa-onnx/blob/4d40f91e0ddedf4bc7937aee5a2ca5862785a745/sherpa-onnx/csrc/offline-speaker-diarization-pyannote-impl.h#L142-L160) without the embedding clustering stage or its silhouette confidence. The app still computes separate embeddings for its session index. Rechecking the same view provides very little independent information.
